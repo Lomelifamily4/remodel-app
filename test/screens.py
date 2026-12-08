@@ -128,6 +128,17 @@ with sync_playwright() as p:
             pg.click("#viewer .vnext"); pg.wait_for_timeout(100)
             pg.click("#viewer .vx"); pg.wait_for_timeout(150)
             if pg.locator("#viewer").count(): errors.append("owner: viewer didn't close")
+            # room to-do list
+            pg.goto("http://127.0.0.1:8799/#rooms"); pg.wait_for_timeout(400)
+            pg.click("main [data-go^='room/']:has-text('Living room')"); pg.wait_for_timeout(300)
+            if not pg.locator("[data-act=add-room-item]").count(): errors.append("owner: no add room item")
+            else:
+                pg.click("[data-act=add-room-item]"); pg.wait_for_timeout(200)
+                pg.fill("#iT", "Patch the hole by the window"); pg.set_input_files("#iPh", JPG); shot("room-item-add")
+                pg.click("#modal #save"); pg.wait_for_timeout(700)
+                n = pg.evaluate("window.__CALLS.filter(c => c[0]==='room_items' && c[1]==='insert').length")
+                if n != 1: errors.append(f"owner: room item insert {n}")
+                if "room_item" not in UP: errors.append("owner: room item photo not uploaded")
             print("owner uploads:", UP)
             for need in ["visit", "room", "selection", "punch"]:
                 if need not in UP: errors.append(f"owner: no {need} upload")
@@ -135,6 +146,11 @@ with sync_playwright() as p:
             pg.goto("http://127.0.0.1:8799/#log"); pg.wait_for_timeout(500); shot("log")
         pg.click("nav.tabs [data-tab=rooms]"); pg.wait_for_timeout(200); shot("rooms-punch")
         pg.click("main [data-go^='room/']:has-text('Guest bath')"); pg.wait_for_timeout(300); shot("room-page")
+        if role in ("decision", "lead"):
+            if role == "decision" and not pg.locator("[data-act=add-room-item]").count(): errors.append("decision: can't add room item")
+            pg.click("[data-act=room-item] >> nth=0"); pg.wait_for_timeout(250); shot("room-item-view")
+            if role == "lead" and not pg.locator("#iSched").count(): errors.append("lead: no Add to schedule")
+            pg.click("#modal [data-x]"); pg.wait_for_timeout(150)
         pg.click("[data-act=sel]"); pg.wait_for_timeout(200); shot("selection")
         if role == "decision":
             pg.click("#modal [data-pick=b]"); pg.wait_for_timeout(400)

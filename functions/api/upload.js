@@ -5,7 +5,7 @@
 import { json, bearer, caller, db, sniff, isUuid, isTeamRole, configured, heicToJpeg, isHeic } from "../../lib/server.js";
 
 const MAX = { photo: 15, pdf: 25, voice: 25, video: 120 }; // MB
-const PARENTS = ["message", "visit", "room", "activity", "task", "payment", "document", "cost", "punch", "selection"];
+const PARENTS = ["message", "visit", "room", "activity", "task", "payment", "document", "cost", "punch", "selection", "room_item"];
 
 export async function onRequestPost({ request, env }) {
   if (!configured(env) || !env.FILES) return json({ ok: false, code: "not_configured", message: "File storage isn't connected yet." }, 503);

@@ -32,6 +32,8 @@ const T = {
     selection_ready: (x) => [`A finish decision is ready for you: ${x.what}.`],
     selection_chosen: (x) => [`${x.by} chose a finish for ${x.what}.`],
     punch_reopened: (x) => [`${x.by} reopened a punch item: ${x.what}.`],
+    room_item_added: (x) => [`${x.by} added to ${x.room}: ${x.what}.`],
+    room_item_answered: (x) => [`${x.by} answered "${x.what}" in ${x.room}: ${x.answer}.`],
   },
   "es-MX-SON": {
     visit_changed: (x) => [`Cambió la visita de ${x.what} del ${x.date}.`, `Confirma la nueva hora.`],
@@ -56,6 +58,8 @@ const T = {
     selection_ready: (x) => [`Hay una decisión de acabados lista: ${x.what}.`],
     selection_chosen: (x) => [`${x.by} eligió un acabado para ${x.what}.`],
     punch_reopened: (x) => [`${x.by} reabrió un pendiente: ${x.what}.`],
+    room_item_added: (x) => [`${x.by} agregó en ${x.room}: ${x.what}.`],
+    room_item_answered: (x) => [`${x.by} respondió "${x.what}" en ${x.room}: ${x.answer}.`],
   },
 };
 const URGENT = new Set(["crew_late", "visit_canceled", "conflict_flagged"]);
@@ -96,6 +100,10 @@ async function details(env, P, event, ref) {
     const m = (await db(env, "GET", `messages?id=eq.${ref}&project_id=eq.${P}&select=thread_id,needs_answer_from`))[0]; x.link = m ? `#chat/${m.thread_id}` : "#chat"; x.target = m && m.needs_answer_from;
   } else if (/^selection/.test(event)) {
     const s = (await db(env, "GET", `selections?id=eq.${ref}&project_id=eq.${P}&select=title,room_id`))[0]; if (s) { x.what = s.title; x.link = s.room_id ? `#room/${s.room_id}` : "#rooms"; }
+  } else if (/^room_item/.test(event)) {
+    const it = (await db(env, "GET", `room_items?id=eq.${ref}&project_id=eq.${P}&select=*`))[0];
+    if (it) { const rm = (await db(env, "GET", `rooms?id=eq.${it.room_id}&select=name`))[0]; x.what = it.title; x.room = rm ? rm.name : "a room"; x.creator = it.created_by;
+      x.answer = { scheduled: "added to the schedule", done: "done", not_doing: "not doing" + (it.response ? " (" + it.response + ")" : "") }[it.status] || it.status; x.link = `#room/${it.room_id}`; }
   } else if (event === "punch_reopened") {
     const s = (await db(env, "GET", `punch_items?id=eq.${ref}&project_id=eq.${P}&select=title`))[0]; x.what = s && s.title; x.link = "#rooms";
   } else x.link = "#files";
@@ -129,7 +137,8 @@ export async function onRequestPost({ request, env, waitUntil }) {
   let to = [];
   switch (event) {
     case "visit_changed": case "visit_canceled": case "schedule_new": case "crew_late": case "document_published": case "selection_ready": to = deciders; break;
-    case "selection_chosen": case "punch_reopened": to = team; break;
+    case "selection_chosen": case "punch_reopened": case "room_item_added": to = team; break;
+    case "room_item_answered": to = members.filter((m) => m.email === x.creator || m.role === "decision"); break;
     case "access_confirmed": case "access_suggested": case "conflict_flagged": case "change_approved": case "payment_sent": case "schedule_approved": to = team; break;
     case "change_needs_approval": case "payment_requested": case "payment_received": to = money(deciders); break;
     case "message": to = members; break;

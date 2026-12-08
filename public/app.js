@@ -236,6 +236,7 @@
       selections: q("selections", "*", (x) => x.is("archived_at", null).order("created_at")),
       selVersions: q("selection_versions", "*", (x) => x.order("version")),
       punch: q("punch_items", "*", (x) => x.is("archived_at", null).order("created_at")),
+      roomItems: q("room_items", "*", (x) => x.is("archived_at", null).order("created_at")),
     };
     if (["owner", "admin", "lead"].includes(S.role)) tasks.costs = q("costs", "*", (x) => x.is("archived_at", null).order("spent_on", { ascending: false }));
     if (S.seesMoney) Object.assign(tasks, {
@@ -605,7 +606,7 @@
       const done = acts.length ? Math.round(acts.reduce((s, a) => s + (a.status === "complete" ? 100 : a.progress || 0), 0) / acts.length) : 0;
       return `<button class="item" data-go="room/${r.id}">${roomIcon(r.type, 28)}<div class="grow"><span class="ttl">${esc(r.name)}</span><span class="small">${esc((r.work_types || []).map(workLabel).join(" · "))}</span></div><span class="chip ${done === 100 ? "c-ok" : "c-mute"}">${done}%</span></button>`;
     }).join("");
-    return `<div class="rowh"><h2 style="font-size:17px">${t("rooms")}</h2>${isTeam() ? `<button class="btn small primary" data-act="add-room">+ ${t("add_room")}</button>` : ""}</div>
+    return `<div class="rowh"><h2 style="font-size:17px">${t("rooms")}</h2>${canDecide() ? `<button class="btn small primary" data-act="add-room">+ ${t("add_room")}</button>` : ""}</div>
       <section class="card"><div class="list">${list || `<div class="empty">${L() === "en" ? "No rooms yet." : "Todavía no hay cuartos."}</div>`}</div></section>${punchCard()}`;
   }
   /* --------------------------- Finish decisions */
@@ -696,14 +697,71 @@
         const ph = [...(m.querySelector("#pPh").files || [])]; if (ph.length) await uploadPhotos(ph, "punch", r.data.id); });
     });
   }
+  const ITEM_ST = { open: ["c-warn", "Waiting for Ramon", "Esperando a Ramon"], scheduled: ["c-info", "On the schedule", "En la agenda"], done: ["c-ok", "✓ Done", "✓ Hecho"], not_doing: ["c-mute", "Not doing", "No se hará"] };
+  function roomItemsCard(r) {
+    const en = L() === "en", items = (S.D.roomItems || []).filter((x) => x.room_id === r.id);
+    const order = { open: 0, scheduled: 1, done: 2, not_doing: 3 };
+    items.sort((a, b) => order[a.status] - order[b.status] || a.created_at.localeCompare(b.created_at));
+    return `<section class="card"><div class="rowh"><h2>${en ? "What needs to be done" : "Qué hay que hacer"}</h2>${canDecide() ? `<button class="btn small primary" data-act="add-room-item" data-id="${r.id}">+ ${t("add")}</button>` : ""}</div>
+      <div class="list">${items.map((x) => { const st = ITEM_ST[x.status] || ITEM_ST.open; const ph = photosOf("room_item", x.id).length;
+        return `<button class="item" data-act="room-item" data-id="${x.id}"><div class="grow"><span class="ttl">${esc(x.title)}</span><span class="small">${en ? "Added by" : "Agregado por"} ${esc(first(x.created_by))}${ph ? " · " + ph + " " + (en ? "photo" + (ph > 1 ? "s" : "") : "foto" + (ph > 1 ? "s" : "")) : ""}${x.status === "not_doing" && x.response ? " · " + esc(x.response) : ""}</span></div><span class="chip ${st[0]}">${esc(en ? st[1] : st[2])}</span></button>`; }).join("") || `<div class="empty">${en ? "Nothing listed yet." : "Nada todavía."}</div>`}</div></section>`;
+  }
+  function modalRoomItem(roomId, x) {
+    const en = L() === "en";
+    if (!x) {
+      openModal(en ? "What needs to be done" : "Qué hay que hacer", `<label class="f">${en ? "What" : "Qué"}<input class="in" id="iT" placeholder="${en ? "Patch the hole by the window" : "Resanar el hoyo junto a la ventana"}"></label>
+        <label class="f">${en ? "Details (optional)" : "Detalles (opcional)"}<textarea class="in" id="iN" rows="3"></textarea></label>
+        <label class="f">${en ? "Photos (optional)" : "Fotos (opcional)"}<input class="in" type="file" id="iPh" accept="image/*" multiple></label>
+        <div class="small">${en ? "Ramon gets an alert and will add it to the schedule, or explain if it needs a price change." : "Ramon recibe un aviso y lo agrega a la agenda, o explica si cambia el precio."}</div>
+        <button class="btn primary" id="save">${t("save")}</button>`, (m) => {
+        m.querySelector("#save").onclick = (e) => saving(e.target, async () => {
+          if (!val(m, "iT")) throw new Error(en ? "Say what needs to be done." : "Escribe qué hay que hacer.");
+          const r = await sb.from("room_items").insert({ project_id: S.project.id, room_id: roomId, title: val(m, "iT"), notes: val(m, "iN") || null, created_by: S.email }).select().single();
+          if (r.error) throw /room_items/.test(r.error.message || "") ? new Error(en ? "This needs a quick database update first (ask Marc)." : "Falta una actualización (pregúntale a Marc).") : r.error;
+          const ph = [...(m.querySelector("#iPh").files || [])]; if (ph.length) await uploadPhotos(ph, "room_item", r.data.id);
+          notify("room_item_added", r.data.id);
+        });
+      });
+      return;
+    }
+    const st = ITEM_ST[x.status] || ITEM_ST.open, mine = x.created_by === S.email && x.status === "open";
+    const act = x.activity_id ? S.D.activities.find((a) => a.id === x.activity_id) : null;
+    openModal(x.title, `<div class="small">${en ? "Added by" : "Agregado por"} ${esc(nameOf(x.created_by))} · ${esc(fWhen(x.created_at))}</div>
+      <span class="chip ${st[0]}" style="align-self:flex-start">${esc(en ? st[1] : st[2])}${x.responded_by ? " · " + esc(first(x.responded_by)) + " " + esc(fWhen(x.responded_at)) : ""}</span>
+      ${x.notes ? `<div class="card" style="white-space:pre-wrap">${esc(x.notes)}</div>` : ""}
+      ${x.response ? `<div class="small"><b>${en ? "Answer:" : "Respuesta:"}</b> ${esc(x.response)}</div>` : ""}
+      ${act ? `<button class="btn ghost small" data-act="activity" data-id="${act.id}" style="align-self:flex-start">${en ? "Scheduled as" : "Agendado como"}: ${esc(act.title)}</button>` : ""}
+      ${thumbs(photosOf("room_item", x.id))}
+      ${S.role !== "viewer" ? `<button class="btn small ghost" data-act="add-photo" data-pk="room_item" data-id="${x.id}" style="align-self:flex-start">+ ${t("photo")}</button>` : ""}
+      ${isTeam() && x.status !== "done" ? `<div class="f" style="font-size:13px;font-weight:600">${en ? "Answer" : "Responder"}</div>
+        <div class="row" style="flex-wrap:wrap">${x.status !== "scheduled" ? `<button class="btn primary small" id="iSched">${en ? "Add to schedule" : "Agregar a la agenda"}</button>` : ""}<button class="btn ghost small" id="iDone">${en ? "Mark done" : "Marcar hecho"}</button>${x.status !== "not_doing" ? `<button class="btn ghost small" id="iNo">${en ? "Not doing" : "No se hará"}</button>` : ""}</div>
+        <label class="f">${en ? "Note to the family (needed for Not doing)" : "Nota para la familia (necesaria para No se hará)"}<input class="in" id="iResp" value="${esc(x.response || "")}" placeholder="${en ? "Needs a price change. I'll send one." : "Cambia el precio. Te mando el cambio."}"></label>` : ""}
+      ${mine ? `<button class="btn ghost small" id="iEdit" style="align-self:flex-start">${en ? "Edit" : "Editar"}</button>` : ""}`, (m) => {
+      const answer = (status, btn, extra) => saving(btn, async () => {
+        const resp = (m.querySelector("#iResp") || {}).value || "";
+        if (status === "not_doing" && !resp.trim()) throw new Error(en ? "Add a short reason for the family." : "Escribe una razón corta.");
+        const r = await sb.from("room_items").update(Object.assign({ status, response: resp.trim() || null }, extra || {})).eq("id", x.id); if (r.error) throw r.error;
+        notify("room_item_answered", x.id);
+      });
+      const sc = m.querySelector("#iSched");
+      if (sc) sc.onclick = () => { closeModal(true); modalActivity({ title: x.title, room_ids: [x.room_id], notes: x.notes || null }, async (actId) => { await sb.from("room_items").update({ status: "scheduled", activity_id: actId }).eq("id", x.id); notify("room_item_answered", x.id); }); };
+      const dn = m.querySelector("#iDone"); if (dn) dn.onclick = (e) => answer("done", e.target);
+      const no = m.querySelector("#iNo"); if (no) no.onclick = (e) => answer("not_doing", e.target);
+      const ed = m.querySelector("#iEdit");
+      if (ed) ed.onclick = () => openModal(en ? "Edit" : "Editar", `<label class="f">${en ? "What" : "Qué"}<input class="in" id="eT" value="${esc(x.title)}"></label><label class="f">${en ? "Details" : "Detalles"}<textarea class="in" id="eN" rows="3">${esc(x.notes || "")}</textarea></label><button class="btn primary" id="save">${t("save")}</button>`, (m2) => {
+        m2.querySelector("#save").onclick = (e) => saving(e.target, async () => { const r = await sb.from("room_items").update({ title: val(m2, "eT"), notes: val(m2, "eN") || null }).eq("id", x.id); if (r.error) throw r.error; });
+      });
+    });
+  }
   function pageRoom() {
     const r = S.D.rooms.find((x) => x.id === S.page.id); if (!r) return "";
     const acts = S.D.activities.filter((a) => (a.room_ids || []).includes(r.id));
     const photos = S.D.attachments.filter((a) => (a.parent_kind === "room" && a.parent_id === r.id) && (a.kind === "photo" || a.kind === "video"));
     const flags = [r.daily_use && t("used_daily"), r.must_empty && t("must_empty"), r.only_bathroom && t("only_bath"), r.sleepers && t("sleepers")].filter(Boolean);
-    return `<section class="card"><div class="rowh" style="align-items:center">${roomIcon(r.type, 34)}<div class="grow" style="flex:1;margin-left:10px"><h2 style="font-size:18px">${esc(r.name)}</h2><span class="small">${esc((r.work_types || []).map(workLabel).join(" · "))}</span></div>${isTeam() ? `<button class="btn small ghost" data-act="edit-room" data-id="${r.id}">${L() === "en" ? "Edit" : "Editar"}</button>` : ""}</div>
+    return `<section class="card"><div class="rowh" style="align-items:center">${roomIcon(r.type, 34)}<div class="grow" style="flex:1;margin-left:10px"><h2 style="font-size:18px">${esc(r.name)}</h2><span class="small">${esc((r.work_types || []).map(workLabel).join(" · "))}</span></div>${canDecide() ? `<button class="btn small ghost" data-act="edit-room" data-id="${r.id}">${L() === "en" ? "Edit" : "Editar"}</button>` : ""}</div>
       ${flags.length ? `<div class="chips">${flags.map((f) => `<span class="chip c-mute">${esc(f)}</span>`).join("")}</div>` : ""}</section>
-      <section class="card"><h2>${L() === "en" ? "Work" : "Trabajos"}</h2><div class="list">${acts.map((a) => `<button class="item" data-act="activity" data-id="${a.id}"><div class="grow"><span class="ttl">${esc(a.title)}</span><span class="small">${esc(fDate(a.start_date))} – ${esc(fDate(a.end_date))}</span></div><span class="chip ${statusChip(a.status)}">${esc(t(a.status))}</span></button>`).join("") || `<div class="empty">—</div>`}</div></section>
+      ${roomItemsCard(r)}
+      <section class="card"><h2>${L() === "en" ? "Scheduled work" : "Trabajo agendado"}</h2><div class="list">${acts.map((a) => `<button class="item" data-act="activity" data-id="${a.id}"><div class="grow"><span class="ttl">${esc(a.title)}</span><span class="small">${esc(fDate(a.start_date))} – ${esc(fDate(a.end_date))}</span></div><span class="chip ${statusChip(a.status)}">${esc(t(a.status))}</span></button>`).join("") || `<div class="empty">—</div>`}</div></section>
       ${selectionsCard(r.id)}
       <section class="card"><div class="rowh"><h2>${L() === "en" ? "Photos" : "Fotos"}</h2><button class="btn small ghost" data-act="room-photo" data-id="${r.id}">+ ${t("photo")}</button></div>
         ${thumbs(photos, r.name)}
@@ -1059,7 +1117,7 @@
   }
 
   const TRADES = ["paint", "flooring", "lighting", "fixtures", "tile", "drywall", "plumbing", "electrical", "demo", "other"];
-  function modalActivity(a) {
+  function modalActivity(a, onCreated) {
     a = a || {};
     const editing = !!a.id;
     if (editing && !isTeam()) return modalActivityView(a);
@@ -1104,6 +1162,7 @@
         }
         checkTimes(m);
         const r = await sb.from("activities").insert(row).select().single(); if (r.error) throw r.error;
+        if (onCreated) await onCreated(r.data.id);
         const dates = m.querySelector("#vRepeat").checked ? (() => { const out = []; for (let d = val(m, "vDate"); d <= row.end_date; d = addDays(d, 1)) out.push(d); return out.slice(0, 31); })() : [val(m, "vDate")];
         for (const d of dates) {
           const vr = await sb.from("visits").insert({ project_id: S.project.id, activity_id: r.data.id }).select().single(); if (vr.error) throw vr.error;
@@ -1566,6 +1625,8 @@
       case "block": modalBlock(); break;
       case "edit-visit": modalEditVisit(S.D.visits.find((x) => x.id === id)); break;
       case "add-room": modalRoom(); break;
+      case "add-room-item": modalRoomItem(id); break;
+      case "room-item": modalRoomItem(null, (S.D.roomItems || []).find((x) => x.id === id)); break;
       case "edit-room": modalRoom(S.D.rooms.find((x) => x.id === id)); break;
       case "room-photo": { const i = document.createElement("input"); i.type = "file"; i.accept = "image/*,video/*"; i.multiple = true; i.onchange = () => pickAndSend([...i.files].slice(0, 10), { room: id }); i.click(); break; }
       case "view-photo": { try { const { data } = await sb.auth.getSession(); if (data && data.session) S.session = data.session; } catch (e) {} openViewer(el); break; }
