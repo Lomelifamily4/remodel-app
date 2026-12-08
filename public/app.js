@@ -216,6 +216,7 @@
   /* ------------------------------------------------------------------ data */
   async function loadAll() {
     if (!navigator.onLine || !S.project) return;
+    try { const { data } = await sb.auth.getSession(); if (data && data.session) S.session = data.session; } catch (e) {} // fresh pass for photo links
     const P = S.project.id;
     const q = (tbl, sel, f) => { let x = sb.from(tbl).select(sel || "*").eq("project_id", P); return f ? f(x) : x; };
     const tasks = {
@@ -269,6 +270,17 @@
   let softT = null;
   function softRefresh() { clearTimeout(softT); softT = setTimeout(loadAll, 400); }
   setInterval(() => { if (document.visibilityState === "visible" && S.project) loadAll(); }, 45000);
+  // A photo that fails to load is retried once with a freshly refreshed sign-in pass.
+  document.addEventListener("error", async (ev) => {
+    const el = ev.target;
+    if (!el || !/^(IMG|VIDEO)$/.test(el.tagName) || !/\/api\/file\?/.test(el.getAttribute("src") || "") || el.dataset.retried) return;
+    el.dataset.retried = "1";
+    try {
+      let { data } = await sb.auth.getSession();
+      if (data && data.session && data.session.expires_at && data.session.expires_at * 1000 < Date.now() + 60000) ({ data } = await sb.auth.refreshSession());
+      if (data && data.session) { S.session = data.session; const u = new URL(el.src, location.href); u.searchParams.set("t", data.session.access_token); el.src = u.pathname + u.search; }
+    } catch (e) {}
+  }, true);
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && S.project) { loadAll(); flushOutbox(); } });
   window.addEventListener("online", () => { S.online = true; render(); loadAll(); flushOutbox(); });
   window.addEventListener("offline", () => { S.online = false; render(); });
@@ -1515,7 +1527,7 @@
       case "add-room": modalRoom(); break;
       case "edit-room": modalRoom(S.D.rooms.find((x) => x.id === id)); break;
       case "room-photo": { const i = document.createElement("input"); i.type = "file"; i.accept = "image/*,video/*"; i.multiple = true; i.onchange = () => pickAndSend([...i.files].slice(0, 10), { room: id }); i.click(); break; }
-      case "view-photo": window.open(fileUrl(id), "_blank", "noopener"); break;
+      case "view-photo": { try { const { data } = await sb.auth.getSession(); if (data && data.session) S.session = data.session; } catch (e) {} window.open(fileUrl(id), "_blank", "noopener"); break; }
       case "add-photo": {
         const files = await pickFiles("image/*,video/*", true); if (!files.length) break;
         el.disabled = true; const old = el.textContent; el.textContent = "…";

@@ -8,9 +8,12 @@ export async function onRequestGet({ request, env }) {
   const url = new URL(request.url);
   const id = url.searchParams.get("id");
   const token = url.searchParams.get("t") || (request.headers.get("authorization") || "").replace(/^Bearer\s+/i, "");
-  if (!isUuid(id) || !token) return new Response("Not found", { status: 404 });
+  const say = (status, msg) => new Response(msg, { status, headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" } });
+  if (!isUuid(id)) return say(404, "Not found.");
+  if (!token) return say(401, "Not signed in. Close the app, open it again and tap the photo.");
   const rows = await asUser(env, token, "GET", `attachments?id=eq.${id}&select=storage_key,mime,kind`);
-  if (!rows || !rows[0]) return new Response("Not found", { status: 404 });
+  if (rows === null) return say(401, "Sign-in pass expired. Go back to the app and tap the photo again.");
+  if (!rows[0]) return say(404, "This photo isn't available to you, or it's still uploading.");
   const a = rows[0];
   let obj = await env.FILES.get(a.storage_key);
   let body = obj && obj.body;
@@ -18,7 +21,7 @@ export async function onRequestGet({ request, env }) {
     // Fall back to the Supabase copy.
     const k = env.SUPABASE_SERVICE_KEY; const h = { apikey: k }; if (/^eyJ/.test(k)) h.Authorization = `Bearer ${k}`;
     const r = await fetch(`${env.SUPABASE_URL}/storage/v1/object/authenticated/files/${a.storage_key}`, { headers: h });
-    if (!r.ok) return new Response("Not found", { status: 404 });
+    if (!r.ok) return say(404, "The photo file is missing from both storage copies (R2 and backup).");
     body = r.body;
   }
   return new Response(body, {
