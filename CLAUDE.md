@@ -1,6 +1,6 @@
 # Remodel app: working notes for Claude
 
-Marc Lomeli's private contractor–client app. Cloudflare Pages (auto-deploys `public/` and `functions/` on every push to `main`), Supabase for sign-in and data, Cloudflare R2 + Supabase storage for files, Resend for email, Claude for translation, Workers AI for voice transcription. Separate from Mason Pacific Daily: its own repo, database and keys. Marc isn't a developer: explain changes in plain words and tell him what to tap.
+Marc Lomeli's private contractor–client app. One Cloudflare Worker (`src/worker.js` + `wrangler.toml`: static assets, `/api/*` endpoints and an hourly timer; auto-deploys on every push to `main`), Supabase for sign-in and data, Cloudflare R2 + Supabase storage for files, Resend for email, Claude for translation, Workers AI for voice transcription. Separate from Mason Pacific Daily: its own repo, database and keys. Marc isn't a developer: explain changes in plain words and tell him what to tap.
 
 **Only Marc changes this app.** Make code, database or settings changes only when Marc asks in his own chat.
 

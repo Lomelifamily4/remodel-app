@@ -22,10 +22,10 @@
 2. Supabase Pro daily backups (7 days).
 3. Every file stored twice (R2 + Supabase).
 4. Approvals are chained with SHA-256 fingerprints (`prev_hash`, `hash`), so any later change would show.
-5. Hourly backup of the key tables to R2 (`backups/hourly/<day>/<hour>.json`) and a full nightly backup at 2 AM Pacific (`backups/nightly/<day>.json`), run by the timer Worker in `workers/cron` through `/api/cron`. It emails ALERT_TO if approvals, payments, messages or visit versions ever shrink. Monthly restore drill: download last night's file from R2 and spot-check it.
+5. Hourly backup of the key tables to R2 (`backups/hourly/<day>/<hour>.json`) and a full nightly backup at 2 AM Pacific (`backups/nightly/<day>.json`), run by the Worker's hourly timer (`crons` in wrangler.toml), which calls the same code as `/api/cron`. It emails ALERT_TO if approvals, payments, messages or visit versions ever shrink. Monthly restore drill: download last night's file from R2 and spot-check it.
 6. The same job copies any file still missing its Supabase copy.
 
 ## Release checklist
 1. Pull, change, run the local test (`test/run.sh`).
 2. If SQL changed: append it to `supabase/schema.sql` (re-runnable) or add a dated file in `supabase/changes/`; tell Marc to back up first.
-3. Commit and push. Cloudflare deploys automatically. Roll back in Cloudflare Pages → Deployments if needed; data is untouched by a rollback.
+3. Commit and push. Cloudflare deploys automatically. Roll back in Cloudflare → the remodel-app Worker → Deployments if needed; data is untouched by a rollback.

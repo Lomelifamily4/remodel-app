@@ -1,0 +1,34 @@
+# Remodel app on Cloudflare Workers (static assets + API + hourly timer).
+# Cloudflare builds this automatically on every push to main (deploy command: npx wrangler deploy).
+# Secrets are NOT in this file. Set them once in the dashboard: Settings -> Variables and secrets:
+#   SUPABASE_SERVICE_KEY, RESEND_API_KEY, ANTHROPIC_API_KEY
+name = "remodel-app"
+main = "src/worker.js"
+compatibility_date = "2026-11-01"
+workers_dev = true
+keep_vars = true
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+
+[[r2_buckets]]
+binding = "FILES"
+bucket_name = "remodel-app-files"
+
+[ai]
+binding = "AI"
+
+[triggers]
+crons = ["7 * * * *"]
+
+[observability]
+enabled = true
+
+[vars]
+SUPABASE_URL = "https://gnbafeeiscuryixdzdub.supabase.co"
+SUPABASE_ANON_KEY = "sb_publishable_CFaEfry-IBXaAOlR9q_Iag_vYdH0Zz8"
+MAIL_FROM = "Jamison Remodel <remodel@masonpacificconstruction.com>"
+APP_URL = "https://remodel-app.marc-lomeli.workers.dev"   # switch to https://remodel.masonpacificconstruction.com once that domain is connected
+ALERT_TO = "marc@masonpacificconstruction.com"
