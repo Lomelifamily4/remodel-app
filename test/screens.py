@@ -22,7 +22,15 @@ with sync_playwright() as p:
     for role, me, lang in [("owner","marc@masonpacificconstruction.com","en"),("lead","ramon@x.com","es-MX-SON"),("decision","annabel@x.com","en")]:
         ctx = b.new_context(viewport={"width":390,"height":844}, device_scale_factor=2)
         ctx.add_init_script(f"window.__ROLE='{role}';window.__ME='{me}';window.__LANG='{lang}';localStorage.clear();")
-        ctx.route("**/api/**", lambda r: r.fulfill(status=200, content_type="application/json", body='{"ok":true,"id":"abcd1234ef","timestamp":"2026-12-08T06:30:00Z"}'))
+        UP = []
+        def api_route(r, _req=None, UP=UP):
+            if "/api/upload" in r.request.url:
+                body = r.request.post_data_buffer or b""
+                pk = body.split(b'name="parent_kind"\r\n\r\n')[1].split(b"\r\n")[0].decode() if b'name="parent_kind"' in body else ""
+                UP.append(pk)
+                return r.fulfill(status=200, content_type="application/json", body=json.dumps({"ok": True, "attachment": {"id": "9b2f8c1e-0000-4000-8000-%012d" % len(UP)}}))
+            r.fulfill(status=200, content_type="application/json", body='{"ok":true,"id":"abcd1234ef","timestamp":"2026-12-08T06:30:00Z"}')
+        ctx.route("**/api/**", api_route)
         ctx.route("https://fonts.googleapis.com/**", lambda r: r.fulfill(status=200, content_type="text/css", body=""))
         pg = ctx.new_page()
         pg.on("console", lambda m, role=role: errors.append(f"{role} console: {m.text}") if m.type == "error" else None)
@@ -73,6 +81,28 @@ with sync_playwright() as p:
                 if pg.locator("#modal [data-d=y]").count(): pg.click("#modal [data-d=y]")
             else:
                 errors.append("owner: edit-visit button not found")
+            # photo uploads everywhere
+            JPG = "/tmp/ra-test.jpg"
+            def choose(selector):
+                with pg.expect_file_chooser() as fc: pg.click(selector)
+                fc.value.set_files(JPG); pg.wait_for_timeout(700)
+            pg.goto("http://127.0.0.1:8799/"); pg.wait_for_timeout(500)
+            pg.click("nav.tabs [data-tab=schedule]"); pg.wait_for_timeout(200); pg.click("main [data-go^='visit/']"); pg.wait_for_timeout(300)
+            choose("[data-act=add-photo][data-pk=visit]"); shot("visit-photo")
+            pg.click("nav.tabs [data-tab=rooms]"); pg.wait_for_timeout(200)
+            pg.click("main [data-go^='room/']:has-text('Guest bath')"); pg.wait_for_timeout(300)
+            choose("[data-act=room-photo]"); pg.wait_for_timeout(300)
+            if pg.locator("#mkDone").count(): pg.click("#mkDone"); pg.wait_for_timeout(500)
+            pg.click("[data-act=add-sel]"); pg.wait_for_timeout(200)
+            pg.fill("#sTitle", "Vanity"); pg.locator(".on").first.fill("White oak"); pg.locator(".oph").first.set_input_files(JPG); shot("selection-photo")
+            pg.click("#modal #save"); pg.wait_for_timeout(700)
+            pg.click("nav.tabs [data-tab=rooms]"); pg.wait_for_timeout(200)
+            pg.click("[data-act=add-punch]"); pg.wait_for_timeout(200)
+            pg.fill("#pT", "Touch up paint"); pg.set_input_files("#pPh", JPG); shot("punch-photo")
+            pg.click("#modal #save"); pg.wait_for_timeout(700)
+            print("owner uploads:", UP)
+            for need in ["visit", "room", "selection", "punch"]:
+                if need not in UP: errors.append(f"owner: no {need} upload")
             pg.goto("http://127.0.0.1:8799/#print/schedule"); pg.wait_for_timeout(500); shot("print-schedule")
             pg.goto("http://127.0.0.1:8799/#log"); pg.wait_for_timeout(500); shot("log")
         pg.click("nav.tabs [data-tab=rooms]"); pg.wait_for_timeout(200); shot("rooms-punch")
@@ -86,7 +116,9 @@ with sync_playwright() as p:
             pg.click("#modal [data-x]")
         if role == "decision":
             pg.click("nav.tabs [data-tab=files]"); pg.wait_for_timeout(200)
-            pg.click("[data-act=pay-sent]"); pg.wait_for_timeout(200); shot("pay-sent"); pg.click("#modal [data-x]")
+            pg.click("[data-act=pay-sent]"); pg.wait_for_timeout(200); pg.set_input_files("#pShot", "/tmp/ra-test.jpg"); shot("pay-sent")
+            pg.click("#modal #save"); pg.wait_for_timeout(700)
+            if "payment" not in UP: errors.append("decision: no Zelle screenshot upload")
             pg.click("nav.tabs [data-tab=chat]"); pg.wait_for_timeout(200)
             pg.fill("#msg", "Can you send a closer photo?"); pg.click("[data-act=send]"); pg.wait_for_timeout(600); shot("chat-sent")
             calls = pg.evaluate("window.__CALLS.filter(c => c[0]==='messages' && c[1]==='insert').length")

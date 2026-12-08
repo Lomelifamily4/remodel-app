@@ -295,7 +295,7 @@ create table if not exists public.message_reads (
 create table if not exists public.attachments (
   id uuid primary key default gen_random_uuid(),
   project_id uuid not null references public.projects(id),
-  parent_kind text,                              -- message | visit | room | activity | task | payment | document | cost | punch
+  parent_kind text,                              -- message | visit | room | activity | task | payment | document | cost | punch | selection
   parent_id uuid,
   uploader text not null,
   kind text not null default 'photo',            -- photo | video | voice | pdf

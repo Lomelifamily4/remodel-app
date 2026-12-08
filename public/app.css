@@ -123,7 +123,8 @@ textarea.in{min-height:80px;resize:vertical}
 .compose{position:fixed;left:0;right:0;bottom:calc(64px + env(safe-area-inset-bottom));z-index:6;max-width:560px;margin:0 auto;display:flex;align-items:center;gap:6px;padding:8px 10px;background:#fff;border-top:1px solid #E6E1D6}
 .compose input{flex:1;min-width:0;min-height:44px;border:1px solid var(--field);border-radius:22px;padding:0 14px;background:var(--canvas);font-size:16px}
 .thumbs{display:flex;gap:6px;flex-wrap:wrap}
-.thumbs img{width:72px;height:72px;object-fit:cover;border-radius:10px}
+.thumbs img,.thumbs video{width:72px;height:72px;object-fit:cover;border-radius:10px;background:#192B38}
+.thumbs img{cursor:pointer}
 .need{background:var(--warnbg);color:var(--warn);font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;align-self:flex-start}
 
 /* room tiles */

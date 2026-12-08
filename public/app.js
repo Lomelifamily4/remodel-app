@@ -558,6 +558,7 @@
         <div class="small" style="text-align:center">${t("decision_note")}</div></div>` : ""}
       ${canDecide() && !isTeam() && acc.state === "confirmed" ? `<button class="btn ghost" data-act="suggest" data-id="${v.id}" data-ver="${v.current_version}">${t("suggest_time")}</button>` : ""}
       ${isTeam() ? `<div class="row"><button class="btn primary" data-act="edit-visit" data-id="${v.id}">${L() === "en" ? "Change visit" : "Cambiar visita"}</button><button class="btn ghost" data-act="activity" data-id="${row.act ? row.act.id : ""}">${L() === "en" ? "Work item" : "Trabajo"}</button></div>` : ""}
+      ${photoCard("visit", v.id, L() === "en" ? "Photos from this visit" : "Fotos de esta visita")}
       <section class="card"><div class="rowh"><h2>${L() === "en" ? "Visit thread" : "Chat de la visita"}</h2><span class="small">${tmsgs.length}</span></div>
         ${tmsgs.slice(-2).map((m) => `<div style="font-size:14px"><b>${esc(first(m.author_email))}:</b> ${esc(msgText(m).slice(0, 140))}</div>`).join("")}
         <button class="btn small ghost" data-act="open-thread" data-kind="visit" data-ref="${v.id}">${L() === "en" ? "Open thread" : "Abrir chat"}</button></section>`;
@@ -600,7 +601,7 @@
     const opts = selOptions(sel); const en = L() === "en";
     const picked = sel.chosen_option;
     const html = `<div class="small">${sel.need_by ? (en ? "Needed by " : "Se necesita el ") + esc(fDate(sel.need_by)) : ""}${sel.lead_days ? " · " + sel.lead_days + (en ? " days to arrive" : " días de entrega") : ""}${sel.buyer ? " · " + (en ? "Bought by " : "Compra: ") + esc(sel.buyer === "family" ? (en ? "the family" : "la familia") : (en ? "Ramon" : "Ramon")) : ""} · v${sel.current_version}</div>
-      ${opts.map((o) => `<div class="card" style="gap:6px;${picked === o.key ? "border:2px solid var(--primary)" : ""}"><b>${picked === o.key ? "✓ " : ""}${esc(o.name)}</b>
+      ${opts.map((o) => `<div class="card" style="gap:6px;${picked === o.key ? "border:2px solid var(--primary)" : ""}">${o.attachment_id ? `<img src="${fileUrl(o.attachment_id)}" alt="${esc(o.name)}" loading="lazy" data-act="view-photo" data-id="${esc(o.attachment_id)}" style="width:100%;max-height:220px;object-fit:cover;border-radius:10px;cursor:pointer">` : ""}<b>${picked === o.key ? "✓ " : ""}${esc(o.name)}</b>
         <span class="small">${o.price_delta_cents ? "+" + fMoney(o.price_delta_cents) : (en ? "No extra cost" : "Sin costo extra")}${o.days_delta ? " · +" + o.days_delta + (en ? " days" : " días") : ""}${o.link ? ` · <a href="${esc(/^https?:\/\//.test(o.link) ? o.link : "#")}" target="_blank" rel="noopener noreferrer">${en ? "Product link" : "Ver producto"}</a>` : ""}</span>
         ${canDecide() && !isTeam() && picked !== o.key ? `<button class="btn small primary" data-pick="${esc(o.key)}" style="align-self:flex-start">${en ? "Choose this" : "Elegir"}</button>` : ""}</div>`).join("") || `<div class="empty">${en ? "Options coming soon." : "Pronto habrá opciones."}</div>`}
       ${canDecide() && !isTeam() ? `<div class="small">${t("decision_note")} ${en ? "A price difference becomes part of the job once you choose." : ""}</div>` : ""}
@@ -623,7 +624,8 @@
     const en = L() === "en"; const prev = sel ? selOptions(sel) : [];
     const optRow = (o, i) => `<div class="card orow" style="padding:10px;gap:6px"><b>${en ? "Option" : "Opción"} ${i + 1}</b><input class="in on" placeholder="${en ? "Name (e.g. White subway tile)" : "Nombre"}" value="${esc(o.name || "")}">
       <div class="grid2"><input class="in op" inputmode="decimal" placeholder="${en ? "+ $ (blank = no extra)" : "+ $"}" value="${o.price_delta_cents ? (o.price_delta_cents / 100).toFixed(2) : ""}"><input class="in od" type="number" placeholder="${en ? "+ days" : "+ días"}" value="${o.days_delta || ""}"></div>
-      <input class="in ol" placeholder="${en ? "Product link (optional)" : "Enlace (opcional)"}" value="${esc(o.link || "")}"></div>`;
+      <input class="in ol" placeholder="${en ? "Product link (optional)" : "Enlace (opcional)"}" value="${esc(o.link || "")}">
+      <label class="f" style="font-size:13px">${o.attachment_id ? (en ? "Photo saved. Pick a new one to replace it." : "Foto guardada. Elige otra para cambiarla.") : (en ? "Photo (optional)" : "Foto (opcional)")}<input class="in oph" type="file" accept="image/*" data-att="${esc(o.attachment_id || "")}"></label></div>`;
     const html = (sel ? "" : `<label class="f">${t("title")}<input class="in" id="sTitle" placeholder="${en ? "Guest bath tile" : "Azulejo del baño"}"></label>
       <div class="grid2"><label class="f">${en ? "Needed by" : "Se necesita el"}<input class="in" type="date" id="sNeed"></label><label class="f">${en ? "Days to arrive" : "Días de entrega"}<input class="in" type="number" id="sLead" min="0"></label></div>
       <label class="f">${en ? "Who buys it" : "Quién compra"}<select class="in" id="sBuyer"><option value="lead">Ramon</option><option value="family">${en ? "The family" : "La familia"}</option></select></label>`) +
@@ -634,10 +636,12 @@
     openModal(sel ? sel.title : (en ? "New finish decision" : "Nueva decisión"), html, (m) => {
       m.querySelector("#addOpt").onclick = () => { const n = m.querySelectorAll(".orow").length; if (n >= 6) return; const d = document.createElement("div"); d.innerHTML = optRow({}, n); m.querySelector("#oRows").appendChild(d.firstElementChild); };
       m.querySelector("#save").onclick = (e) => saving(e.target, async () => {
-        const options = [...m.querySelectorAll(".orow")].map((el, i) => ({ key: String.fromCharCode(97 + i), name: el.querySelector(".on").value.trim(), price_delta_cents: el.querySelector(".op").value ? toCents(el.querySelector(".op").value) : 0, days_delta: Number(el.querySelector(".od").value) || 0, link: el.querySelector(".ol").value.trim() || null })).filter((o) => o.name);
+        const rows = [...m.querySelectorAll(".orow")];
+        const options = rows.map((el, i) => ({ key: String.fromCharCode(97 + i), name: el.querySelector(".on").value.trim(), price_delta_cents: el.querySelector(".op").value ? toCents(el.querySelector(".op").value) : 0, days_delta: Number(el.querySelector(".od").value) || 0, link: el.querySelector(".ol").value.trim() || null, attachment_id: el.querySelector(".oph").dataset.att || null, _f: (el.querySelector(".oph").files || [])[0] || null })).filter((o) => o.name);
         if (!options.length) throw new Error(en ? "Add at least one option." : "Agrega al menos una opción.");
         let id = sel && sel.id;
         if (!id) { const r = await sb.from("selections").insert({ project_id: S.project.id, room_id: roomId, title: val(m, "sTitle") || "Decision", need_by: val(m, "sNeed") || null, lead_days: Number(val(m, "sLead")) || null, buyer: val(m, "sBuyer") }).select().single(); if (r.error) throw r.error; id = r.data.id; }
+        for (const o of options) { if (o._f) { const ids = await uploadPhotos([o._f], "selection", id); if (ids[0]) o.attachment_id = ids[0]; } delete o._f; }
         const p = await sb.rpc("publish_selection_version", { p_selection: id, p_options: options, p_note: sel ? val(m, "sNote") || null : null }); if (p.error) throw p.error;
         notify("selection_ready", id);
       });
@@ -654,7 +658,8 @@
     const en = L() === "en";
     if (x) {
       const proof = x.proof_attachment ? `<img src="${fileUrl(x.proof_attachment)}" alt="" style="max-width:100%;border-radius:12px">` : "";
-      openModal(x.title, `<div class="small">${x.room_id ? esc(roomName(x.room_id)) + " · " : ""}${x.owner_email ? esc(nameOf(x.owner_email)) : ""}${x.resolved_by ? " · " + (en ? "Resolved by " : "Resuelto por ") + esc(first(x.resolved_by)) : ""}</div>${proof}
+      openModal(x.title, `<div class="small">${x.room_id ? esc(roomName(x.room_id)) + " · " : ""}${x.owner_email ? esc(nameOf(x.owner_email)) : ""}${x.resolved_by ? " · " + (en ? "Resolved by " : "Resuelto por ") + esc(first(x.resolved_by)) : ""}</div>${thumbs(photosOf("punch", x.id).filter((p) => p.id !== x.proof_attachment))}${proof}
+        ${S.role !== "viewer" ? `<button class="btn small ghost" data-act="add-photo" data-pk="punch" data-id="${x.id}" style="align-self:flex-start">+ ${t("photo")}</button>` : ""}
         ${x.status !== "resolved" ? `<button class="btn primary" id="res">${en ? "Mark resolved (add a photo)" : "Marcar resuelto (con foto)"}</button>` : `<button class="btn ghost" id="reopen">${en ? "Reopen" : "Reabrir"}</button>`}`, (m) => {
         const r = m.querySelector("#res"); if (r) r.onclick = () => { const i = document.createElement("input"); i.type = "file"; i.accept = "image/*"; i.onchange = () => saving(r, async () => { const f = i.files[0]; let att = null; if (f) att = await uploadBlob(await shrink(f), { name: "proof.jpg", kind: "photo", client_id: uid(), parent_kind: "punch", parent_id: x.id }); const u = await sb.from("punch_items").update({ status: "resolved", resolved_by: S.email, resolved_at: new Date().toISOString(), proof_attachment: att ? att.id : null }).eq("id", x.id); if (u.error) throw u.error; }); i.click(); };
         const ro = m.querySelector("#reopen"); if (ro) ro.onclick = (e) => saving(e.target, async () => { const u = await sb.from("punch_items").update({ status: "reopened" }).eq("id", x.id); if (u.error) throw u.error; notify("punch_reopened", x.id); });
@@ -665,21 +670,23 @@
     openModal(en ? "Add punch item" : "Agregar pendiente", `<label class="f">${t("title")}<input class="in" id="pT" placeholder="${en ? "Touch up paint by the window" : "Retocar pintura junto a la ventana"}"></label>
       <label class="f">${t("room")}<select class="in" id="pR"><option value="">—</option>${S.D.rooms.map((r) => `<option value="${r.id}">${esc(r.name)}</option>`).join("")}</select></label>
       <div class="grid2"><label class="f">${t("assign_to")}<select class="in" id="pO">${people.map((p) => `<option value="${esc(p.email)}" ${p.role === "lead" ? "selected" : ""}>${esc(p.name || p.email)}</option>`).join("")}</select></label><label class="f">${t("due")}<input class="in" type="date" id="pD"></label></div>
+      <label class="f">${en ? "Photo (optional)" : "Foto (opcional)"}<input class="in" type="file" id="pPh" accept="image/*" multiple></label>
       <button class="btn primary" id="save">${t("save")}</button>`, (m) => {
-      m.querySelector("#save").onclick = (e) => saving(e.target, async () => { const r = await sb.from("punch_items").insert({ project_id: S.project.id, title: val(m, "pT"), room_id: val(m, "pR") || null, owner_email: val(m, "pO"), due_on: val(m, "pD") || null }); if (r.error) throw r.error; });
+      m.querySelector("#save").onclick = (e) => saving(e.target, async () => { const r = await sb.from("punch_items").insert({ project_id: S.project.id, title: val(m, "pT"), room_id: val(m, "pR") || null, owner_email: val(m, "pO"), due_on: val(m, "pD") || null }).select().single(); if (r.error) throw r.error;
+        const ph = [...(m.querySelector("#pPh").files || [])]; if (ph.length) await uploadPhotos(ph, "punch", r.data.id); });
     });
   }
   function pageRoom() {
     const r = S.D.rooms.find((x) => x.id === S.page.id); if (!r) return "";
     const acts = S.D.activities.filter((a) => (a.room_ids || []).includes(r.id));
-    const photos = S.D.attachments.filter((a) => (a.parent_kind === "room" && a.parent_id === r.id) && a.kind === "photo");
+    const photos = S.D.attachments.filter((a) => (a.parent_kind === "room" && a.parent_id === r.id) && (a.kind === "photo" || a.kind === "video"));
     const flags = [r.daily_use && t("used_daily"), r.must_empty && t("must_empty"), r.only_bathroom && t("only_bath"), r.sleepers && t("sleepers")].filter(Boolean);
     return `<section class="card"><div class="rowh" style="align-items:center">${roomIcon(r.type, 34)}<div class="grow" style="flex:1;margin-left:10px"><h2 style="font-size:18px">${esc(r.name)}</h2><span class="small">${esc((r.work_types || []).map(workLabel).join(" · "))}</span></div>${isTeam() ? `<button class="btn small ghost" data-act="edit-room" data-id="${r.id}">${L() === "en" ? "Edit" : "Editar"}</button>` : ""}</div>
       ${flags.length ? `<div class="chips">${flags.map((f) => `<span class="chip c-mute">${esc(f)}</span>`).join("")}</div>` : ""}</section>
       <section class="card"><h2>${L() === "en" ? "Work" : "Trabajos"}</h2><div class="list">${acts.map((a) => `<button class="item" data-act="activity" data-id="${a.id}"><div class="grow"><span class="ttl">${esc(a.title)}</span><span class="small">${esc(fDate(a.start_date))} – ${esc(fDate(a.end_date))}</span></div><span class="chip ${statusChip(a.status)}">${esc(t(a.status))}</span></button>`).join("") || `<div class="empty">—</div>`}</div></section>
       ${selectionsCard(r.id)}
       <section class="card"><div class="rowh"><h2>${L() === "en" ? "Photos" : "Fotos"}</h2><button class="btn small ghost" data-act="room-photo" data-id="${r.id}">+ ${t("photo")}</button></div>
-        <div class="thumbs">${photos.map((p) => `<img src="${fileUrl(p.id)}" alt="${esc(p.caption || r.name)}" loading="lazy" data-act="view-photo" data-id="${p.id}">`).join("") || `<div class="empty">—</div>`}</div>
+        ${thumbs(photos, r.name)}
         <div class="small">${L() === "en" ? "Adding a photo never marks work complete." : "Subir una foto no marca el trabajo como terminado."}</div></section>
       <button class="btn ghost" data-act="open-thread" data-kind="room" data-ref="${r.id}">${L() === "en" ? "Room thread" : "Chat del cuarto"}</button>`;
   }
@@ -961,6 +968,26 @@
   }
   const roomPicker = (sel) => `<div class="chips">${S.D.rooms.map((r) => `<button type="button" class="pill" data-room="${r.id}" aria-pressed="${(sel || []).includes(r.id)}">${esc(r.name)}</button>`).join("") || `<span class="small">${L() === "en" ? "Add rooms first (Rooms tab)." : "Primero agrega cuartos."}</span>`}</div>`;
   const pickedRooms = (m) => [...m.querySelectorAll("[data-room][aria-pressed=true]")].map((b) => b.dataset.room);
+  // Pick photos from the phone (camera or library) or the computer.
+  function pickFiles(accept, multiple) {
+    return new Promise((res) => { const i = document.createElement("input"); i.type = "file"; i.accept = accept || "image/*"; i.multiple = !!multiple; i.style.display = "none"; document.body.appendChild(i);
+      i.onchange = () => { const f = [...i.files]; i.remove(); res(f); }; i.click(); });
+  }
+  const isPhoto = (f) => /^image\//.test(f.type) || /\.(heic|heif|jpe?g|png|webp)$/i.test(f.name || "");
+  async function uploadPhotos(files, parentKind, parentId, extra) {
+    const ids = [];
+    for (const f of files.slice(0, 10)) {
+      const video = /^video\//.test(f.type), pdf = /pdf/.test(f.type);
+      if (!video && !pdf && !isPhoto(f)) { toast(L() === "en" ? "That file type isn't supported." : "Ese tipo de archivo no se puede subir."); continue; }
+      const blob = video || pdf ? f : await shrink(f);
+      const a = await uploadBlob(blob, Object.assign({ name: f.name || "photo.jpg", kind: video ? "video" : pdf ? "pdf" : "photo", client_id: uid(), parent_kind: parentKind, parent_id: parentId }, extra || {}));
+      ids.push(a.id);
+    }
+    return ids;
+  }
+  const photosOf = (kind, id) => S.D.attachments.filter((a) => a.parent_kind === kind && a.parent_id === id && (a.kind === "photo" || a.kind === "video"));
+  const thumbs = (list, alt) => `<div class="thumbs">${list.map((p) => p.kind === "video" ? `<video src="${fileUrl(p.id)}" controls preload="metadata" playsinline></video>` : `<img src="${fileUrl(p.id)}" alt="${esc(p.caption || alt || "")}" loading="lazy" data-act="view-photo" data-id="${p.id}">`).join("") || `<div class="empty">—</div>`}</div>`;
+  const photoCard = (kind, id, title) => `<section class="card"><div class="rowh"><h2>${esc(title || (L() === "en" ? "Photos" : "Fotos"))}</h2>${S.role !== "viewer" ? `<button class="btn small ghost" data-act="add-photo" data-pk="${kind}" data-id="${id}">+ ${t("photo")}</button>` : ""}</div>${thumbs(photosOf(kind, id))}</section>`;
   function bindPills(m) { m.querySelectorAll("[data-room],[data-work]").forEach((b) => (b.onclick = () => { b.setAttribute("aria-pressed", b.getAttribute("aria-pressed") !== "true"); modalDirty = true; })); }
 
   function modalRoom(r) {
@@ -1180,9 +1207,12 @@
 
   function modalPaySent(p) {
     openModal(t("i_sent_it"), `<label class="f">${t("amount")}<input class="in" id="pAmt" inputmode="decimal" value="${(p.amount_cents / 100).toFixed(2)}"></label>
-      <label class="f">${t("zelle_ref")}<input class="in" id="pRef"></label><button class="btn primary" id="save">${t("i_sent_it")}</button><div class="small">${t("decision_note")}</div>`, (m) => {
+      <label class="f">${t("zelle_ref")}<input class="in" id="pRef"></label>
+      <label class="f">${L() === "en" ? "Zelle screenshot (optional)" : "Captura de Zelle (opcional)"}<input class="in" type="file" id="pShot" accept="image/*,application/pdf"></label><button class="btn primary" id="save">${t("i_sent_it")}</button><div class="small">${t("decision_note")}</div>`, (m) => {
       m.querySelector("#save").onclick = (e) => saving(e.target, async () => {
-        const r = await sb.rpc("mark_payment_sent", { p_payment: p.id, p_amount: toCents(val(m, "pAmt")), p_ref: val(m, "pRef"), p_attachment: null });
+        const shot = (m.querySelector("#pShot").files || [])[0];
+        const att = shot ? (await uploadPhotos([shot], "payment", p.id))[0] || null : null;
+        const r = await sb.rpc("mark_payment_sent", { p_payment: p.id, p_amount: toCents(val(m, "pAmt")), p_ref: val(m, "pRef"), p_attachment: att });
         if (r.error) throw r.error;
         if (String(r.data).startsWith("already_sent_by:")) throw new Error((L() === "en" ? "Already marked sent by " : "Ya lo marcó ") + nameOf(String(r.data).split(":")[1]));
         notify("payment_sent", p.id);
@@ -1347,7 +1377,8 @@
         list.push({ blob: f, name: f.name || "video.mp4", kind: "video" }); continue;
       }
       const small = await shrink(f);
-      const marked = files.length === 1 ? await markup(small) : { blob: small };
+      const canDraw = /^image\/(jpeg|png|webp)$/.test(small.type || "");
+      const marked = files.length === 1 && canDraw ? await markup(small) : { blob: small };
       if (!marked) return;
       list.push({ blob: marked.blob, name: "photo.jpg", kind: "photo", markup: marked.markup, caption: marked.caption });
     }
@@ -1444,8 +1475,15 @@
       case "edit-visit": modalEditVisit(S.D.visits.find((x) => x.id === id)); break;
       case "add-room": modalRoom(); break;
       case "edit-room": modalRoom(S.D.rooms.find((x) => x.id === id)); break;
-      case "room-photo": { const i = document.createElement("input"); i.type = "file"; i.accept = "image/*"; i.multiple = true; i.onchange = () => pickAndSend([...i.files].slice(0, 10), { room: id }); i.click(); break; }
+      case "room-photo": { const i = document.createElement("input"); i.type = "file"; i.accept = "image/*,video/*"; i.multiple = true; i.onchange = () => pickAndSend([...i.files].slice(0, 10), { room: id }); i.click(); break; }
       case "view-photo": window.open(fileUrl(id), "_blank", "noopener"); break;
+      case "add-photo": {
+        const files = await pickFiles("image/*,video/*", true); if (!files.length) break;
+        el.disabled = true; const old = el.textContent; el.textContent = "…";
+        try { await uploadPhotos(files, el.dataset.pk, id); toast("✓ " + t("saved")); await loadAll(); }
+        catch (e) { toast(e.message && e.message.length < 120 ? e.message : t("not_saved")); el.disabled = false; el.textContent = old; }
+        break;
+      }
       case "open-thread": { const th = await threadFor(el.dataset.kind, el.dataset.ref); if (th) go("chat/" + th.id); break; }
       case "thread": S.chatThread = id; go(id === "all" ? "chat" : "chat/" + id); break;
       case "attach": document.getElementById("pick").click(); break;
