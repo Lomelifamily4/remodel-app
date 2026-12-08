@@ -84,7 +84,7 @@ async function details(env, P, event, ref) {
   } else if (event === "conflict_flagged") {
     x.link = "#schedule";
   } else if (/^task/.test(event)) {
-    const t = (await db(env, "GET", `tasks?id=eq.${ref}&project_id=eq.${P}&select=title,owner_email,created_by`))[0]; if (t) { x.what = t.title; x.owner = t.owner_email; x.creator = t.created_by; } x.link = "#project";
+    const t = (await db(env, "GET", `tasks?id=eq.${ref}&project_id=eq.${P}&select=*`))[0]; if (t) { x.what = t.title; x.owner = t.owner_email; x.owners = t.assignees && t.assignees.length ? t.assignees : [t.owner_email]; x.creator = t.created_by; } x.link = "#project";
   } else if (/^change/.test(event)) {
     const c = (await db(env, "GET", `changes?id=eq.${ref}&project_id=eq.${P}&select=number`))[0]; x.n = c && c.number; x.link = "#chat";
   } else if (/^payment/.test(event)) {
@@ -132,8 +132,9 @@ export async function onRequestPost({ request, env, waitUntil }) {
     case "change_needs_approval": case "payment_requested": case "payment_received": to = money(deciders); break;
     case "message": to = members; break;
     case "needs_answer": to = members.filter((m) => m.email === x.target); break;
-    case "task_assigned": to = members.filter((m) => m.email === x.owner); break;
-    case "task_done": case "task_clarify": to = members.filter((m) => m.email === x.creator); break;
+    case "task_assigned": to = members.filter((m) => (x.owners || [x.owner]).includes(m.email)); break;
+    case "task_done": to = members.filter((m) => m.email === x.creator || (x.owners || []).includes(m.email)); break; // others on it learn it's handled
+    case "task_clarify": to = members.filter((m) => m.email === x.creator); break;
   }
   to = to.filter((m) => m.email !== who.email && m.role !== "viewer");
   const appUrl = (env.APP_URL || new URL(request.url).origin) + "/" + (x.link || "");

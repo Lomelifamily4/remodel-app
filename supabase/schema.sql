@@ -236,6 +236,8 @@ create table if not exists public.tasks (
   link_id uuid,
   status text not null default 'open',           -- open | done | clarify
   done_at timestamptz,
+  assignees text[],                              -- everyone it's assigned to; first to finish closes it
+  done_by text,
   created_by text default public.jwt_email(),
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
@@ -670,7 +672,25 @@ select public._pol('flag_reviews','flags_insert','insert',null,'public.is_team(p
 
 select public._pol('tasks','tasks_read','select','public.is_member(project_id)');
 select public._pol('tasks','tasks_insert','insert',null,'public.can_decide(project_id) and created_by = public.jwt_email()');
-select public._pol('tasks','tasks_update','update','public.is_member(project_id) and (owner_email = public.jwt_email() or created_by = public.jwt_email() or public.is_team(project_id))');
+alter table public.tasks add column if not exists assignees text[];
+alter table public.tasks add column if not exists done_by text;
+update public.tasks set assignees = array[owner_email] where assignees is null;
+-- Who finished it is recorded by the database, not typed by the app, so it's provable.
+create or replace function public.task_done_stamp() returns trigger language plpgsql as $$
+begin
+  if new.status = 'done' and coalesce(old.status, '') <> 'done' then
+    new.done_by := public.jwt_email(); new.done_at := now();
+  elsif new.status <> 'done' then
+    new.done_by := null; new.done_at := null;
+  end if;
+  new.updated_at := now();
+  return new;
+end $$;
+drop trigger if exists tasks_done_stamp on public.tasks;
+create trigger tasks_done_stamp before update on public.tasks for each row execute function public.task_done_stamp();
+
+-- Any assigned person can mark it done.
+select public._pol('tasks','tasks_update','update','public.is_member(project_id) and (owner_email = public.jwt_email() or public.jwt_email() = any(coalesce(assignees, array[owner_email])) or created_by = public.jwt_email() or public.is_team(project_id))');
 
 select public._pol('threads','threads_read','select','public.is_member(project_id)');
 select public._pol('threads','threads_insert','insert',null,'public.is_member(project_id) and public.my_role(project_id) <> ''viewer''');

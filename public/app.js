@@ -450,8 +450,11 @@
       <div class="flag ${f.sev === "err" ? "" : "warn"}"><b>${f.sev === "err" ? "⚠ " : "! "}${esc(f.title)}</b><div class="muted" style="color:var(--ink)">${esc(f.body)}</div>
       ${isTeam() ? `<button class="btn small ghost" style="align-self:flex-start;min-height:36px" data-act="flag-ok" data-k="${esc(f.key)}">${t("ok_as_is")}</button>` : ""}</div>`).join("")}</section>`;
   }
+  const taskWho = (x) => (x.assignees && x.assignees.length ? x.assignees : [x.owner_email]);
+  const isMyTask = (x) => taskWho(x).includes(S.email);
+  const whoList = (x) => taskWho(x).map(first).join(L() === "en" ? " or " : " o ");
   function myTasksCard() {
-    const mine = S.D.tasks.filter((x) => x.owner_email === S.email && x.status !== "done");
+    const mine = S.D.tasks.filter((x) => isMyTask(x) && x.status !== "done");
     const asks = S.D.messages.filter((m) => m.needs_answer_from === S.email && !m.answered_at);
     return `<section class="card"><div class="rowh"><h2>${t("my_tasks")}</h2>${canDecide() ? `<button class="btn small ghost" data-act="add-task">${t("add_task")}</button>` : ""}</div>
       <div class="list">${asks.map((m) => `<button class="item" data-go="chat/${m.thread_id}"><div class="grow"><span class="ttl">${esc(L() === "en" ? "Answer " : "Contestar a ")}${esc(first(m.author_email))}</span><span class="small">${esc(msgText(m).slice(0, 80))}</span></div><span class="chip c-warn">?</span></button>`).join("")}
@@ -1154,9 +1157,10 @@
   function modalTask(x) {
     x = x || {};
     if (x.id) {
-      const mine = x.owner_email === S.email;
-      openModal(x.title, `<div class="muted" style="color:var(--ink)">${L() === "en" ? "From" : "De"} ${esc(nameOf(x.created_by))} → ${esc(nameOf(x.owner_email))}${x.due_on ? " · " + t("due") + " " + esc(fDate(x.due_on)) : ""}</div>
-        <span class="chip ${x.status === "done" ? "c-ok" : x.status === "clarify" ? "c-warn" : "c-info"}" style="align-self:flex-start">${x.status === "done" ? t("done") : x.status === "clarify" ? t("clarify") : t("due")}</span>
+      const mine = isMyTask(x), many = taskWho(x).length > 1, en = L() === "en";
+      openModal(x.title, `<div class="muted" style="color:var(--ink)">${en ? "From" : "De"} ${esc(nameOf(x.created_by))} → ${esc(taskWho(x).map(nameOf).join(", "))}${x.due_on ? " · " + t("due") + " " + esc(fDate(x.due_on)) : ""}</div>
+        ${many && x.status !== "done" ? `<div class="small">${en ? "Only one person needs to do this. Whoever finishes first closes it for everyone." : "Solo una persona tiene que hacerlo. El primero que termine la cierra para todos."}</div>` : ""}
+        <span class="chip ${x.status === "done" ? "c-ok" : x.status === "clarify" ? "c-warn" : "c-info"}" style="align-self:flex-start">${x.status === "done" ? "✓ " + t("done") + (x.done_by ? " · " + (en ? "by " : "por ") + esc(first(x.done_by)) : "") : x.status === "clarify" ? t("clarify") : t("due")}</span>
         <div class="small">${L() === "en" ? "Tasks never change the schedule, the scope or the price." : "Las tareas no cambian agenda, trabajo ni precio."}</div>
         ${mine && x.status !== "done" ? `<div class="row"><button class="btn primary" id="tDone">${t("done")}</button><button class="btn ghost" id="tQ">${t("clarify")}</button></div>` : ""}
         ${x.created_by === S.email && x.status === "done" ? `<button class="btn ghost" id="tReopen">${L() === "en" ? "Reopen" : "Reabrir"}</button>` : ""}`, (m) => {
@@ -1169,10 +1173,20 @@
     }
     const people = S.D.members.filter((p) => p.status !== "removed" && p.role !== "viewer");
     openModal(t("add_task").replace("+ ", ""), `<label class="f">${t("title")}<input class="in" id="tTitle" placeholder="${L() === "en" ? "Clear living room furniture" : "Mover muebles de la sala"}"></label>
-      <label class="f">${t("assign_to")}<select class="in" id="tWho">${people.map((p) => `<option value="${esc(p.email)}" ${p.email === S.email ? "selected" : ""}>${esc(p.name || p.email)}</option>`).join("")}</select></label>
+      <div class="f" style="font-size:13px;font-weight:600">${t("assign_to")}</div>
+      <section class="card" style="padding:4px 14px;gap:0">${people.map((p) => `<label class="check">${esc(p.name || p.email)}<span class="small" style="margin-left:auto;margin-right:10px">${esc(t(p.role))}</span><input type="checkbox" class="tWho" value="${esc(p.email)}"></label>`).join("")}</section>
+      <div class="small" id="tWhoNote">${L() === "en" ? "Pick one or more. If you pick more than one, only one of them has to do it." : "Elige una o más personas. Si eliges varias, solo una tiene que hacerlo."}</div>
       <label class="f">${t("due")}<input class="in" type="date" id="tDue"></label><button class="btn primary" id="save">${t("save")}</button>`, (m) => {
       m.querySelector("#save").onclick = (e) => saving(e.target, async () => {
-        const r = await sb.from("tasks").insert({ project_id: S.project.id, title: val(m, "tTitle"), owner_email: val(m, "tWho"), due_on: val(m, "tDue") || null, created_by: S.email }).select().single();
+        const who = [...m.querySelectorAll(".tWho:checked")].map((c) => c.value);
+        if (!val(m, "tTitle")) throw new Error(L() === "en" ? "Add a title." : "Escribe un título.");
+        if (!who.length) throw new Error(L() === "en" ? "Pick at least one person." : "Elige al menos una persona.");
+        const row = { project_id: S.project.id, title: val(m, "tTitle"), owner_email: who[0], assignees: who, due_on: val(m, "tDue") || null, created_by: S.email };
+        let r = await sb.from("tasks").insert(row).select().single();
+        if (r.error && /assignees/.test(r.error.message || "")) {  // database not updated yet: one task per person
+          for (const w of who) { r = await sb.from("tasks").insert(Object.assign({}, row, { owner_email: w, assignees: undefined })).select().single(); if (r.error) throw r.error; notify("task_assigned", r.data.id); }
+          return;
+        }
         if (r.error) throw r.error; notify("task_assigned", r.data.id);
       });
     });

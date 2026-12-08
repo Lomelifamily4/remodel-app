@@ -109,6 +109,16 @@ with sync_playwright() as p:
             pg.click("#modal #save"); pg.wait_for_timeout(500)
             n = pg.evaluate("window.__CALLS.filter(c => c[0]==='costs' && c[1]==='insert').length")
             if n != 1: errors.append(f"owner: expected 1 cost insert, got {n}")
+            pg.click("nav.tabs [data-tab=project]"); pg.wait_for_timeout(300)
+            pg.click("[data-act=add-task]"); pg.wait_for_timeout(200)
+            pg.fill("#tTitle", "Clear living room furniture")
+            boxes = pg.locator(".tWho"); 
+            if boxes.count() < 2: errors.append("owner: task checkboxes missing")
+            else:
+                boxes.nth(0).check(); boxes.nth(1).check(); shot("task-multi")
+                pg.click("#modal #save"); pg.wait_for_timeout(500)
+                last = pg.evaluate("JSON.stringify(window.__CALLS.filter(c => c[0]==='tasks' && c[1]==='insert').slice(-1))")
+                if '"assignees"' not in last: errors.append("owner: task saved without assignees " + last[:200])
             print("owner uploads:", UP)
             for need in ["visit", "room", "selection", "punch"]:
                 if need not in UP: errors.append(f"owner: no {need} upload")
