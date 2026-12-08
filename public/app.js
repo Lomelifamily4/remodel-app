@@ -163,7 +163,7 @@
       setTimeout(() => document.getElementById("code").focus(), 50);
       return;
     }
-    $app.innerHTML = `<div class="login"><div class="box"><h1>${L() === "en" ? "Sign in" : "Entrar"}</h1>
+    $app.innerHTML = `<div class="login"><div class="box"><div class="logo-card"><img src="/brand/logo.png" alt="Jamison Remodel App" width="1100" height="281"></div><h1>${L() === "en" ? "Sign in" : "Entrar"}</h1>
       <p>${L() === "en" ? "Enter the email your invite was sent to. We'll email you a 6-digit code. No password." : "Escribe el correo donde te llegó la invitación. Te mandamos un código de 6 dígitos."}</p>
       <label class="sr" for="em">Email</label><input id="em" type="email" autocomplete="email" placeholder="you@email.com" value="${esc(email)}">
       <button class="btn primary" id="send">${L() === "en" ? "Email me a code" : "Mándame el código"}</button>
@@ -396,7 +396,7 @@
     const title = S.page ? pageTitle() : S.project.name;
     const left = S.page ? `<button class="iconbtn" data-act="back" aria-label="${t("close") === "Close" ? "Back" : "Atrás"}">${ic("back", 22, 2)}</button>` : "";
     $app.innerHTML = `<div class="shell">
-      <header class="top"><div style="display:flex;align-items:center;gap:2px;min-width:0">${left}<div class="t"><h1>${esc(title)}</h1>${sub}</div></div>
+      <header class="top${S.page ? "" : " brand"}"><div style="display:flex;align-items:center;gap:2px;min-width:0;flex:1">${left}${S.page ? `<div class="t"><h1>${esc(title)}</h1></div>` : `<img class="logo" src="/brand/logo.png" alt="${esc(S.project.name)} app" width="1100" height="281">`}</div>
         <button class="iconbtn" data-act="settings" aria-label="${esc(t("settings"))}">${ic("gear")}</button></header>
       <main>${!S.online ? `<div class="banner">${esc(t("offline"))}</div>` : ""}${body}</main>
       ${S.tab === "chat" && !S.page ? composeBar() : ""}

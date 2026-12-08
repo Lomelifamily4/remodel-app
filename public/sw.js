@@ -1,6 +1,6 @@
 /* Remodel app service worker: opens the app offline (network first, so updates show right away) and shows push alerts. */
-const APP = "ra-app-v1";
-const SHELL = ["/", "/index.html", "/app.js", "/app.css", "/i18n.js", "/config.js", "/vendor/supabase.js", "/manifest.webmanifest", "/icons/icon-192.png", "/icons/apple-touch-icon.png"];
+const APP = "ra-app-v2";
+const SHELL = ["/", "/index.html", "/app.js", "/app.css", "/i18n.js", "/config.js", "/vendor/supabase.js", "/manifest.webmanifest", "/icons/icon-192.png", "/icons/apple-touch-icon.png", "/brand/logo.png"];
 
 self.addEventListener("install", (e) => { e.waitUntil(caches.open(APP).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener("activate", (e) => {
