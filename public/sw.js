@@ -1,6 +1,6 @@
 /* Remodel app service worker: opens the app offline (network first, so updates show right away) and shows push alerts. */
-const APP = "ra-app-v2";
-const SHELL = ["/", "/index.html", "/app.js", "/app.css", "/i18n.js", "/config.js", "/vendor/supabase.js", "/manifest.webmanifest", "/icons/icon-192.png", "/icons/apple-touch-icon.png", "/brand/logo.png"];
+const APP = "ra-app-v3";
+const SHELL = ["/", "/index.html", "/app.js", "/app.css", "/i18n.js", "/config.js", "/vendor/supabase.js", "/manifest.webmanifest", "/icons/jr-icon-192.png", "/icons/jr-apple-touch-icon-180.png", "/icons/jr-favicon-32.png", "/favicon.ico", "/brand/logo.png"];
 
 self.addEventListener("install", (e) => { e.waitUntil(caches.open(APP).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener("activate", (e) => {
@@ -17,7 +17,7 @@ self.addEventListener("fetch", (e) => {
 });
 self.addEventListener("push", (e) => {
   let d = {}; try { d = e.data.json(); } catch (x) { d = { title: "Remodel", body: e.data ? e.data.text() : "" }; }
-  e.waitUntil(self.registration.showNotification(d.title || "Remodel", { body: d.body || "", data: { url: d.url || "/" }, icon: "/icons/icon-192.png", badge: "/icons/icon-192.png" }));
+  e.waitUntil(self.registration.showNotification(d.title || "Remodel", { body: d.body || "", data: { url: d.url || "/" }, icon: "/icons/jr-icon-192.png", badge: "/icons/jr-icon-192.png" }));
 });
 self.addEventListener("notificationclick", (e) => {
   e.notification.close();
