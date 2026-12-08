@@ -49,6 +49,10 @@ with sync_playwright() as p:
             pg.click("#modal [data-x]")
         if role == "owner":
             pg.goto("http://127.0.0.1:8799/#people"); pg.wait_for_timeout(500); shot("people")
+            pg.fill("#pName", "Ramon Rodriguez"); pg.click("#pEmail"); pg.keyboard.type("ram")
+            pg.evaluate("window.RA.render()"); pg.wait_for_timeout(100)
+            assert pg.input_value("#pName") == "Ramon Rodriguez" and pg.input_value("#pEmail") == "ram", "typing lost on refresh"
+            pg.keyboard.type("on@x.com"); assert pg.input_value("#pEmail") == "ramon@x.com", "focus lost on refresh"
             pg.goto("http://127.0.0.1:8799/#print/schedule"); pg.wait_for_timeout(500); shot("print-schedule")
             pg.goto("http://127.0.0.1:8799/#log"); pg.wait_for_timeout(500); shot("log")
         pg.click("nav.tabs [data-tab=rooms]"); pg.wait_for_timeout(200); shot("rooms-punch")

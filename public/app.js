@@ -383,6 +383,15 @@
       else if (S.page && S.page.type === "log") body = pageLog();
       else body = ({ project: viewProject, schedule: viewSchedule, rooms: viewRooms, chat: viewChat, files: viewFiles }[S.tab] || viewProject)();
     } catch (e) { console.error(e); body = `<div class="card"><b>Something went wrong showing this screen.</b><span class="muted">${esc(e.message)}</span></div>`; }
+    // Keep whatever the person is typing when the screen refreshes in the background.
+    const pageKey = (S.page ? S.page.type + ":" + (S.page.id || "") : "tab:" + S.tab);
+    const keep = {}; let focusId = null, selStart = null, selEnd = null;
+    if (pageKey === S.lastPageKey) {
+      $app.querySelectorAll("main input[id], main select[id], main textarea[id], .compose input[id]").forEach((el) => { keep[el.id] = el.type === "checkbox" ? el.checked : el.value; });
+      const a = document.activeElement;
+      if (a && a.id && $app.contains(a)) { focusId = a.id; try { selStart = a.selectionStart; selEnd = a.selectionEnd; } catch (e) {} }
+    }
+    S.lastPageKey = pageKey;
     const sub = S.page ? "" : `<div class="sub">${esc(S.project.branding_business || "Ramon Rodriguez")} · ${esc(t("lead"))}</div>`;
     const title = S.page ? pageTitle() : S.project.name;
     const left = S.page ? `<button class="iconbtn" data-act="back" aria-label="${t("close") === "Close" ? "Back" : "Atrás"}">${ic("back", 22, 2)}</button>` : "";
@@ -394,7 +403,10 @@
       <nav class="tabs" aria-label="Tabs">${tabs.map(([k, i]) => `<button data-tab="${k}" ${S.tab === k && !S.page ? 'aria-current="page"' : ""}>${ic(i, 22, S.tab === k ? 2 : 1.8)}${esc(t(k))}${k === "chat" && unread ? `<span class="dot">${unread > 9 ? "9+" : unread}</span>` : ""}</button>`).join("")}</nav>
     </div>`;
     bind();
-    if (S.tab === "chat" && !S.page) afterChatRender();
+    Object.keys(keep).forEach((id) => { const el = document.getElementById(id); if (!el) return; if (el.type === "checkbox") el.checked = keep[id]; else el.value = keep[id]; });
+    if (focusId) { const el = document.getElementById(focusId); if (el) { el.focus({ preventScroll: true }); try { if (selStart != null) el.setSelectionRange(selStart, selEnd); } catch (e) {} } }
+    if (S.tab === "chat" && !S.page && !focusId) afterChatRender();
+    else if (S.tab === "chat" && !S.page) { const inp = document.getElementById("msg"); if (inp) inp.oninput = () => LS.set("ra-draft-" + S.chatThread, inp.value); }
   }
   function pageTitle() {
     if (S.page.type === "visit") { const v = S.D.visits.find((x) => x.id === S.page.id); const a = v && S.D.activities.find((x) => x.id === v.activity_id); return actLabel(a); }
@@ -882,7 +894,7 @@
     return `<section class="card"><h2>${L() === "en" ? "Add a person" : "Agregar persona"}</h2>
       <div class="grid2"><label class="f">${t("name")}<input class="in" id="pName" autocomplete="off"></label><label class="f">${t("email")}<input class="in" id="pEmail" type="email" autocomplete="off"></label></div>
       <label class="f">${t("role")}<select class="in" id="pRole">${roles.map((r) => `<option value="${r}">${esc(t(r))}</option>`).join("")}</select></label>
-      <div class="rowh" style="align-items:center"><div class="seg" role="group" aria-label="${esc(t("language"))}"><button data-act="plang" data-l="en" aria-pressed="true">English</button><button data-act="plang" data-l="es-MX-SON" aria-pressed="false">Español</button></div>
+      <div class="rowh" style="align-items:center"><div class="seg" role="group" aria-label="${esc(t("language"))}"><button data-act="plang" data-l="en" aria-pressed="${(S.inviteLang || "en") === "en"}">English</button><button data-act="plang" data-l="es-MX-SON" aria-pressed="${S.inviteLang === "es-MX-SON"}">Español</button></div>
       <label style="display:flex;gap:6px;align-items:center;font-size:13px">${t("sees_money")}<input type="checkbox" id="pMoney" checked style="width:20px;height:20px;accent-color:var(--primary)"></label></div>
       <button class="btn primary" data-act="invite">${t("invite")}</button>
       <div class="small">${L() === "en" ? "They get an email with a sign-in button, an emailed code, and home-screen steps for iPhone and Android. Invites expire after 7 days." : "Les llega un correo con botón para entrar, código por correo y pasos para la pantalla de inicio."}</div></section>
@@ -1438,13 +1450,13 @@
         });
         break;
       }
-      case "plang": el.parentElement.querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", x === el)); break;
+      case "plang": S.inviteLang = el.dataset.l; el.parentElement.querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", x === el)); break;
       case "invite": {
         const name = document.getElementById("pName").value.trim(), email = document.getElementById("pEmail").value.trim().toLowerCase();
-        const lang = (el.closest(".card").querySelector('[data-act=plang][aria-pressed=true]') || {}).dataset?.l || "en";
+        const lang = S.inviteLang || "en";
         if (!/.+@.+\..+/.test(email)) { toast(L() === "en" ? "Enter a valid email." : "Correo no válido."); break; }
         el.disabled = true; el.textContent = "…";
-        try { await api("people", { action: "invite", project_id: S.project.id, name, email, role: document.getElementById("pRole").value, language: lang, sees_money: document.getElementById("pMoney").checked }); toast("✓ " + t("invite")); await loadAll(); }
+        try { await api("people", { action: "invite", project_id: S.project.id, name, email, role: document.getElementById("pRole").value, language: lang, sees_money: document.getElementById("pMoney").checked }); toast("✓ " + t("invite")); ["pName", "pEmail"].forEach((i) => { const f = document.getElementById(i); if (f) f.value = ""; }); S.inviteLang = "en"; await loadAll(); }
         catch (e) { toast(e.message || t("not_saved")); el.disabled = false; el.textContent = t("invite"); }
         break;
       }
