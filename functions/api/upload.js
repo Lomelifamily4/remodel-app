@@ -2,7 +2,7 @@
 //   fields: file, project_id, client_id, kind (photo|video|voice|pdf), parent_kind?, parent_id?, caption?, markup?, private_to_team?
 // Saves the file twice (Cloudflare R2 and Supabase storage) under the same key, then records it.
 // A retry with the same client_id returns the first upload instead of making a duplicate.
-import { json, bearer, caller, db, sniff, isUuid, isTeamRole, configured } from "../../lib/server.js";
+import { json, bearer, caller, db, sniff, isUuid, isTeamRole, configured, heicToJpeg, isHeic } from "../../lib/server.js";
 
 const MAX = { photo: 15, pdf: 25, voice: 25, video: 120 }; // MB
 const PARENTS = ["message", "visit", "room", "activity", "task", "payment", "document", "cost", "punch", "selection"];
@@ -44,22 +44,31 @@ export async function onRequestPost({ request, env }) {
   let markup = null; try { markup = form.get("markup") ? JSON.parse(String(form.get("markup"))) : null; } catch (e) {}
   if (markup && JSON.stringify(markup).length > 50000) markup = null;
 
-  const key = `${projectId}/${crypto.randomUUID()}.${t.ext}`;
+  let key = `${projectId}/${crypto.randomUUID()}.${t.ext}`;
+  // HEIC photos: keep the original untouched in R2, and save a JPEG as the main copy so Android and computers can show it.
+  let data = buf;
+  if (isHeic(t.mime)) {
+    const jpg = await heicToJpeg(env, buf);
+    if (jpg) {
+      await env.FILES.put(key, buf, { httpMetadata: { contentType: t.mime }, customMetadata: { uploader: who.email, project: projectId, role: "original" } });
+      key = key.replace(/\.[a-z0-9]+$/i, "") + ".jpg"; data = jpg; t.mime = "image/jpeg"; t.ext = "jpg";
+    }
+  }
   // Home 1: Cloudflare R2 (private bucket)
-  await env.FILES.put(key, buf, { httpMetadata: { contentType: t.mime }, customMetadata: { uploader: who.email, project: projectId } });
+  await env.FILES.put(key, data, { httpMetadata: { contentType: t.mime }, customMetadata: { uploader: who.email, project: projectId } });
   // Home 2: Supabase storage (private bucket "files"). If it fails, the R2 copy still stands and the nightly job retries.
   let supaOk = false;
   try {
     const k = env.SUPABASE_SERVICE_KEY;
     const h = { apikey: k, "content-type": t.mime, "x-upsert": "false" };
     if (/^eyJ/.test(k)) h.Authorization = `Bearer ${k}`;
-    const r = await fetch(`${env.SUPABASE_URL}/storage/v1/object/files/${key}`, { method: "POST", headers: h, body: buf });
+    const r = await fetch(`${env.SUPABASE_URL}/storage/v1/object/files/${key}`, { method: "POST", headers: h, body: data });
     supaOk = r.ok;
   } catch (e) {}
 
   const row = {
     project_id: projectId, parent_kind: parentKind, parent_id: parentId, uploader: who.email, kind, mime: kind === "voice" && t.mime === "video/mp4" ? "audio/mp4" : t.mime,
-    size_bytes: buf.length, storage_key: key, private_to_team: privateToTeam, markup, caption: String(form.get("caption") || "").slice(0, 500) || null,
+    size_bytes: data.length, storage_key: key, private_to_team: privateToTeam, markup, caption: String(form.get("caption") || "").slice(0, 500) || null,
     captured_at: new Date().toISOString(), client_id: clientId, second_copy_ok: supaOk,
   };
   let saved;

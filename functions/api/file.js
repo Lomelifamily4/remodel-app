@@ -1,7 +1,7 @@
 // GET /api/file?id=<attachment id>&t=<sign-in token>
 // Streams a private file after checking, as the signed-in person, that they're allowed to see it.
 // The database rules decide: team-only files never reach customers. Never cached by shared caches.
-import { json, asUser, isUuid, configured } from "../../lib/server.js";
+import { json, asUser, isUuid, configured, heicToJpeg, isHeic } from "../../lib/server.js";
 
 export async function onRequestGet({ request, env }) {
   if (!configured(env) || !env.FILES) return json({ ok: false, code: "not_configured" }, 503);
@@ -15,6 +15,20 @@ export async function onRequestGet({ request, env }) {
   if (rows === null) return say(401, "Sign-in pass expired. Go back to the app and tap the photo again.");
   if (!rows[0]) return say(404, "This photo isn't available to you, or it's still uploading.");
   const a = rows[0];
+  // Older HEIC photos: serve a JPEG copy (made once, saved next to the original, original never changed).
+  if (isHeic(a.mime)) {
+    const jkey = a.storage_key + ".jpg";
+    let j = await env.FILES.get(jkey);
+    let bytes = j ? new Uint8Array(await j.arrayBuffer()) : null;
+    if (!bytes) {
+      const orig = await env.FILES.get(a.storage_key);
+      if (orig) {
+        bytes = await heicToJpeg(env, new Uint8Array(await orig.arrayBuffer()));
+        if (bytes) await env.FILES.put(jkey, bytes, { httpMetadata: { contentType: "image/jpeg" }, customMetadata: { role: "jpeg-copy", of: a.storage_key } });
+      }
+    }
+    if (bytes) return new Response(bytes, { headers: { "content-type": "image/jpeg", "cache-control": "private, max-age=3600", "x-content-type-options": "nosniff", "content-disposition": "inline", "referrer-policy": "no-referrer" } });
+  }
   let obj = await env.FILES.get(a.storage_key);
   let body = obj && obj.body;
   if (!obj) {

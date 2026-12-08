@@ -18,5 +18,6 @@ export async function onRequestGet({ env }) {
   }
   out.files_bucket = env.FILES ? "connected" : "MISSING";
   out.voice_ai = env.AI ? "connected" : "MISSING";
+  out.photo_converter = env.IMAGES ? "connected" : "MISSING";
   return new Response(JSON.stringify(out, null, 2), { headers: { "content-type": "application/json", "cache-control": "no-store" } });
 }
