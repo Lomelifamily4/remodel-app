@@ -984,8 +984,8 @@
       <div class="grid2"><label class="f">${L() === "en" ? "Cure time (hours)" : "Secado (horas)"}<input class="in" type="number" min="0" id="aCure" value="${a.cure_hours || 0}"></label>
         <label class="f">${L() === "en" ? "Material" : "Material"}<select class="in" id="aMat"><option value="">${t("none")}</option><option value="ordered" ${a.material_status === "ordered" ? "selected" : ""}>${L() === "en" ? "Ordered" : "Pedido"}</option><option value="received" ${a.material_status === "received" ? "selected" : ""}>${L() === "en" ? "Received" : "Llegó"}</option></select></label></div>
       ${!editing ? `<section class="card"><h2>${L() === "en" ? "First crew visit" : "Primera visita"}</h2>
-        <div class="grid2"><label class="f">${t("date")}<input class="in" type="date" id="vDate" value="${today()}"></label><label class="f">${t("work_until")}<input class="in" type="time" id="vUntil" value="18:00"></label></div>
-        <div class="grid2"><label class="f">${t("crew_arrives")} ${t("from").toLowerCase()}<input class="in" type="time" id="vFrom" value="07:00"></label><label class="f">${t("to")}<input class="in" type="time" id="vTo" value="08:00"></label></div>
+        <div class="grid2"><label class="f">${t("date")}<input class="in" type="date" id="vDate" value="${today()}"></label><label class="f">${L() === "en" ? "Work ends at" : "Terminan a las"}<input class="in" type="time" id="vUntil" value="18:00"></label></div>
+        <div class="grid2"><label class="f">${L() === "en" ? "Arrival window starts" : "Llegan desde"}<input class="in" type="time" id="vFrom" value="07:00"></label><label class="f">${L() === "en" ? "Arrival window ends" : "Llegan a más tardar"}<input class="in" type="time" id="vTo" value="08:00"></label></div>
         <label class="f">${t("prep")}<input class="in" id="vPrep" placeholder="${L() === "en" ? "Clear furniture from the walls" : "Retirar muebles de las paredes"}"></label>
         <div class="grid2"><label class="f">${t("shutoff")}<select class="in" id="vShut"><option value="">${t("none")}</option><option value="water">${t("water")}</option><option value="power">${t("power")}</option></select></label>
         <label class="check" style="border:0">${t("needs_access")}<input type="checkbox" id="vAccess" checked></label></div>
@@ -1007,6 +1007,7 @@
           const r = await sb.from("activities").update(row).eq("id", a.id); if (r.error) throw r.error;
           return;
         }
+        checkTimes(m);
         const r = await sb.from("activities").insert(row).select().single(); if (r.error) throw r.error;
         const dates = m.querySelector("#vRepeat").checked ? (() => { const out = []; for (let d = val(m, "vDate"); d <= row.end_date; d = addDays(d, 1)) out.push(d); return out.slice(0, 31); })() : [val(m, "vDate")];
         for (const d of dates) {
@@ -1023,10 +1024,15 @@
       ${a.done_by && a.done_by !== "crew" ? `<div class="small">${t("done_by")}: ${esc(a.done_by)}</div>` : ""}`);
   }
 
+  function checkTimes(m) {
+    const a = val(m, "vFrom"), b = val(m, "vTo"), u = val(m, "vUntil"), en = L() === "en";
+    if (a && b && b < a) throw new Error(en ? "The arrival window ends before it starts. Check the times." : "La hora de llegada termina antes de empezar.");
+    if (a && u && u <= a) throw new Error(en ? "Work ends before the crew arrives. Check 'Work ends at'." : "El trabajo termina antes de llegar. Revisa la hora.");
+  }
   function modalEditVisit(v) {
     const cur = curVersion(v);
-    const html = `<div class="grid2"><label class="f">${t("date")}<input class="in" type="date" id="vDate" value="${esc(cur.visit_date)}"></label><label class="f">${t("work_until")}<input class="in" type="time" id="vUntil" value="${esc((cur.work_until || "").slice(0, 5))}"></label></div>
-      <div class="grid2"><label class="f">${t("crew_arrives")} ${t("from").toLowerCase()}<input class="in" type="time" id="vFrom" value="${esc((cur.arrive_from || "").slice(0, 5))}"></label><label class="f">${t("to")}<input class="in" type="time" id="vTo" value="${esc((cur.arrive_to || "").slice(0, 5))}"></label></div>
+    const html = `<div class="grid2"><label class="f">${t("date")}<input class="in" type="date" id="vDate" value="${esc(cur.visit_date)}"></label><label class="f">${L() === "en" ? "Work ends at" : "Terminan a las"}<input class="in" type="time" id="vUntil" value="${esc((cur.work_until || "").slice(0, 5))}"></label></div>
+      <div class="grid2"><label class="f">${L() === "en" ? "Arrival window starts" : "Llegan desde"}<input class="in" type="time" id="vFrom" value="${esc((cur.arrive_from || "").slice(0, 5))}"></label><label class="f">${L() === "en" ? "Arrival window ends" : "Llegan a más tardar"}<input class="in" type="time" id="vTo" value="${esc((cur.arrive_to || "").slice(0, 5))}"></label></div>
       <div class="f" style="font-size:13px;font-weight:600">${t("rooms")}</div>${roomPicker(cur.room_ids)}
       <label class="f">${t("prep")}<input class="in" id="vPrep" value="${esc(cur.prep || "")}"></label>
       <div class="grid2"><label class="f">${t("shutoff")}<select class="in" id="vShut"><option value="">${t("none")}</option><option value="water" ${cur.shutoff === "water" ? "selected" : ""}>${t("water")}</option><option value="power" ${cur.shutoff === "power" ? "selected" : ""}>${t("power")}</option></select></label>
@@ -1038,6 +1044,7 @@
     openModal(L() === "en" ? "Change visit" : "Cambiar visita", html, (m) => {
       bindPills(m);
       m.querySelector("#save").onclick = (e) => saving(e.target, async () => {
+        checkTimes(m);
         const p = await sb.rpc("publish_visit_version", { p_visit: v.id, p_date: val(m, "vDate"), p_from: val(m, "vFrom") || null, p_to: val(m, "vTo") || null, p_until: val(m, "vUntil") || null, p_rooms: pickedRooms(m), p_prep: val(m, "vPrep") || null, p_shutoff: val(m, "vShut") || null, p_needs_access: m.querySelector("#vAccess").checked, p_note: val(m, "vNote") || null, p_by_phone: m.querySelector("#vPhone").checked });
         if (p.error) throw p.error;
         const th = await threadFor("visit", v.id);
