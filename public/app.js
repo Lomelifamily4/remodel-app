@@ -23,7 +23,7 @@
   };
   function emptyData() {
     return { members: [], rooms: [], activities: [], visits: [], versions: [], responses: [], blocks: [], tasks: [], threads: [], messages: [],
-      reads: [], attachments: [], flagReviews: [], contract: null, schedule: [], payments: [], approvals: [], changes: [], changeVersions: [], documents: [] };
+      reads: [], attachments: [], flagReviews: [], selections: [], selVersions: [], punch: [], costs: [], contract: null, schedule: [], payments: [], approvals: [], changes: [], changeVersions: [], documents: [] };
   }
   const isTeam = () => ["owner", "admin", "lead"].includes(S.role);
   const canDecide = () => ["owner", "admin", "lead", "decision"].includes(S.role);
@@ -232,7 +232,11 @@
       attachments: q("attachments", "id,parent_kind,parent_id,uploader,kind,mime,caption,label,created_at,markup,private_to_team", (x) => x.is("archived_at", null)),
       flagReviews: q("flag_reviews"),
       documents: q("documents", "*", (x) => x.is("archived_at", null)),
+      selections: q("selections", "*", (x) => x.is("archived_at", null).order("created_at")),
+      selVersions: q("selection_versions", "*", (x) => x.order("version")),
+      punch: q("punch_items", "*", (x) => x.is("archived_at", null).order("created_at")),
     };
+    if (["owner", "admin", "lead"].includes(S.role)) tasks.costs = q("costs", "*", (x) => x.is("archived_at", null).order("spent_on", { ascending: false }));
     if (S.seesMoney) Object.assign(tasks, {
       contract: q("contract", "*", (x) => x.maybeSingle()),
       schedule: q("payment_schedule", "*", (x) => x.is("archived_at", null).order("n")),
@@ -326,6 +330,12 @@
         if (a.fumes && r.sleepers) add(`fumes:${a.id}:${rid}`, "warn", L() === "en" ? "Strong smell where kids or pets sleep" : "Olor fuerte donde duermen niños o mascotas", `${r.name}: ${a.title}`, "all");
         if (r.only_bathroom && (a.shutoff === "water" || a.trade === "plumbing")) add(`bath:${a.id}:${rid}`, "warn", L() === "en" ? "Only working bathroom affected" : "Se afecta el único baño", `${r.name}: ${a.title} ${fDate(a.start_date)}`, "all");
       }
+    }
+    // Finish decisions that must be ordered soon
+    for (const sel of S.D.selections) {
+      if (!sel.need_by || sel.order_status) continue;
+      const orderBy = addDays(sel.need_by, -(sel.lead_days || 0));
+      if (orderBy <= addDays(today(), 3)) add(`sel:${sel.id}:${sel.current_version}`, sel.chosen_option ? "warn" : "err", sel.chosen_option ? (L() === "en" ? "Order soon" : "Pedir pronto") : (L() === "en" ? "Decision needed soon" : "Falta decidir pronto"), `${sel.title}${sel.room_id ? " · " + roomName(sel.room_id) : ""} · ${L() === "en" ? "order by" : "pedir antes del"} ${fDate(orderBy)}`, sel.chosen_option ? "team" : "all");
     }
     // Household blocks against visits
     for (const row of visitRows()) {
@@ -563,7 +573,89 @@
       return `<button class="item" data-go="room/${r.id}">${roomIcon(r.type, 28)}<div class="grow"><span class="ttl">${esc(r.name)}</span><span class="small">${esc((r.work_types || []).map(workLabel).join(" · "))}</span></div><span class="chip ${done === 100 ? "c-ok" : "c-mute"}">${done}%</span></button>`;
     }).join("");
     return `<div class="rowh"><h2 style="font-size:17px">${t("rooms")}</h2>${isTeam() ? `<button class="btn small primary" data-act="add-room">+ ${t("add_room")}</button>` : ""}</div>
-      <section class="card"><div class="list">${list || `<div class="empty">${L() === "en" ? "No rooms yet." : "Todavía no hay cuartos."}</div>`}</div></section>`;
+      <section class="card"><div class="list">${list || `<div class="empty">${L() === "en" ? "No rooms yet." : "Todavía no hay cuartos."}</div>`}</div></section>${punchCard()}`;
+  }
+  /* --------------------------- Finish decisions */
+  const selOptions = (sel) => ((S.D.selVersions.find((v) => v.selection_id === sel.id && v.version === sel.current_version) || {}).options || []);
+  function selectionsCard(roomId) {
+    const list = S.D.selections.filter((x) => x.room_id === roomId);
+    return `<section class="card"><div class="rowh"><h2>${L() === "en" ? "Finish decisions" : "Decisiones de acabados"}</h2>${isTeam() ? `<button class="btn small ghost" data-act="add-sel" data-id="${roomId}">+ ${t("add")}</button>` : ""}</div>
+      <div class="list">${list.map((x) => { const o = selOptions(x).find((k) => k.key === x.chosen_option);
+        const st = x.order_status ? `<span class="chip c-ok">${esc({ ordered: L() === "en" ? "Ordered" : "Pedido", received: L() === "en" ? "Received" : "Llegó", installed: L() === "en" ? "Installed" : "Instalado" }[x.order_status])}</span>` : o ? `<span class="chip c-info">✓ ${L() === "en" ? "Selected" : "Elegido"}</span>` : `<span class="chip c-warn">! ${L() === "en" ? "Choose" : "Elegir"}</span>`;
+        return `<button class="item" data-act="sel" data-id="${x.id}"><div class="grow"><span class="ttl">${esc(x.title)}</span><span class="small">${o ? esc(o.name) + " · " : ""}${x.need_by ? (L() === "en" ? "Needed by " : "Se necesita el ") + esc(fDate(x.need_by)) : ""}</span></div>${st}</button>`; }).join("") || `<div class="empty">—</div>`}</div></section>`;
+  }
+  function modalSelection(sel) {
+    const opts = selOptions(sel); const en = L() === "en";
+    const picked = sel.chosen_option;
+    const html = `<div class="small">${sel.need_by ? (en ? "Needed by " : "Se necesita el ") + esc(fDate(sel.need_by)) : ""}${sel.lead_days ? " · " + sel.lead_days + (en ? " days to arrive" : " días de entrega") : ""}${sel.buyer ? " · " + (en ? "Bought by " : "Compra: ") + esc(sel.buyer === "family" ? (en ? "the family" : "la familia") : (en ? "Ramon" : "Ramon")) : ""} · v${sel.current_version}</div>
+      ${opts.map((o) => `<div class="card" style="gap:6px;${picked === o.key ? "border:2px solid var(--primary)" : ""}"><b>${picked === o.key ? "✓ " : ""}${esc(o.name)}</b>
+        <span class="small">${o.price_delta_cents ? "+" + fMoney(o.price_delta_cents) : (en ? "No extra cost" : "Sin costo extra")}${o.days_delta ? " · +" + o.days_delta + (en ? " days" : " días") : ""}${o.link ? ` · <a href="${esc(/^https?:\/\//.test(o.link) ? o.link : "#")}" target="_blank" rel="noopener noreferrer">${en ? "Product link" : "Ver producto"}</a>` : ""}</span>
+        ${canDecide() && !isTeam() && picked !== o.key ? `<button class="btn small primary" data-pick="${esc(o.key)}" style="align-self:flex-start">${en ? "Choose this" : "Elegir"}</button>` : ""}</div>`).join("") || `<div class="empty">${en ? "Options coming soon." : "Pronto habrá opciones."}</div>`}
+      ${canDecide() && !isTeam() ? `<div class="small">${t("decision_note")} ${en ? "A price difference becomes part of the job once you choose." : ""}</div>` : ""}
+      ${isTeam() ? `<label class="f">${en ? "Order status" : "Estado del pedido"}<select class="in" id="oSt"><option value="">${t("none")}</option>${["ordered", "received", "installed"].map((k) => `<option value="${k}" ${sel.order_status === k ? "selected" : ""}>${k}</option>`).join("")}</select></label>
+        <div class="row"><button class="btn primary" id="saveSt">${t("save")}</button><button class="btn ghost" id="newVer">${en ? "Change options" : "Cambiar opciones"}</button></div>` : ""}
+      <button class="btn ghost" data-thread="1">${en ? "Ask about this" : "Preguntar"}</button>`;
+    openModal(sel.title, html, (m) => {
+      m.querySelectorAll("[data-pick]").forEach((b) => (b.onclick = () => saving(b, async () => {
+        const o = opts.find((k) => k.key === b.dataset.pick);
+        const summary = `${sel.title} v${sel.current_version}: ${o.name}${o.price_delta_cents ? " +" + fMoney(o.price_delta_cents) : ""}${o.days_delta ? " +" + o.days_delta + " days" : ""}`;
+        const r = await sb.rpc("choose_option", { p_selection: sel.id, p_version: sel.current_version, p_option: o.key, p_summary: summary, p_device: navigator.userAgent.slice(0, 180) });
+        if (r.error) throw r.error; notify("selection_chosen", sel.id);
+      })));
+      const ss = m.querySelector("#saveSt"); if (ss) ss.onclick = (e) => saving(e.target, async () => { const r = await sb.from("selections").update({ order_status: val(m, "oSt") || null }).eq("id", sel.id); if (r.error) throw r.error; });
+      const nv = m.querySelector("#newVer"); if (nv) nv.onclick = () => { closeModal(true); modalAddSelection(sel.room_id, sel); };
+      m.querySelector("[data-thread]").onclick = async () => { closeModal(true); const th = await threadFor("room", sel.room_id); if (th) go("chat/" + th.id); };
+    });
+  }
+  function modalAddSelection(roomId, sel) {
+    const en = L() === "en"; const prev = sel ? selOptions(sel) : [];
+    const optRow = (o, i) => `<div class="card orow" style="padding:10px;gap:6px"><b>${en ? "Option" : "Opción"} ${i + 1}</b><input class="in on" placeholder="${en ? "Name (e.g. White subway tile)" : "Nombre"}" value="${esc(o.name || "")}">
+      <div class="grid2"><input class="in op" inputmode="decimal" placeholder="${en ? "+ $ (blank = no extra)" : "+ $"}" value="${o.price_delta_cents ? (o.price_delta_cents / 100).toFixed(2) : ""}"><input class="in od" type="number" placeholder="${en ? "+ days" : "+ días"}" value="${o.days_delta || ""}"></div>
+      <input class="in ol" placeholder="${en ? "Product link (optional)" : "Enlace (opcional)"}" value="${esc(o.link || "")}"></div>`;
+    const html = (sel ? "" : `<label class="f">${t("title")}<input class="in" id="sTitle" placeholder="${en ? "Guest bath tile" : "Azulejo del baño"}"></label>
+      <div class="grid2"><label class="f">${en ? "Needed by" : "Se necesita el"}<input class="in" type="date" id="sNeed"></label><label class="f">${en ? "Days to arrive" : "Días de entrega"}<input class="in" type="number" id="sLead" min="0"></label></div>
+      <label class="f">${en ? "Who buys it" : "Quién compra"}<select class="in" id="sBuyer"><option value="lead">Ramon</option><option value="family">${en ? "The family" : "La familia"}</option></select></label>`) +
+      `<div id="oRows" style="display:flex;flex-direction:column;gap:8px">${(prev.length ? prev : [{}, {}]).map(optRow).join("")}</div>
+      <button class="btn small ghost" id="addOpt">+ ${en ? "Add option" : "Agregar opción"}</button>
+      ${sel ? `<label class="f">${t("change_note")}<input class="in" id="sNote"></label><div class="small">${en ? "Publishing new options clears the earlier choice. It stays in the approval record." : "Las nuevas opciones borran la elección anterior (queda en el registro)."}</div>` : ""}
+      <button class="btn primary" id="save">${t("publish")}</button>`;
+    openModal(sel ? sel.title : (en ? "New finish decision" : "Nueva decisión"), html, (m) => {
+      m.querySelector("#addOpt").onclick = () => { const n = m.querySelectorAll(".orow").length; if (n >= 6) return; const d = document.createElement("div"); d.innerHTML = optRow({}, n); m.querySelector("#oRows").appendChild(d.firstElementChild); };
+      m.querySelector("#save").onclick = (e) => saving(e.target, async () => {
+        const options = [...m.querySelectorAll(".orow")].map((el, i) => ({ key: String.fromCharCode(97 + i), name: el.querySelector(".on").value.trim(), price_delta_cents: el.querySelector(".op").value ? toCents(el.querySelector(".op").value) : 0, days_delta: Number(el.querySelector(".od").value) || 0, link: el.querySelector(".ol").value.trim() || null })).filter((o) => o.name);
+        if (!options.length) throw new Error(en ? "Add at least one option." : "Agrega al menos una opción.");
+        let id = sel && sel.id;
+        if (!id) { const r = await sb.from("selections").insert({ project_id: S.project.id, room_id: roomId, title: val(m, "sTitle") || "Decision", need_by: val(m, "sNeed") || null, lead_days: Number(val(m, "sLead")) || null, buyer: val(m, "sBuyer") }).select().single(); if (r.error) throw r.error; id = r.data.id; }
+        const p = await sb.rpc("publish_selection_version", { p_selection: id, p_options: options, p_note: sel ? val(m, "sNote") || null : null }); if (p.error) throw p.error;
+        notify("selection_ready", id);
+      });
+    });
+  }
+  /* --------------------------- Punch list */
+  function punchCard() {
+    const en = L() === "en"; const items = S.D.punch;
+    if (!items.length && !canDecide()) return "";
+    return `<section class="card"><div class="rowh"><h2>${en ? "Punch list" : "Lista de pendientes"}</h2>${canDecide() ? `<button class="btn small ghost" data-act="add-punch">+ ${t("add")}</button>` : ""}</div>
+      <div class="list">${items.map((x) => `<button class="item" data-act="punch" data-id="${x.id}"><div class="grow"><span class="ttl">${esc(x.title)}</span><span class="small">${x.room_id ? esc(roomName(x.room_id)) + " · " : ""}${x.owner_email ? esc(first(x.owner_email)) : ""}${x.due_on ? " · " + esc(fDate(x.due_on)) : ""}</span></div><span class="chip ${x.status === "resolved" ? "c-ok" : x.status === "reopened" ? "c-err" : "c-warn"}">${x.status === "resolved" ? "✓ " + (en ? "Resolved" : "Resuelto") : x.status === "reopened" ? (en ? "Reopened" : "Reabierto") : (en ? "Open" : "Abierto")}</span></button>`).join("") || `<div class="empty">${en ? "Nothing on the punch list." : "Nada pendiente."}</div>`}</div></section>`;
+  }
+  function modalPunch(x) {
+    const en = L() === "en";
+    if (x) {
+      const proof = x.proof_attachment ? `<img src="${fileUrl(x.proof_attachment)}" alt="" style="max-width:100%;border-radius:12px">` : "";
+      openModal(x.title, `<div class="small">${x.room_id ? esc(roomName(x.room_id)) + " · " : ""}${x.owner_email ? esc(nameOf(x.owner_email)) : ""}${x.resolved_by ? " · " + (en ? "Resolved by " : "Resuelto por ") + esc(first(x.resolved_by)) : ""}</div>${proof}
+        ${x.status !== "resolved" ? `<button class="btn primary" id="res">${en ? "Mark resolved (add a photo)" : "Marcar resuelto (con foto)"}</button>` : `<button class="btn ghost" id="reopen">${en ? "Reopen" : "Reabrir"}</button>`}`, (m) => {
+        const r = m.querySelector("#res"); if (r) r.onclick = () => { const i = document.createElement("input"); i.type = "file"; i.accept = "image/*"; i.onchange = () => saving(r, async () => { const f = i.files[0]; let att = null; if (f) att = await uploadBlob(await shrink(f), { name: "proof.jpg", kind: "photo", client_id: uid(), parent_kind: "punch", parent_id: x.id }); const u = await sb.from("punch_items").update({ status: "resolved", resolved_by: S.email, resolved_at: new Date().toISOString(), proof_attachment: att ? att.id : null }).eq("id", x.id); if (u.error) throw u.error; }); i.click(); };
+        const ro = m.querySelector("#reopen"); if (ro) ro.onclick = (e) => saving(e.target, async () => { const u = await sb.from("punch_items").update({ status: "reopened" }).eq("id", x.id); if (u.error) throw u.error; notify("punch_reopened", x.id); });
+      });
+      return;
+    }
+    const people = S.D.members.filter((p) => p.role !== "viewer");
+    openModal(en ? "Add punch item" : "Agregar pendiente", `<label class="f">${t("title")}<input class="in" id="pT" placeholder="${en ? "Touch up paint by the window" : "Retocar pintura junto a la ventana"}"></label>
+      <label class="f">${t("room")}<select class="in" id="pR"><option value="">—</option>${S.D.rooms.map((r) => `<option value="${r.id}">${esc(r.name)}</option>`).join("")}</select></label>
+      <div class="grid2"><label class="f">${t("assign_to")}<select class="in" id="pO">${people.map((p) => `<option value="${esc(p.email)}" ${p.role === "lead" ? "selected" : ""}>${esc(p.name || p.email)}</option>`).join("")}</select></label><label class="f">${t("due")}<input class="in" type="date" id="pD"></label></div>
+      <button class="btn primary" id="save">${t("save")}</button>`, (m) => {
+      m.querySelector("#save").onclick = (e) => saving(e.target, async () => { const r = await sb.from("punch_items").insert({ project_id: S.project.id, title: val(m, "pT"), room_id: val(m, "pR") || null, owner_email: val(m, "pO"), due_on: val(m, "pD") || null }); if (r.error) throw r.error; });
+    });
   }
   function pageRoom() {
     const r = S.D.rooms.find((x) => x.id === S.page.id); if (!r) return "";
@@ -573,6 +665,7 @@
     return `<section class="card"><div class="rowh" style="align-items:center">${roomIcon(r.type, 34)}<div class="grow" style="flex:1;margin-left:10px"><h2 style="font-size:18px">${esc(r.name)}</h2><span class="small">${esc((r.work_types || []).map(workLabel).join(" · "))}</span></div>${isTeam() ? `<button class="btn small ghost" data-act="edit-room" data-id="${r.id}">${L() === "en" ? "Edit" : "Editar"}</button>` : ""}</div>
       ${flags.length ? `<div class="chips">${flags.map((f) => `<span class="chip c-mute">${esc(f)}</span>`).join("")}</div>` : ""}</section>
       <section class="card"><h2>${L() === "en" ? "Work" : "Trabajos"}</h2><div class="list">${acts.map((a) => `<button class="item" data-act="activity" data-id="${a.id}"><div class="grow"><span class="ttl">${esc(a.title)}</span><span class="small">${esc(fDate(a.start_date))} – ${esc(fDate(a.end_date))}</span></div><span class="chip ${statusChip(a.status)}">${esc(t(a.status))}</span></button>`).join("") || `<div class="empty">—</div>`}</div></section>
+      ${selectionsCard(r.id)}
       <section class="card"><div class="rowh"><h2>${L() === "en" ? "Photos" : "Fotos"}</h2><button class="btn small ghost" data-act="room-photo" data-id="${r.id}">+ ${t("photo")}</button></div>
         <div class="thumbs">${photos.map((p) => `<img src="${fileUrl(p.id)}" alt="${esc(p.caption || r.name)}" loading="lazy" data-act="view-photo" data-id="${p.id}">`).join("") || `<div class="empty">—</div>`}</div>
         <div class="small">${L() === "en" ? "Adding a photo never marks work complete." : "Subir una foto no marca el trabajo como terminado."}</div></section>
@@ -694,13 +787,15 @@
     if (S.seesMoney) {
       const total = (S.D.contract && S.D.contract.total_cents) || 0;
       const approvedChanges = S.D.changes.filter((c) => c.status === "approved").reduce((s, c) => { const v = S.D.changeVersions.find((x) => x.change_id === c.id && x.version === c.current_version); return s + ((v && v.price_cents) || 0); }, 0);
+      const chosenExtras = S.D.selections.reduce((a, x) => { const o = selOptions(x).find((k) => k.key === x.chosen_option); return a + ((o && o.price_delta_cents) || 0); }, 0);
+      const approvedAll = approvedChanges + chosenExtras;
       const paid = S.D.payments.filter((p) => p.status === "received").reduce((s, p) => s + Number(p.received_amount_cents || 0), 0);
-      const remaining = total + approvedChanges - paid;
+      const remaining = total + approvedAll - paid;
       const pending = S.D.payments.filter((p) => p.status !== "received");
       const sch = S.D.schedule;
       const unapproved = sch.length && sch.some((x) => !x.approved_at);
       money = `<section class="hero">${HOUSE_ART}<div class="lbl">${t("remaining")}</div><div class="big" style="font-size:28px">${fMoney(remaining)}</div>
-        <div class="grid2" style="grid-template-columns:repeat(3,minmax(0,1fr));font-size:12px;color:#DCE7EE"><div>${t("contract")}<br><b style="color:#fff;font-size:14px">${fMoney(total)}</b></div><div>${t("changes")}<br><b style="color:#fff;font-size:14px">+${fMoney(approvedChanges)}</b></div><div>${t("paid")}<br><b style="color:#fff;font-size:14px">${fMoney(paid)}</b></div></div></section>
+        <div class="grid2" style="grid-template-columns:repeat(3,minmax(0,1fr));font-size:12px;color:#DCE7EE"><div>${t("contract")}<br><b style="color:#fff;font-size:14px">${fMoney(total)}</b></div><div>${t("changes")}<br><b style="color:#fff;font-size:14px">+${fMoney(approvedAll)}</b></div><div>${t("paid")}<br><b style="color:#fff;font-size:14px">${fMoney(paid)}</b></div></div></section>
         ${pending.map((p) => paymentCard(p)).join("")}
         <section class="card"><div class="rowh"><h2>${t("schedule_payments")}</h2>${isTeam() ? `<button class="btn small ghost" data-act="money-setup">${L() === "en" ? "Set up" : "Configurar"}</button>` : ""}</div>
           <div class="list">${sch.map((x) => { const pay = S.D.payments.filter((p) => p.schedule_id === x.id).slice(-1)[0];
@@ -711,8 +806,18 @@
       if (aps.length) money += `<section class="card"><h2>${t("approvals")}</h2><div class="list">${aps.slice().reverse().map((a) => `<div class="item"><div class="grow"><span class="ttl">${esc(a.summary)}</span><span class="small">${a.decision === "approved" ? "✓" : "✕"} ${esc(nameOf(a.email))} · ${esc(fAgo(a.created_at))} · v${a.version ?? ""} · #${esc((a.hash || "").slice(0, 8))}</span></div></div>`).join("")}</div></section>`;
     }
     const docs = S.D.documents.map((d) => `<a class="item" href="${fileUrl(d.attachment_id)}" target="_blank" rel="noopener" style="text-decoration:none;color:inherit">${ic("file", 22)}<div class="grow"><span class="ttl">${esc(d.title)}</span><span class="small">${esc(d.kind)}${!d.published ? " · " + t("private_team") : ""}</span></div></a>`).join("");
+    let costs = "";
+    if (isTeam()) {
+      const total = S.D.costs.reduce((a, c) => a + Number(c.total_cents || 0), 0);
+      const byTrade = {}; S.D.costs.forEach((c) => (byTrade[c.trade || "other"] = (byTrade[c.trade || "other"] || 0) + Number(c.total_cents || 0)));
+      costs = `<section class="card"><div class="rowh"><h2>${L() === "en" ? "Job costs" : "Costos"} · ${t("private_team")}</h2><button class="btn small ghost" data-act="add-cost">+ ${L() === "en" ? "Receipt" : "Recibo"}</button></div>
+        <div class="rowh"><span class="muted">${L() === "en" ? "Total spent" : "Total gastado"}</span><b>${fMoney(total)}</b></div>
+        <div class="chips">${Object.entries(byTrade).map(([k, v]) => `<span class="chip c-mute">${esc(workLabel(k))} ${fMoney(v)}</span>`).join("")}</div>
+        <div class="list">${S.D.costs.slice(0, 8).map((c) => `<div class="item" style="cursor:default"><div class="grow"><span class="ttl">${esc(c.vendor || "—")}</span><span class="small">${c.spent_on ? esc(fDate(c.spent_on)) : ""}${c.trade ? " · " + esc(workLabel(c.trade)) : ""}${c.room_id ? " · " + esc(roomName(c.room_id)) : ""}${c.change_id ? " · " + (L() === "en" ? "change order" : "cambio") : ""}</span></div><b>${fMoney(c.total_cents)}</b>${c.attachment_id ? `<a href="${fileUrl(c.attachment_id)}" target="_blank" rel="noopener" aria-label="Receipt photo">${ic("file", 20)}</a>` : ""}</div>`).join("") || `<div class="empty">—</div>`}</div>
+        <div class="small">${L() === "en" ? "Only Marc, Mario and Ramon can see this. Never shown to the family." : "Solo el equipo lo ve."}</div></section>`;
+    }
     const logBtn = isTeam() ? `<button class="btn ghost" data-go="log">${L() === "en" ? "Daily log" : "Bitácora diaria"}</button>` : "";
-    return money + logBtn + `<section class="card"><div class="rowh"><h2>${t("documents")}</h2>${isTeam() ? `<button class="btn small ghost" data-act="add-doc">${t("upload_doc")}</button>` : ""}</div><div class="list">${docs || `<div class="empty">—</div>`}</div></section>`;
+    return money + costs + logBtn + `<section class="card"><div class="rowh"><h2>${t("documents")}</h2>${isTeam() ? `<button class="btn small ghost" data-act="add-doc">${t("upload_doc")}</button>` : ""}</div><div class="list">${docs || `<div class="empty">—</div>`}</div></section>`;
   }
   function paymentCard(p) {
     const sch = S.D.schedule.find((x) => x.id === p.schedule_id) || {};
@@ -1253,6 +1358,27 @@
       case "back": history.length > 1 ? history.back() : go(S.tab); break;
       case "settings": modalSettings(); break;
       case "print": window.print(); break;
+      case "add-sel": modalAddSelection(id); break;
+      case "sel": modalSelection(S.D.selections.find((x) => x.id === id)); break;
+      case "add-punch": modalPunch(); break;
+      case "punch": modalPunch(S.D.punch.find((x) => x.id === id)); break;
+      case "add-cost": {
+        const en = L() === "en";
+        openModal(en ? "Add receipt" : "Agregar recibo", `<input type="file" id="cF" accept="image/*,application/pdf" capture="environment">
+          <div class="grid2"><label class="f">${en ? "Store / vendor" : "Tienda"}<input class="in" id="cV" placeholder="Home Depot"></label><label class="f">${en ? "Total ($)" : "Total ($)"}<input class="in" id="cT" inputmode="decimal"></label></div>
+          <div class="grid2"><label class="f">${t("date")}<input class="in" type="date" id="cD" value="${today()}"></label><label class="f">${t("trade")}<select class="in" id="cTr">${TRADES.map((x) => `<option value="${x}">${esc(workLabel(x))}</option>`).join("")}</select></label></div>
+          <label class="f">${t("room")}<select class="in" id="cR"><option value="">—</option>${S.D.rooms.map((r) => `<option value="${r.id}">${esc(r.name)}</option>`).join("")}</select></label>
+          <label class="f">${en ? "Change order (optional)" : "Cambio (opcional)"}<select class="in" id="cC"><option value="">—</option>${S.D.changes.map((c) => `<option value="${c.id}">#${c.number} ${esc(c.title)}</option>`).join("")}</select></label>
+          <button class="btn primary" id="save">${t("save")}</button><div class="small">${t("private_team")}</div>`, (m) => {
+          m.querySelector("#save").onclick = (e) => saving(e.target, async () => {
+            const f = m.querySelector("#cF").files[0]; let att = null;
+            if (f) att = await uploadBlob(/pdf/.test(f.type) ? f : await shrink(f), { name: f.name || "receipt.jpg", kind: /pdf/.test(f.type) ? "pdf" : "photo", client_id: uid(), parent_kind: "cost", private_to_team: true });
+            const r = await sb.from("costs").insert({ project_id: S.project.id, vendor: val(m, "cV") || null, total_cents: toCents(val(m, "cT")), spent_on: val(m, "cD") || null, trade: val(m, "cTr"), room_id: val(m, "cR") || null, change_id: val(m, "cC") || null, attachment_id: att ? att.id : null });
+            if (r.error) throw r.error;
+          });
+        });
+        break;
+      }
       case "confirm": confirmAccess(id, el.dataset.ver); break;
       case "suggest": modalSuggest(id, el.dataset.ver); break;
       case "quick": quick(el.dataset.k, id); break;

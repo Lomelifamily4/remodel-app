@@ -45,6 +45,10 @@
     payments: [{ id: PAY, project_id: P, schedule_id: PS1, amount_cents: 100000, status: "requested", created_at: new Date().toISOString() }],
     approvals: [], changes: [{ id: CH, project_id: P, number: 1, title: "Replace cracked subfloor", current_version: 1, status: "sent" }],
     change_versions: [{ id: id(), change_id: CH, project_id: P, version: 1, scope: "Replace one 4x8 subfloor sheet", price_cents: 45000, days_impact: 0 }],
+    selections: [{ id: "sel1", project_id: P, room_id: R2, title: "Guest bath tile", need_by: d(4), lead_days: 3, current_version: 1, chosen_option: null, buyer: "lead" }],
+    selection_versions: [{ id: "sv1", selection_id: "sel1", project_id: P, version: 1, options: [{ key: "a", name: "White subway", price_delta_cents: 0 }, { key: "b", name: "Zellige green", price_delta_cents: 42000, days_delta: 2, link: "https://example.com/tile" }] }],
+    punch_items: [{ id: "pu1", project_id: P, room_id: R1, title: "Touch up paint by the window", owner_email: "ramon@x.com", status: "open", created_at: new Date().toISOString() }],
+    costs: [{ id: "c1", project_id: P, vendor: "Home Depot", total_cents: 18734, spent_on: d(0), trade: "paint", room_id: R1 }],
     projects: [{ id: P, name: "Jamison Remodel", settings: { day_start: "07:00", day_end: "18:00" }, branding: { business: "Ramon Rodriguez" } }],
   };
   window.__CALLS = [];

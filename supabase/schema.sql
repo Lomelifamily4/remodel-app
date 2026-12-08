@@ -914,3 +914,39 @@ begin
     insert into storage.buckets (id, name, public) values ('files', 'files', false) on conflict (id) do nothing;
   end if;
 end $$;
+
+-- =========================================================================
+-- 13. Finish decisions: a decision-maker picks one option of the CURRENT version.
+--     The pick is stamped in approvals (with the option name in the summary) and saved on the selection.
+-- =========================================================================
+create or replace function public.choose_option(p_selection uuid, p_version integer, p_option text, p_summary text, p_device text default null) returns uuid
+language plpgsql security definer set search_path = public as $$
+declare s public.selections; sv public.selection_versions; opt jsonb; aid uuid;
+begin
+  select * into s from public.selections where id = p_selection for update;
+  if s.id is null or not public.can_decide(s.project_id) then raise exception 'not allowed'; end if;
+  if p_version <> s.current_version then raise exception 'outdated: a newer version exists'; end if;
+  select * into sv from public.selection_versions where selection_id = p_selection and version = p_version;
+  select o into opt from jsonb_array_elements(sv.options) o where o ->> 'key' = p_option;
+  if opt is null then raise exception 'unknown option'; end if;
+  insert into public.approvals (project_id, record_kind, record_id, version_id, version, decision, amount_cents, days_impact, summary, device)
+  values (s.project_id, 'selection', p_selection, sv.id, p_version, 'approved', nullif(opt ->> 'price_delta_cents','')::bigint, nullif(opt ->> 'days_delta','')::integer, p_summary, left(p_device, 200))
+  returning id into aid;
+  update public.selections set chosen_option = p_option where id = p_selection;
+  return aid;
+end $$;
+grant execute on function public.choose_option(uuid,integer,text,text,text) to authenticated;
+
+-- Publish a new version of a selection's options (team). Clears the earlier pick, which stays in approvals.
+create or replace function public.publish_selection_version(p_selection uuid, p_options jsonb, p_note text default null) returns integer
+language plpgsql security definer set search_path = public as $$
+declare s public.selections; nv integer;
+begin
+  select * into s from public.selections where id = p_selection for update;
+  if s.id is null or not public.is_team(s.project_id) then raise exception 'not allowed'; end if;
+  nv := s.current_version + 1;
+  insert into public.selection_versions (selection_id, project_id, version, options, note) values (p_selection, s.project_id, nv, coalesce(p_options,'[]'::jsonb), p_note);
+  update public.selections set current_version = nv, chosen_option = null where id = p_selection;
+  return nv;
+end $$;
+grant execute on function public.publish_selection_version(uuid,jsonb,text) to authenticated;

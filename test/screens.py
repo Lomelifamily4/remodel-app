@@ -51,6 +51,15 @@ with sync_playwright() as p:
             pg.goto("http://127.0.0.1:8799/#people"); pg.wait_for_timeout(500); shot("people")
             pg.goto("http://127.0.0.1:8799/#print/schedule"); pg.wait_for_timeout(500); shot("print-schedule")
             pg.goto("http://127.0.0.1:8799/#log"); pg.wait_for_timeout(500); shot("log")
+        pg.click("nav.tabs [data-tab=rooms]"); pg.wait_for_timeout(200); shot("rooms-punch")
+        pg.click("main [data-go^='room/']:has-text('Guest bath')"); pg.wait_for_timeout(300); shot("room-page")
+        pg.click("[data-act=sel]"); pg.wait_for_timeout(200); shot("selection")
+        if role == "decision":
+            pg.click("#modal [data-pick=b]"); pg.wait_for_timeout(400)
+            n = pg.evaluate("window.__CALLS.filter(c => c[0]==='rpc' && c[1]==='choose_option').length")
+            assert n == 1, "choose_option not called"
+        else:
+            pg.click("#modal [data-x]")
         if role == "decision":
             pg.click("nav.tabs [data-tab=files]"); pg.wait_for_timeout(200)
             pg.click("[data-act=pay-sent]"); pg.wait_for_timeout(200); shot("pay-sent"); pg.click("#modal [data-x]")
