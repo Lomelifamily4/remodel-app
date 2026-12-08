@@ -1,0 +1,89 @@
+/* In-browser stand-in for Supabase, for local screen tests only. Never deployed (not under public/). */
+(function () {
+  const P = "11111111-1111-4111-8111-111111111111";
+  const ROLE = window.__ROLE || "owner", ME = window.__ME || "marc@masonpacificconstruction.com", LANG = window.__LANG || "en";
+  const d = (n) => { const x = new Date(); x.setDate(x.getDate() + n); return x.toISOString().slice(0, 10); };
+  const id = () => crypto.randomUUID();
+  const R1 = id(), R2 = id(), R3 = id(), A1 = id(), A2 = id(), A3 = id(), A4 = id(), V1 = id(), V2 = id(), TH = id(), PS1 = id(), PS2 = id(), PAY = id(), CH = id();
+  const DB = window.__DB = {
+    members: [
+      { project_id: P, email: "marc@masonpacificconstruction.com", name: "Marc Lomeli", role: "owner", language: "en", status: "active", sees_money: true },
+      { project_id: P, email: "ramon@x.com", name: "Ramon Rodriguez", role: "lead", language: "es-MX-SON", status: "active", sees_money: true, phone: "+16195550100" },
+      { project_id: P, email: "annabel@x.com", name: "Annabel Jamison", role: "decision", language: "en", status: "active", sees_money: true, phone: "+16195550101" },
+      { project_id: P, email: "josh@x.com", name: "Josh Jamison", role: "decision", language: "en", status: "invited", sees_money: true, invite_expires_at: d(6) },
+    ],
+    rooms: [
+      { id: R1, project_id: P, name: "Living room", type: "living", work_types: ["paint", "flooring"], daily_use: true, must_empty: true, only_bathroom: false, sleepers: false },
+      { id: R2, project_id: P, name: "Guest bath", type: "bathroom", work_types: ["fixtures", "paint"], daily_use: true, only_bathroom: true, sleepers: false },
+      { id: R3, project_id: P, name: "Kids' room", type: "bedroom", work_types: ["paint"], daily_use: true, sleepers: true },
+    ],
+    activities: [
+      { id: A1, project_id: P, title: "Downstairs painting", trade: "paint", done_by: "crew", room_ids: [R1], start_date: d(0), end_date: d(4), status: "in_progress", progress: 20, cure_hours: 24 },
+      { id: A2, project_id: P, title: "Toilet install", trade: "plumbing", done_by: "Pacific Plumbing", room_ids: [R2], start_date: d(1), end_date: d(1), status: "confirmed", shutoff: "water" },
+      { id: A3, project_id: P, title: "Lighting", trade: "lighting", done_by: "Bright Electric", room_ids: [R1], start_date: d(2), end_date: d(3), status: "tentative" },
+      { id: A4, project_id: P, title: "Flooring", trade: "flooring", done_by: "crew", room_ids: [R1], start_date: d(3), end_date: d(5), status: "tentative", material_status: "ordered" },
+    ],
+    visits: [{ id: V1, project_id: P, activity_id: A1, current_version: 2, crew_status: "scheduled" }, { id: V2, project_id: P, activity_id: A2, current_version: 1, crew_status: "scheduled" }],
+    visit_versions: [
+      { id: id(), visit_id: V1, project_id: P, version: 1, visit_date: d(0), arrive_from: "07:00", arrive_to: "08:00", work_until: "18:00", room_ids: [R1], prep: "Clear furniture", needs_access: true, created_by: "ramon@x.com", created_at: new Date().toISOString() },
+      { id: "vv2", visit_id: V1, project_id: P, version: 2, visit_date: d(1), arrive_from: "09:00", arrive_to: "10:00", work_until: "18:00", room_ids: [R1], prep: "Clear furniture", needs_access: true, change_note: "Arrival moved to 9", created_by: "ramon@x.com", created_at: new Date().toISOString() },
+      { id: "vv3", visit_id: V2, project_id: P, version: 1, visit_date: d(1), arrive_from: "08:00", arrive_to: "09:00", work_until: "14:00", room_ids: [R2], shutoff: "water", needs_access: true, created_by: "ramon@x.com", created_at: new Date().toISOString() },
+    ],
+    access_responses: [{ id: id(), project_id: P, visit_id: V1, version_id: "vv2", email: "annabel@x.com", response: "confirmed", created_at: new Date().toISOString() }],
+    household_blocks: [{ id: id(), project_id: P, room_id: null, starts_on: d(5), ends_on: d(5), reason: "Family party" }],
+    tasks: [{ id: id(), project_id: P, title: "Clear living room furniture", owner_email: ME, created_by: "ramon@x.com", status: "open", due_on: d(0), created_at: new Date().toISOString() }],
+    threads: [{ id: TH, project_id: P, kind: "general", ref_id: null }],
+    messages: [
+      { id: id(), project_id: P, thread_id: TH, author_email: "ramon@x.com", kind: "text", body: "Mañana ponemos el drywall en la yarda a las ocho", lang: "es-MX-SON", translations: { en: "Tomorrow we're putting the drywall in the yard at 8:00", flagged: ["yarda"] }, created_at: new Date(Date.now() - 3600e3).toISOString(), attachment_ids: [], meta: {} },
+      { id: id(), project_id: P, thread_id: TH, author_email: ME, kind: "text", body: "Sounds good, thanks!", lang: "en", translations: {}, created_at: new Date(Date.now() - 1800e3).toISOString(), attachment_ids: [], meta: {}, edited_at: new Date().toISOString() },
+      { id: id(), project_id: P, thread_id: TH, author_email: "ramon@x.com", kind: "approval", body: "Replace cracked subfloor", lang: "es-MX-SON", translations: {}, created_at: new Date().toISOString(), attachment_ids: [], meta: { change_id: CH }, needs_answer_from: "annabel@x.com" },
+    ],
+    message_reads: [],
+    attachments: [], flag_reviews: [], documents: [],
+    contract: [{ project_id: P, total_cents: 2500000 }],
+    payment_schedule: [{ id: PS1, project_id: P, n: 1, label: "Deposit", amount_cents: 100000, approved_at: new Date().toISOString() }, { id: PS2, project_id: P, n: 2, label: "After painting", amount_cents: 800000, approved_at: new Date().toISOString() }],
+    payments: [{ id: PAY, project_id: P, schedule_id: PS1, amount_cents: 100000, status: "requested", created_at: new Date().toISOString() }],
+    approvals: [], changes: [{ id: CH, project_id: P, number: 1, title: "Replace cracked subfloor", current_version: 1, status: "sent" }],
+    change_versions: [{ id: id(), change_id: CH, project_id: P, version: 1, scope: "Replace one 4x8 subfloor sheet", price_cents: 45000, days_impact: 0 }],
+    projects: [{ id: P, name: "Jamison Remodel", settings: { day_start: "07:00", day_end: "18:00" }, branding: { business: "Ramon Rodriguez" } }],
+  };
+  window.__CALLS = [];
+  function Q(table) {
+    let rows = () => (DB[table] || []).slice(); const filters = []; let single = 0, op = "select", payload = null;
+    const self = {
+      select() { return self; }, eq(k, v) { filters.push((r) => r[k] === v); return self; }, neq(k, v) { filters.push((r) => r[k] !== v); return self; },
+      is(k, v) { filters.push((r) => (r[k] == null) === (v === null)); return self; }, in(k, vs) { filters.push((r) => vs.includes(r[k])); return self; },
+      order() { return self; }, limit() { return self; }, range() { return self; },
+      maybeSingle() { single = 1; return self; }, single() { single = 2; return self; },
+      insert(p) { op = "insert"; payload = p; return self; }, update(p) { op = "update"; payload = p; return self; }, upsert(p) { op = "upsert"; payload = p; return self; },
+      then(res, rej) {
+        window.__CALLS.push([table, op, payload]);
+        let out;
+        if (op === "insert" || op === "upsert") { const arr = (Array.isArray(payload) ? payload : [payload]).map((x) => Object.assign({ id: id(), created_at: new Date().toISOString() }, x)); DB[table] = (DB[table] || []).concat(arr); out = single ? arr[0] : arr; }
+        else if (op === "update") { const hit = rows().filter((r) => filters.every((f) => f(r))); hit.forEach((r) => Object.assign(r, payload)); out = hit; }
+        else { const hit = rows().filter((r) => filters.every((f) => f(r))); out = single ? hit[0] || null : hit; }
+        return Promise.resolve({ data: out, error: null }).then(res, rej);
+      },
+    };
+    return self;
+  }
+  window.supabase = {
+    createClient() {
+      return {
+        auth: {
+          getSession: async () => ({ data: { session: { access_token: "tok", user: { email: ME } } } }),
+          onAuthStateChange() {}, signOut: async () => ({}), signInWithOtp: async () => ({}), verifyOtp: async () => ({}),
+        },
+        rpc: async (fn, args) => {
+          window.__CALLS.push(["rpc", fn, args]);
+          if (fn === "my_projects") return { data: [{ project_id: P, name: "Jamison Remodel", role: ROLE, language: LANG, sees_money: true, member_name: DB.members.find((m) => m.email === ME).name }] };
+          if (fn === "respond_access") return { data: args.p_version === 2 || args.p_version === 1 ? "ok" : "outdated" };
+          if (fn === "mark_payment_sent") return { data: "ok" };
+          return { data: null, error: null };
+        },
+        from: (t) => Q(t),
+        channel() { const c = { on() { return c; }, subscribe() { return c; } }; return c; }, removeChannel() {},
+      };
+    },
+  };
+})();

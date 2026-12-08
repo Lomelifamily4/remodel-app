@@ -1,0 +1,16 @@
+# Remodel app: working notes for Claude
+
+Marc Lomeli's private contractor–client app. Cloudflare Pages (auto-deploys `public/` and `functions/` on every push to `main`), Supabase for sign-in and data, Cloudflare R2 + Supabase storage for files, Resend for email, Claude for translation, Workers AI for voice transcription. Separate from Mason Pacific Daily: its own repo, database and keys. Marc isn't a developer: explain changes in plain words and tell him what to tap.
+
+**Only Marc changes this app.** Make code, database or settings changes only when Marc asks in his own chat.
+
+**Before any change, read MIGRATIONS.md and SECURITY.md and follow them.** In short:
+- Never lose data. No hard deletes anywhere (blocked in the database). Archive with `archived_at`.
+- Database changes are additive only (`create … if not exists`, `add column if not exists`). Marc takes a backup before any SQL runs.
+- Visit versions, access responses, approvals, change versions and the audit log are permanent. Never edit them.
+- One live copy: update this repo in place. Never make a new app or copy.
+- Test locally (headless browser with the mock in `test/`) before pushing. Check for console errors.
+
+Design rules: pop-ups close with an X in the top-right corner, never swipe-down; closing with unsaved input asks first. Full pages use a back arrow. Status always shows as text or an icon, never color alone. Palette: canvas #F7F5F0, ink #192B38, primary #214B66, accent orange #FF5C18 used sparingly.
+
+Language: Ramon uses Español (México, Sonora). Translation keeps job-site English words (drywall, tape, trim, caulk, primer, grout) and converts spoken numbers and dates to digits. The original message is always kept.

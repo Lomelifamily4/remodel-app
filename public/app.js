@@ -1,0 +1,1307 @@
+/* Remodel app. One project, two views (project team and customers), English and Sonoran Spanish.
+   Rules this file follows (see MIGRATIONS.md):
+   - Nothing is deleted. Things are archived.
+   - Pop-ups close with the X in the top-right corner. No swipe-to-close. Unsaved input asks first.
+   - Nothing shows as "sent" until the server has it. Drafts and queued uploads live on the phone until then. */
+(function () {
+  "use strict";
+  const CFG = window.RA_CONFIG || {};
+  const sb = window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseAnonKey, {
+    auth: { persistSession: true, autoRefreshToken: true, storageKey: "ra-auth", detectSessionInUrl: false },
+  });
+  const $app = document.getElementById("app");
+  const LS = {
+    get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } },
+    set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} },
+  };
+
+  /* ------------------------------------------------------------------ state */
+  const S = {
+    session: null, email: "", projects: [], project: null, role: null, lang: LS.get("ra-lang", "en"), seesMoney: false,
+    tab: "project", page: null, schedView: LS.get("ra-sched-view", "list"), weekStart: null, chatThread: "all",
+    D: emptyData(), loadedAt: 0, online: navigator.onLine,
+  };
+  function emptyData() {
+    return { members: [], rooms: [], activities: [], visits: [], versions: [], responses: [], blocks: [], tasks: [], threads: [], messages: [],
+      reads: [], attachments: [], flagReviews: [], contract: null, schedule: [], payments: [], approvals: [], changes: [], changeVersions: [], documents: [] };
+  }
+  const isTeam = () => ["owner", "admin", "lead"].includes(S.role);
+  const canDecide = () => ["owner", "admin", "lead", "decision"].includes(S.role);
+  const isOwner = () => S.role === "owner";
+  const L = () => (S.lang === "es-MX-SON" ? "es-MX-SON" : "en");
+  const t = (k) => (I18N[L()] && I18N[L()][k]) || I18N.en[k] || k;
+
+  /* ------------------------------------------------------------------ helpers */
+  const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
+  const pad = (n) => String(n).padStart(2, "0");
+  const ymd = (d) => d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate());
+  const today = () => ymd(new Date());
+  const parseD = (s) => { const [y, m, d] = String(s).slice(0, 10).split("-").map(Number); return new Date(y, m - 1, d); };
+  const addDays = (s, n) => { const d = parseD(s); d.setDate(d.getDate() + n); return ymd(d); };
+  const locale = () => (L() === "en" ? "en-US" : "es-MX");
+  const fDate = (s, o) => parseD(s).toLocaleDateString(locale(), o || { weekday: "short", month: "short", day: "numeric" });
+  function fTime(s) {
+    if (!s) return "";
+    const [h, m] = String(s).split(":").map(Number);
+    const d = new Date(2000, 0, 1, h, m);
+    return d.toLocaleTimeString(locale(), { hour: "numeric", minute: m ? "2-digit" : undefined });
+  }
+  const fWin = (a, b) => (a ? fTime(a) + (b ? "–" + fTime(b) : "") : "");
+  const fMoney = (c) => (c == null ? "—" : "$" + (Number(c) / 100).toLocaleString("en-US", { minimumFractionDigits: 0, maximumFractionDigits: 2 }));
+  const toCents = (v) => Math.round(parseFloat(String(v).replace(/[^0-9.]/g, "")) * 100) || 0;
+  const fAgo = (iso) => new Date(iso).toLocaleString(locale(), { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  const nameOf = (email) => { const m = S.D.members.find((x) => x.email === email); return m ? (m.name || email.split("@")[0]) : (email || "").split("@")[0]; };
+  const first = (email) => nameOf(email).split(" ")[0];
+  const roomName = (id) => (S.D.rooms.find((r) => r.id === id) || {}).name || "";
+  const roomsText = (ids) => (ids || []).map(roomName).filter(Boolean).join(", ");
+  function toast(msg) { const el = document.getElementById("toast"); el.textContent = msg; el.classList.add("on"); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove("on"), 2600); }
+  const ICON = {
+    home: '<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
+    cal: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',
+    grid: '<rect x="3" y="3" width="8" height="8" rx="1"/><rect x="13" y="3" width="8" height="8" rx="1"/><rect x="3" y="13" width="8" height="8" rx="1"/><rect x="13" y="13" width="8" height="8" rx="1"/>',
+    chat: '<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/>',
+    file: '<path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/>',
+    gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
+    back: '<path d="M15 6l-6 6 6 6"/>', fwd: '<path d="M9 6l6 6-6 6"/>', x: '<path d="M6 6l12 12M18 6L6 18"/>',
+    cam: '<rect x="3" y="7" width="18" height="13" rx="2"/><circle cx="12" cy="13.5" r="3.5"/><path d="M9 7l1.5-3h3L15 7"/>',
+    mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
+    send: '<path d="M4 12l16-8-6 16-2-7z"/>', play: '<path d="M7 4l13 8-13 8z"/>', people: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 7M18 14a5 5 0 0 1 3.5 6"/>',
+  };
+  const ic = (n, s = 22, w = 1.8) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[n]}</svg>`;
+  const HOUSE_ART = '<svg class="art" aria-hidden="true" width="104" height="66" viewBox="0 0 132 84" fill="none"><circle cx="104" cy="22" r="11" stroke="#FF5C18" stroke-width="1.5"/><path d="M8 78 L8 46 L44 20 L80 46 L80 78 M80 52 L120 52 L120 78 M26 78 L26 58 L38 58 L38 78 M54 56 L68 56 L68 66 L54 66 Z M0 78 L132 78" stroke="#4A6478" stroke-width="1.2" stroke-linejoin="round"/></svg>';
+
+  async function token() { const { data } = await sb.auth.getSession(); return data.session && data.session.access_token; }
+  async function api(path, body, opts) {
+    const r = await fetch("/api/" + path, { method: "POST", headers: Object.assign({ Authorization: "Bearer " + (await token()) }, body instanceof FormData ? {} : { "content-type": "application/json" }), body: body instanceof FormData ? body : JSON.stringify(body || {}) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || j.ok === false) { const e = new Error(j.message || "Request failed"); e.code = j.code; throw e; }
+    return j;
+  }
+  const notify = (event, ref, extra) => api("notify", Object.assign({ project_id: S.project.id, event, ref }, extra || {})).catch(() => {});
+
+  /* ------------------------------------------------------------------ IndexedDB outbox: messages and uploads wait here until the server has them */
+  const IDB = {
+    db: null,
+    open() { return this.db || (this.db = new Promise((res, rej) => { const r = indexedDB.open("ra-outbox", 1); r.onupgradeneeded = () => r.result.createObjectStore("q", { keyPath: "client_id" }); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); })); },
+    async tx(mode, fn) { const d = await this.open(); return new Promise((res, rej) => { const x = d.transaction("q", mode); const st = x.objectStore("q"); const out = fn(st); x.oncomplete = () => res(out && out.result); x.onerror = () => rej(x.error); }); },
+    put(v) { return this.tx("readwrite", (s) => s.put(v)); },
+    del(k) { return this.tx("readwrite", (s) => s.delete(k)); },
+    all() { return this.tx("readonly", (s) => s.getAll()); },
+  };
+  let OUT = [];
+  async function loadOutbox() { try { OUT = (await IDB.all()) || []; } catch (e) { OUT = []; } }
+  let flushing = false;
+  async function flushOutbox() {
+    if (flushing || !navigator.onLine || !S.project) return;
+    flushing = true;
+    try {
+      for (const item of [...OUT].sort((a, b) => a.created - b.created)) {
+        try { await sendQueued(item); await IDB.del(item.client_id); OUT = OUT.filter((x) => x.client_id !== item.client_id); }
+        catch (e) { item.error = String(e.message || e); if (!navigator.onLine) break; }
+      }
+    } finally { flushing = false; }
+    if (S.tab === "chat") render();
+  }
+  async function uploadBlob(blob, meta) {
+    const fd = new FormData();
+    fd.append("file", blob, meta.name || "file");
+    fd.append("project_id", S.project.id);
+    fd.append("client_id", meta.client_id);
+    fd.append("kind", meta.kind || "photo");
+    if (meta.parent_kind) fd.append("parent_kind", meta.parent_kind);
+    if (meta.parent_id) fd.append("parent_id", meta.parent_id);
+    if (meta.caption) fd.append("caption", meta.caption);
+    if (meta.markup) fd.append("markup", JSON.stringify(meta.markup));
+    if (meta.private_to_team) fd.append("private_to_team", "1");
+    const j = await api("upload", fd);
+    return j.attachment;
+  }
+  async function sendQueued(item) {
+    // 1) files first, each with its own stable id so a retry never makes a duplicate
+    const ids = [];
+    for (let i = 0; i < (item.files || []).length; i++) {
+      const f = item.files[i];
+      const a = await uploadBlob(f.blob, { name: f.name, kind: f.kind, client_id: item.client_id + "-f" + i, markup: f.markup, parent_kind: "message" });
+      ids.push(a.id);
+    }
+    // 2) the message (client_id is unique in the database)
+    const row = { project_id: S.project.id, thread_id: item.thread_id, author_email: S.email, kind: item.kind, body: item.body || null, lang: L(),
+      attachment_ids: ids, needs_answer_from: item.needs_answer_from || null, urgent: !!item.urgent, meta: item.meta || {}, client_id: item.client_id };
+    let { data, error } = await sb.from("messages").insert(row).select().single();
+    if (error && /duplicate|unique/i.test(error.message)) { ({ data, error } = await sb.from("messages").select().eq("client_id", item.client_id).single()); }
+    if (error) throw error;
+    api("translate", { message_id: data.id }).catch(() => {});
+    notify(item.needs_answer_from ? "needs_answer" : "message", data.id);
+    S.D.messages.push(data);
+  }
+  async function queueMessage(item) {
+    item.client_id = item.client_id || uid(); item.created = Date.now();
+    await IDB.put(item); OUT.push(item);
+    render(); flushOutbox();
+  }
+
+  /* ------------------------------------------------------------------ sign-in */
+  function showLogin(stage, msg) {
+    const email = LS.get("ra-login-email", "");
+    if (stage === "code") {
+      $app.innerHTML = `<div class="login"><div class="box"><h1>${esc(t("project") === "Proyecto" ? "Revisa tu correo" : "Check your email")}</h1>
+        <p>${L() === "en" ? "We sent a sign-in code to" : "Te mandamos un código a"} <b>${esc(email)}</b>.</p>
+        <label class="sr" for="code">Code</label><input id="code" inputmode="numeric" autocomplete="one-time-code" placeholder="123456" maxlength="10">
+        <button class="btn primary" id="go">${L() === "en" ? "Sign in" : "Entrar"}</button>
+        <button class="btn outline-light" id="back">${L() === "en" ? "Use a different email" : "Usar otro correo"}</button>
+        <div class="err" id="err">${esc(msg || "")}</div></div></div>`;
+      const go = async () => {
+        const code = document.getElementById("code").value.trim(); if (!code) return;
+        document.getElementById("go").textContent = "…";
+        const { error } = await sb.auth.verifyOtp({ email, token: code, type: "email" });
+        if (error) { document.getElementById("go").textContent = L() === "en" ? "Sign in" : "Entrar"; document.getElementById("err").textContent = L() === "en" ? "That code didn't work. Check it or send a new one." : "Ese código no funcionó."; }
+      };
+      document.getElementById("go").onclick = go;
+      document.getElementById("code").onkeydown = (e) => { if (e.key === "Enter") go(); };
+      document.getElementById("back").onclick = () => showLogin("email");
+      setTimeout(() => document.getElementById("code").focus(), 50);
+      return;
+    }
+    $app.innerHTML = `<div class="login"><div class="box"><h1>${L() === "en" ? "Sign in" : "Entrar"}</h1>
+      <p>${L() === "en" ? "Enter the email your invite was sent to. We'll email you a 6-digit code. No password." : "Escribe el correo donde te llegó la invitación. Te mandamos un código de 6 dígitos."}</p>
+      <label class="sr" for="em">Email</label><input id="em" type="email" autocomplete="email" placeholder="you@email.com" value="${esc(email)}">
+      <button class="btn primary" id="send">${L() === "en" ? "Email me a code" : "Mándame el código"}</button>
+      <div class="seg" role="group" aria-label="Language" style="align-self:flex-start"><button aria-pressed="${L() === "en"}" data-l="en">English</button><button aria-pressed="${L() !== "en"}" data-l="es-MX-SON">Español</button></div>
+      <div class="err" id="err">${esc(msg || "")}</div></div></div>`;
+    $app.querySelectorAll("[data-l]").forEach((b) => (b.onclick = () => { S.lang = b.dataset.l; LS.set("ra-lang", S.lang); showLogin("email", msg); }));
+    const send = async () => {
+      const em = document.getElementById("em").value.trim().toLowerCase();
+      if (!/.+@.+\..+/.test(em)) { document.getElementById("err").textContent = "Enter a valid email."; return; }
+      document.getElementById("send").textContent = "…";
+      LS.set("ra-login-email", em);
+      const { error } = await sb.auth.signInWithOtp({ email: em, options: { shouldCreateUser: false } });
+      if (error) {
+        document.getElementById("send").textContent = L() === "en" ? "Email me a code" : "Mándame el código";
+        document.getElementById("err").textContent = /rate|seconds/i.test(error.message) ? "Too many tries. Wait a minute and try again." : (/not found|signups/i.test(error.message) ? "That email doesn't have an invite yet. Ask Marc to add you." : "Couldn't send the code. Check your connection.");
+        return;
+      }
+      showLogin("code");
+    };
+    document.getElementById("send").onclick = send;
+    document.getElementById("em").onkeydown = (e) => { if (e.key === "Enter") send(); };
+  }
+
+  async function onSession(s) {
+    S.session = s;
+    if (!s) { showLogin("email"); return; }
+    S.email = (s.user.email || "").toLowerCase();
+    try { await sb.rpc("claim_invites"); } catch (e) {}
+    const { data, error } = await sb.rpc("my_projects");
+    if (error && !navigator.onLine && LS.get("ra-projects", null)) S.projects = LS.get("ra-projects", []);
+    else S.projects = data || [];
+    LS.set("ra-projects", S.projects);
+    if (!S.projects.length) { showLogin("email", "That email isn't on a project yet. Ask Marc to add you."); await sb.auth.signOut(); return; }
+    const want = LS.get("ra-project", null);
+    const p = S.projects.find((x) => x.project_id === want) || S.projects[0];
+    S.project = { id: p.project_id, name: p.name }; S.role = p.role; S.seesMoney = p.sees_money; S.myName = p.member_name;
+    if (!LS.get("ra-lang-set", false)) { S.lang = p.language; LS.set("ra-lang", S.lang); }
+    LS.set("ra-project", S.project.id);
+    document.documentElement.lang = L() === "en" ? "en" : "es";
+    await loadOutbox();
+    const cached = LS.get("ra-cache-" + S.project.id, null);
+    if (cached) { S.D = Object.assign(emptyData(), cached); }
+    routeFromHash();
+    render();
+    await loadAll();
+    flushOutbox();
+    subscribe();
+  }
+
+  /* ------------------------------------------------------------------ data */
+  async function loadAll() {
+    if (!navigator.onLine || !S.project) return;
+    const P = S.project.id;
+    const q = (tbl, sel, f) => { let x = sb.from(tbl).select(sel || "*").eq("project_id", P); return f ? f(x) : x; };
+    const tasks = {
+      members: q("members", "email,name,role,language,phone,status,sees_money,invite_expires_at,joined_at", (x) => x.neq("status", "removed")),
+      rooms: q("rooms", "*", (x) => x.is("archived_at", null).order("created_at")),
+      activities: q("activities", "*", (x) => x.is("archived_at", null).order("start_date")),
+      visits: q("visits", "*", (x) => x.is("archived_at", null)),
+      versions: q("visit_versions", "*", (x) => x.order("version")),
+      responses: q("access_responses", "*", (x) => x.order("created_at")),
+      blocks: q("household_blocks", "*", (x) => x.is("archived_at", null)),
+      tasks: q("tasks", "*", (x) => x.is("archived_at", null).order("created_at", { ascending: false })),
+      threads: q("threads"),
+      messages: q("messages", "*", (x) => x.is("archived_at", null).order("created_at", { ascending: false }).limit(300)),
+      attachments: q("attachments", "id,parent_kind,parent_id,uploader,kind,mime,caption,label,created_at,markup,private_to_team", (x) => x.is("archived_at", null)),
+      flagReviews: q("flag_reviews"),
+      documents: q("documents", "*", (x) => x.is("archived_at", null)),
+    };
+    if (S.seesMoney) Object.assign(tasks, {
+      contract: q("contract", "*", (x) => x.maybeSingle()),
+      schedule: q("payment_schedule", "*", (x) => x.is("archived_at", null).order("n")),
+      payments: q("payments", "*", (x) => x.order("created_at")),
+      approvals: q("approvals", "*", (x) => x.order("seq")),
+      changes: q("changes", "*", (x) => x.is("archived_at", null).order("number")),
+      changeVersions: q("change_versions", "*", (x) => x.order("version")),
+    });
+    const keys = Object.keys(tasks);
+    const res = await Promise.all(keys.map((k) => tasks[k]));
+    let failed = false;
+    keys.forEach((k, i) => { if (res[i].error) { failed = true; console.warn(k, res[i].error.message); } else S.D[k] = res[i].data; });
+    S.D.messages = (S.D.messages || []).slice().reverse();
+    const ids = S.D.messages.map((m) => m.id);
+    if (ids.length) { const r = await sb.from("message_reads").select("message_id,email,read_at").in("message_id", ids.slice(-200)); if (!r.error) S.D.reads = r.data; }
+    S.loadedAt = Date.now();
+    if (!failed) LS.set("ra-cache-" + S.project.id, S.D);
+    render();
+  }
+  let chan = null;
+  function subscribe() {
+    try {
+      if (chan) sb.removeChannel(chan);
+      chan = sb.channel("p-" + S.project.id)
+        .on("postgres_changes", { event: "*", schema: "public", table: "messages", filter: "project_id=eq." + S.project.id }, () => softRefresh())
+        .on("postgres_changes", { event: "*", schema: "public", table: "visits", filter: "project_id=eq." + S.project.id }, () => softRefresh())
+        .subscribe();
+    } catch (e) {}
+  }
+  let softT = null;
+  function softRefresh() { clearTimeout(softT); softT = setTimeout(loadAll, 400); }
+  setInterval(() => { if (document.visibilityState === "visible" && S.project) loadAll(); }, 45000);
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && S.project) { loadAll(); flushOutbox(); } });
+  window.addEventListener("online", () => { S.online = true; render(); loadAll(); flushOutbox(); });
+  window.addEventListener("offline", () => { S.online = false; render(); });
+
+  /* ------------------------------------------------------------------ derived data */
+  const curVersion = (v) => S.D.versions.find((x) => x.visit_id === v.id && x.version === v.current_version);
+  function visitRows() {
+    return S.D.visits.map((v) => ({ v, cur: curVersion(v), act: S.D.activities.find((a) => a.id === v.activity_id) })).filter((r) => r.cur);
+  }
+  function accessState(row) {
+    const resp = S.D.responses.filter((r) => r.version_id === row.cur.id);
+    const last = resp[resp.length - 1];
+    if (!row.cur.needs_access) return { state: "na" };
+    if (!last) return { state: "needed" };
+    if (last.response === "confirmed") return { state: "confirmed", by: last.email, at: last.created_at, history: resp };
+    return { state: "suggested", by: last.email, at: last.created_at, r: last, history: resp };
+  }
+  function nextVisit() {
+    const td = today();
+    const rows = visitRows().filter((r) => r.cur.visit_date >= td && r.v.crew_status !== "canceled" && !(r.cur.visit_date === td && r.v.crew_status === "done"));
+    rows.sort((a, b) => (a.cur.visit_date + (a.cur.arrive_from || "")).localeCompare(b.cur.visit_date + (b.cur.arrive_from || "")));
+    return rows[0] || null;
+  }
+  const actLabel = (a) => (a ? a.title : t("visit"));
+  const statusChip = (s) => ({ tentative: "c-mute", confirmed: "c-info", in_progress: "c-info", waiting: "c-warn", complete: "c-ok" }[s] || "c-mute");
+  function overallProgress() {
+    const acts = S.D.activities; if (!acts.length) return 0;
+    return Math.round(acts.reduce((s, a) => s + (a.status === "complete" ? 100 : a.progress || 0), 0) / acts.length);
+  }
+
+  /* ------------------------------------------------------------------ auto flags (warn, never block) */
+  function computeFlags() {
+    const out = [];
+    const A = S.D.activities, R = S.D.rooms;
+    const overlap = (a, b) => a.start_date <= b.end_date && b.start_date <= a.end_date;
+    const shared = (a, b) => (a.room_ids || []).filter((x) => (b.room_ids || []).includes(x));
+    const room = (id) => R.find((r) => r.id === id) || {};
+    const add = (key, sev, title, body, who) => out.push({ key, sev, title, body, who: who || "team" });
+    for (const a of A) for (const b of A) {
+      if (a.id >= b.id) continue;
+      const rs = shared(a, b);
+      if (rs.length) {
+        const rn = rs.map((x) => room(x).name).join(", ");
+        const pair = [[a, b], [b, a]];
+        for (const [x, y] of pair) {
+          if (x.trade === "flooring" && y.trade === "paint" && x.start_date < y.end_date) add(`order:${x.id}:${y.id}`, "err", L() === "en" ? "Flooring before painting is done" : "Piso antes de terminar la pintura", `${rn}: ${x.title} ${fDate(x.start_date)} · ${y.title} ${L() === "en" ? "ends" : "termina"} ${fDate(y.end_date)}`);
+          if (["lighting", "fixtures"].includes(x.trade) && y.trade === "paint" && x.start_date < y.end_date) add(`order:${x.id}:${y.id}`, "warn", L() === "en" ? "Fixtures before painting is done" : "Luminarias antes de terminar la pintura", `${rn}: ${x.title} · ${y.title}`);
+          if (x.dust && ["paint", "flooring"].includes(y.trade) && overlap(x, y) && x.id !== y.id) add(`dust:${x.id}:${y.id}`, "warn", L() === "en" ? "Dusty work next to finish work" : "Trabajo con polvo junto a acabados", `${rn}: ${x.title} · ${y.title}`);
+          if (x.cure_hours > 0 && y.start_date > x.start_date && y.start_date <= addDays(x.end_date, Math.ceil(x.cure_hours / 24))) add(`cure:${x.id}:${y.id}`, "warn", L() === "en" ? "Next work starts before cure time ends" : "El siguiente trabajo empieza antes del secado", `${rn}: ${x.title} (${x.cure_hours} h) → ${y.title} ${fDate(y.start_date)}`);
+          if (x.needs_inspection && !x.inspection_passed_at && ["paint", "drywall", "tile", "flooring"].includes(y.trade) && y.start_date > x.start_date) add(`insp:${x.id}:${y.id}`, "err", L() === "en" ? "Inspection not logged before closing up" : "Falta la inspección antes de cerrar", `${rn}: ${x.title} → ${y.title} ${fDate(y.start_date)}`);
+        }
+      }
+      if (a.done_by && b.done_by && a.done_by === b.done_by && a.done_by !== "crew" && overlap(a, b) && !rs.length) add(`sub:${a.id}:${b.id}`, "err", L() === "en" ? "Same sub booked twice" : "El mismo subcontratista en dos lugares", `${a.done_by}: ${a.title} · ${b.title}`);
+    }
+    for (const a of A) {
+      if (a.material_status !== "received" && a.material_status && a.start_date <= addDays(today(), 3) && a.status !== "complete") add(`mat:${a.id}`, "err", L() === "en" ? "Material not received yet" : "El material no ha llegado", `${a.title} ${fDate(a.start_date)}${a.material_note ? " · " + a.material_note : ""}`);
+      for (const rid of a.room_ids || []) {
+        const r = room(rid);
+        if (a.fumes && r.sleepers) add(`fumes:${a.id}:${rid}`, "warn", L() === "en" ? "Strong smell where kids or pets sleep" : "Olor fuerte donde duermen niños o mascotas", `${r.name}: ${a.title}`, "all");
+        if (r.only_bathroom && (a.shutoff === "water" || a.trade === "plumbing")) add(`bath:${a.id}:${rid}`, "warn", L() === "en" ? "Only working bathroom affected" : "Se afecta el único baño", `${r.name}: ${a.title} ${fDate(a.start_date)}`, "all");
+      }
+    }
+    // Household blocks against visits
+    for (const row of visitRows()) {
+      if (row.v.crew_status === "canceled") continue;
+      for (const b of S.D.blocks) {
+        if (row.cur.visit_date < b.starts_on || row.cur.visit_date > b.ends_on) continue;
+        const hit = !b.room_id || (row.cur.room_ids || []).includes(b.room_id);
+        if (hit) add(`block:${b.id}:${row.v.id}:${row.v.current_version}`, "err", L() === "en" ? "Visit during unavailable time" : "Visita cuando no hay disponibilidad", `${actLabel(row.act)} ${fDate(row.cur.visit_date)} · ${b.room_id ? roomName(b.room_id) : t("whole_house")}${b.reason ? " · " + b.reason : ""}`, "team");
+      }
+      const st = (S.project.settings || {}).day_start || "07:00", en = (S.project.settings || {}).day_end || "18:00";
+      if (row.cur.arrive_from && (row.cur.arrive_from < st || (row.cur.work_until && row.cur.work_until > en))) add(`hours:${row.v.id}:${row.v.current_version}`, "warn", L() === "en" ? "Outside normal work hours" : "Fuera del horario normal", `${actLabel(row.act)} ${fDate(row.cur.visit_date)} ${fWin(row.cur.arrive_from, row.cur.work_until)}`, "team");
+      if (row.cur.shutoff && row.cur.visit_date >= today()) add(`shut:${row.v.id}:${row.v.current_version}`, "info", (row.cur.shutoff === "water" ? (L() === "en" ? "Water shutoff" : "Corte de agua") : (L() === "en" ? "Power shutoff" : "Corte de luz")), `${fDate(row.cur.visit_date)} · ${fWin(row.cur.arrive_from, row.cur.work_until)}`, "all");
+    }
+    const reviewed = new Set(S.D.flagReviews.map((f) => f.flag_key));
+    const seen = new Set();
+    return out.filter((f) => { if (seen.has(f.key) || reviewed.has(f.key)) return false; seen.add(f.key); return f.who === "all" || isTeam(); });
+  }
+
+  /* ------------------------------------------------------------------ routing */
+  function routeFromHash() {
+    const h = location.hash.replace(/^#/, "");
+    const [a, b] = h.split("/");
+    if (a === "visit" && b) { S.tab = "schedule"; S.page = { type: "visit", id: b }; }
+    else if (a === "chat") { S.tab = "chat"; S.chatThread = b || "all"; S.page = null; }
+    else if (a === "room" && b) { S.tab = "rooms"; S.page = { type: "room", id: b }; }
+    else if (["project", "schedule", "rooms", "files"].includes(a)) { S.tab = a; S.page = null; }
+    else if (a === "people") { S.page = { type: "people" }; }
+  }
+  window.addEventListener("hashchange", () => { routeFromHash(); render(); window.scrollTo(0, 0); });
+  const go = (hash) => { if (location.hash === "#" + hash) { routeFromHash(); render(); } else location.hash = hash; };
+
+  /* ------------------------------------------------------------------ render */
+  function render() {
+    if (!S.project) return;
+    const tabs = [["project", "home"], ["schedule", "cal"], ["rooms", "grid"], ["chat", "chat"], ["files", "file"]];
+    const unread = unreadCount();
+    let body = "";
+    try {
+      if (S.page && S.page.type === "visit") body = pageVisit();
+      else if (S.page && S.page.type === "room") body = pageRoom();
+      else if (S.page && S.page.type === "people") body = pagePeople();
+      else body = ({ project: viewProject, schedule: viewSchedule, rooms: viewRooms, chat: viewChat, files: viewFiles }[S.tab] || viewProject)();
+    } catch (e) { console.error(e); body = `<div class="card"><b>Something went wrong showing this screen.</b><span class="muted">${esc(e.message)}</span></div>`; }
+    const sub = S.page ? "" : `<div class="sub">${esc(S.project.branding_business || "Ramon Rodriguez")} · ${esc(t("lead"))}</div>`;
+    const title = S.page ? pageTitle() : S.project.name;
+    const left = S.page ? `<button class="iconbtn" data-act="back" aria-label="${t("close") === "Close" ? "Back" : "Atrás"}">${ic("back", 22, 2)}</button>` : "";
+    $app.innerHTML = `<div class="shell">
+      <header class="top"><div style="display:flex;align-items:center;gap:2px;min-width:0">${left}<div class="t"><h1>${esc(title)}</h1>${sub}</div></div>
+        <button class="iconbtn" data-act="settings" aria-label="${esc(t("settings"))}">${ic("gear")}</button></header>
+      <main>${!S.online ? `<div class="banner">${esc(t("offline"))}</div>` : ""}${body}</main>
+      ${S.tab === "chat" && !S.page ? composeBar() : ""}
+      <nav class="tabs" aria-label="Tabs">${tabs.map(([k, i]) => `<button data-tab="${k}" ${S.tab === k && !S.page ? 'aria-current="page"' : ""}>${ic(i, 22, S.tab === k ? 2 : 1.8)}${esc(t(k))}${k === "chat" && unread ? `<span class="dot">${unread > 9 ? "9+" : unread}</span>` : ""}</button>`).join("")}</nav>
+    </div>`;
+    bind();
+    if (S.tab === "chat" && !S.page) afterChatRender();
+  }
+  function pageTitle() {
+    if (S.page.type === "visit") { const v = S.D.visits.find((x) => x.id === S.page.id); const a = v && S.D.activities.find((x) => x.id === v.activity_id); return actLabel(a); }
+    if (S.page.type === "room") return roomName(S.page.id) || t("room");
+    if (S.page.type === "people") return t("people");
+    return "";
+  }
+
+  /* --------------------------- Project */
+  function heroCard() {
+    const row = nextVisit();
+    if (!row) return `<section class="hero">${HOUSE_ART}<div class="lbl">${t("next_visit")}</div><div class="big">${esc(t("none_scheduled"))}</div></section>`;
+    const isToday = row.cur.visit_date === today();
+    const acc = accessState(row);
+    const accChip = acc.state === "needed" ? `<span class="chip c-warn">! ${t("access_needed")}</span>` : acc.state === "confirmed" ? `<span class="chip c-ok">✓ ${t("access_confirmed")} · ${esc(first(acc.by))}</span>` : acc.state === "suggested" ? `<span class="chip c-warn">↻ ${esc(first(acc.by))}: ${esc(t("suggest_time"))}</span>` : "";
+    const crew = row.v.crew_status === "late" ? `<span class="chip c-warn">${t("running_late")}${row.v.eta ? " · " + esc(row.v.eta) : ""}</span>` : row.v.crew_status === "on_the_way" ? `<span class="chip c-info">${t("on_the_way")}</span>` : row.v.crew_status === "arrived" ? `<span class="chip c-ok">✓ ${t("arrived")}</span>` : `<span class="chip c-info">✓ ${t("crew_scheduled")}</span>`;
+    const day = isToday ? (L() === "en" ? "Today" : "Hoy") : row.cur.visit_date === addDays(today(), 1) ? (L() === "en" ? "Tomorrow" : "Mañana") : "";
+    const btns = canDecide() && !isTeam() && acc.state !== "na" && acc.state !== "confirmed"
+      ? `<div class="row"><button class="btn amber" data-act="confirm" data-id="${row.v.id}" data-ver="${row.v.current_version}">${t("confirm_access")}</button><button class="btn outline-light" data-act="suggest" data-id="${row.v.id}" data-ver="${row.v.current_version}">${t("suggest_time")}</button></div>` : "";
+    return `<section class="hero">${HOUSE_ART}<div class="lbl">${isToday ? t("today_visit") : t("next_visit")}</div>
+      <button data-go="visit/${row.v.id}" style="all:unset;cursor:pointer;display:flex;flex-direction:column;gap:4px">
+        <div class="big">${esc(day ? day + " · " : "")}${esc(fDate(row.cur.visit_date))}</div>
+        <div>${esc(actLabel(row.act))}${row.cur.room_ids.length ? " · " + esc(roomsText(row.cur.room_ids)) : ""}</div>
+        <div class="muted" style="color:#DCE7EE">${t("crew_arrives")} ${esc(fWin(row.cur.arrive_from, row.cur.arrive_to))}${row.cur.work_until ? " · " + t("work_until") + " " + esc(fTime(row.cur.work_until)) : ""}</div></button>
+      <div class="chips">${crew}${accChip}</div>${btns}</section>`;
+  }
+  function quickButtons() {
+    const row = nextVisit();
+    if (!isTeam() || !row) return "";
+    return `<section class="grid2">
+      <button class="btn primary quick" data-act="quick" data-k="on_the_way" data-id="${row.v.id}">${t("on_the_way")}</button>
+      <button class="btn amber quick" data-act="quick" data-k="late" data-id="${row.v.id}">${t("running_late")}</button>
+      <button class="btn primary quick" data-act="quick" data-k="arrived" data-id="${row.v.id}">${t("arrived")}</button>
+      <button class="btn green quick" data-act="quick" data-k="done" data-id="${row.v.id}">${t("done_today")}</button></section>
+      <div class="small" style="margin-top:-4px">${L() === "en" ? "The family sees it here and you get a text ready to send." : "La familia lo ve aquí y se abre un texto listo para enviar."}</div>`;
+  }
+  function flagsCard(limit) {
+    const fl = computeFlags(); if (!fl.length) return "";
+    return `<section class="card" style="gap:8px"><div class="rowh"><h2>${t("flags")} · ${fl.length}</h2></div>${fl.slice(0, limit || 99).map((f) => `
+      <div class="flag ${f.sev === "err" ? "" : "warn"}"><b>${f.sev === "err" ? "⚠ " : "! "}${esc(f.title)}</b><div class="muted" style="color:var(--ink)">${esc(f.body)}</div>
+      ${isTeam() ? `<button class="btn small ghost" style="align-self:flex-start;min-height:36px" data-act="flag-ok" data-k="${esc(f.key)}">${t("ok_as_is")}</button>` : ""}</div>`).join("")}</section>`;
+  }
+  function myTasksCard() {
+    const mine = S.D.tasks.filter((x) => x.owner_email === S.email && x.status !== "done");
+    const asks = S.D.messages.filter((m) => m.needs_answer_from === S.email && !m.answered_at);
+    return `<section class="card"><div class="rowh"><h2>${t("my_tasks")}</h2>${canDecide() ? `<button class="btn small ghost" data-act="add-task">${t("add_task")}</button>` : ""}</div>
+      <div class="list">${asks.map((m) => `<button class="item" data-go="chat/${m.thread_id}"><div class="grow"><span class="ttl">${esc(L() === "en" ? "Answer " : "Contestar a ")}${esc(first(m.author_email))}</span><span class="small">${esc(msgText(m).slice(0, 80))}</span></div><span class="chip c-warn">?</span></button>`).join("")}
+      ${mine.map((x) => `<button class="item" data-act="task" data-id="${x.id}"><div class="grow"><span class="ttl">${esc(x.title)}</span><span class="small">${L() === "en" ? "From" : "De"} ${esc(first(x.created_by))}${x.due_on ? " · " + t("due") + " " + esc(fDate(x.due_on)) : ""}</span></div><span class="chip ${x.status === "clarify" ? "c-warn" : "c-info"}">${x.status === "clarify" ? "?" : t("due")}</span></button>`).join("")}
+      ${!mine.length && !asks.length ? `<div class="empty">${t("no_tasks")}</div>` : ""}</div></section>`;
+  }
+  function weekMini() {
+    const start = today(); const days = [...Array(7)].map((_, i) => addDays(start, i));
+    const acts = S.D.activities.filter((a) => a.end_date >= start && a.start_date <= days[6]).slice(0, 4);
+    if (!acts.length) return "";
+    return `<section class="card"><div class="rowh"><h2>${t("this_week")}</h2><a href="#schedule" data-sched="timeline" style="font-size:13px;font-weight:600">${t("full_timeline")}</a></div>${timelineGrid(days, acts, true)}</section>`;
+  }
+  function progressCard() {
+    const p = overallProgress();
+    return `<section class="card" style="gap:8px"><div class="rowh"><h2>${t("progress")}</h2><b>${p}%</b></div>
+      <div style="height:8px;border-radius:999px;background:var(--line2)" role="img" aria-label="${p}%"><div style="width:${Math.max(p, 2)}%;height:8px;border-radius:999px;background:var(--ok)"></div></div></section>`;
+  }
+  function viewProject() {
+    return heroCard() + quickButtons() + flagsCard(3) + myTasksCard() + weekMini() + progressCard();
+  }
+
+  /* --------------------------- Schedule */
+  function weekDays() {
+    if (!S.weekStart) S.weekStart = today();
+    return [...Array(7)].map((_, i) => addDays(S.weekStart, i));
+  }
+  function timelineGrid(days, acts, compact) {
+    const cols = `${compact ? 84 : 96}px repeat(7,minmax(0,1fr))`;
+    const td = today();
+    let h = `<div class="tl" style="grid-template-columns:${cols}"><span></span>${days.map((d) => `<span class="day ${d === td ? "today" : ""}">${esc(parseD(d).toLocaleDateString(locale(), { weekday: "short" }).slice(0, 2))}<br>${parseD(d).getDate()}</span>`).join("")}`;
+    for (const a of acts) {
+      const s = Math.max(0, days.indexOf(a.start_date) >= 0 ? days.indexOf(a.start_date) : (a.start_date < days[0] ? 0 : 7));
+      let e = days.indexOf(a.end_date); if (e < 0) e = a.end_date > days[6] ? 6 : -1;
+      h += `<div class="lab">${esc(a.title)}<span>${esc(roomsText(a.room_ids) || a.done_by || "")}</span></div>`;
+      if (s > 6 || e < 0) { h += `<span style="grid-column:span 7"></span>`; continue; }
+      for (let i = 0; i < s; i++) h += "<span></span>";
+      const span = e - s + 1;
+      const lab = { tentative: span > 1 ? t("tentative") : "?", waiting: "!", complete: "✓" }[a.status] || (span > 2 ? t(a.status) : "");
+      h += `<button class="bar ${esc(a.status)}" style="grid-column:span ${span}" data-act="activity" data-id="${a.id}" aria-label="${esc(a.title)}: ${esc(t(a.status))}">${esc(lab)}</button>`;
+      for (let i = e + 1; i < 7; i++) h += "<span></span>";
+    }
+    if (!compact) {
+      const bl = S.D.blocks.filter((b) => b.ends_on >= days[0] && b.starts_on <= days[6]);
+      if (bl.length) {
+        h += `<div class="lab">${L() === "en" ? "Household" : "Familia"}<span>${t("blocked")}</span></div>`;
+        days.forEach((d) => { const b = bl.find((x) => x.starts_on <= d && x.ends_on >= d); h += b ? `<span class="bar block" title="${esc(b.reason || "")}">${b.room_id ? esc(roomName(b.room_id).slice(0, 6)) : (L() === "en" ? "Out" : "No")}</span>` : "<span></span>"; });
+      }
+    }
+    return h + "</div>";
+  }
+  function viewSchedule() {
+    const days = weekDays();
+    const nav = `<div class="rowh" style="align-items:center"><button class="iconbtn" data-act="wk" data-d="-7" aria-label="Previous week">${ic("back", 20, 2)}</button>
+      <b>${esc(fDate(days[0], { month: "short", day: "numeric" }))} – ${esc(fDate(days[6], { month: "short", day: "numeric" }))}</b>
+      <button class="iconbtn" data-act="wk" data-d="7" aria-label="Next week">${ic("fwd", 20, 2)}</button></div>`;
+    const toggle = `<div class="rowh"><div class="seg" role="group" aria-label="View"><button data-act="sv" data-v="list" aria-pressed="${S.schedView === "list"}">${t("list")}</button><button data-act="sv" data-v="timeline" aria-pressed="${S.schedView === "timeline"}">${t("timeline")}</button></div>
+      ${isTeam() ? `<button class="btn small primary" data-act="add-activity">${t("add_activity")}</button>` : ""}</div>`;
+    let content;
+    if (S.schedView === "timeline") {
+      const acts = S.D.activities.filter((a) => a.end_date >= days[0] && a.start_date <= days[6]);
+      content = `<section class="card" style="padding:12px">${acts.length ? timelineGrid(days, acts) : `<div class="empty">${t("none_scheduled")}</div>`}</section>
+        <div class="small">${L() === "en" ? "Solid = confirmed · Dashed or ? = pending · ! = waiting on material · ✓ = complete · Blue day = today" : "Sólido = confirmado · Punteado o ? = pendiente · ! = esperando material · ✓ = terminado"}</div>`;
+    } else {
+      const rows = visitRows().filter((r) => r.cur.visit_date >= days[0] && r.cur.visit_date <= addDays(days[0], 13)).sort((a, b) => (a.cur.visit_date + (a.cur.arrive_from || "")).localeCompare(b.cur.visit_date + (b.cur.arrive_from || "")));
+      const byDay = {};
+      rows.forEach((r) => (byDay[r.cur.visit_date] = byDay[r.cur.visit_date] || []).push(r));
+      content = Object.keys(byDay).length ? Object.keys(byDay).map((d) => `<section class="card"><h2>${esc(fDate(d, { weekday: "long", month: "short", day: "numeric" }))}</h2><div class="list">${byDay[d].map((r) => {
+        const acc = accessState(r);
+        return `<button class="item" data-go="visit/${r.v.id}"><div class="grow"><span class="ttl">${esc(actLabel(r.act))}</span><span class="small">${esc(fWin(r.cur.arrive_from, r.cur.arrive_to))}${r.cur.room_ids.length ? " · " + esc(roomsText(r.cur.room_ids)) : ""}${r.act && r.act.done_by && r.act.done_by !== "crew" ? " · " + esc(r.act.done_by) : ""}</span></div>
+          ${r.v.crew_status === "canceled" ? `<span class="chip c-err">✕</span>` : acc.state === "needed" ? `<span class="chip c-warn">! ${t("access")}</span>` : acc.state === "confirmed" ? `<span class="chip c-ok">✓</span>` : acc.state === "suggested" ? `<span class="chip c-warn">↻</span>` : ""}</button>`;
+      }).join("")}</div></section>`).join("") : `<section class="card"><div class="empty">${t("none_scheduled")}</div></section>`;
+    }
+    return toggle + nav + flagsCard(3) + content + (canDecide() ? `<button class="btn ghost" data-act="block">${t("add_unavailable")}</button>` : "");
+  }
+
+  /* --------------------------- Visit page */
+  function pageVisit() {
+    const v = S.D.visits.find((x) => x.id === S.page.id);
+    if (!v) return `<section class="card"><div class="empty">${L() === "en" ? "This visit isn't available." : "Esta visita no está disponible."}</div></section>`;
+    const row = { v, cur: curVersion(v), act: S.D.activities.find((a) => a.id === v.activity_id) };
+    if (!row.cur) return "";
+    const acc = accessState(row);
+    const prev = S.D.versions.filter((x) => x.visit_id === v.id && x.version < v.current_version).slice(-1)[0];
+    const banner = row.cur.version > 1 ? `<section class="card" style="background:var(--warnbg);border-color:var(--warnbg)"><b style="color:var(--warn)">${t("updated_by")} ${esc(first(row.cur.created_by))} · ${esc(fAgo(row.cur.created_at))}${row.cur.agreed_by_phone ? " · " + t("by_phone") : ""}</b>
+      <span style="color:var(--warn);font-size:13px">${esc(row.cur.change_note || "")}${prev ? ` (${L() === "en" ? "was" : "antes"} ${esc(fDate(prev.visit_date))} ${esc(fWin(prev.arrive_from, prev.arrive_to))})` : ""}</span></section>` : "";
+    const crewTxt = { scheduled: t("crew_scheduled"), on_the_way: t("on_the_way"), late: t("running_late") + (v.eta ? " · " + v.eta : ""), arrived: t("arrived"), done: t("done_today"), canceled: L() === "en" ? "Canceled" : "Cancelado" }[v.crew_status];
+    const accTxt = acc.state === "na" ? (L() === "en" ? "Not needed" : "No se necesita") : acc.state === "needed" ? "! " + t("access_needed") : acc.state === "confirmed" ? "✓ " + first(acc.by) : "↻ " + first(acc.by) + ": " + (acc.r.suggested_date ? fDate(acc.r.suggested_date) + " " : "") + fWin(acc.r.suggested_from, acc.r.suggested_to);
+    const thread = S.D.threads.find((x) => x.kind === "visit" && x.ref_id === v.id);
+    const tmsgs = thread ? S.D.messages.filter((m) => m.thread_id === thread.id) : [];
+    const history = acc.history && acc.history.length > 1 ? `<div class="small">${acc.history.map((r) => `${esc(first(r.email))}: ${r.response === "confirmed" ? (L() === "en" ? "confirmed" : "confirmó") : (L() === "en" ? "suggested another time" : "sugirió otra hora")} ${esc(fAgo(r.created_at))}`).join(" → ")}</div>` : "";
+    return `${banner}
+      <section class="card"><div class="big" style="font-family:var(--head);font-size:22px;font-weight:700">${esc(fDate(row.cur.visit_date, { weekday: "long", month: "short", day: "numeric" }))}</div>
+        <div>${t("crew_arrives")} ${esc(fWin(row.cur.arrive_from, row.cur.arrive_to))}</div>
+        <div class="muted">${row.cur.work_until ? t("work_until") + " " + esc(fTime(row.cur.work_until)) : ""}${row.act && row.act.done_by ? " · " + t("done_by") + ": " + esc(row.act.done_by === "crew" ? (L() === "en" ? "Ramon's crew" : "Equipo de Ramon") : row.act.done_by) : ""}</div>
+        <div class="grid2"><div class="chip ${v.crew_status === "late" ? "c-warn" : v.crew_status === "canceled" ? "c-err" : "c-ok"}" style="flex-direction:column;align-items:flex-start;border-radius:10px;padding:10px;white-space:normal"><span style="font-size:11px">${t("crew")}</span><span style="font-size:14px">${esc(crewTxt)}</span></div>
+        <div class="chip ${acc.state === "confirmed" ? "c-ok" : acc.state === "na" ? "c-mute" : "c-warn"}" style="flex-direction:column;align-items:flex-start;border-radius:10px;padding:10px;white-space:normal"><span style="font-size:11px">${t("access")}</span><span style="font-size:14px">${esc(accTxt)}</span></div></div>${history}</section>
+      <section class="card"><h2>${t("rooms_affected")}</h2><div class="list">${row.cur.room_ids.map((id) => `<div class="item"><div class="grow">${esc(roomName(id))}</div></div>`).join("") || `<div class="empty">—</div>`}</div>
+        ${row.cur.prep ? `<div class="muted" style="color:var(--ink)"><b>${t("prep")}:</b> ${esc(row.cur.prep)}</div>` : ""}
+        ${row.cur.shutoff ? `<div class="chip c-warn">${row.cur.shutoff === "water" ? t("water") : t("power")} ${L() === "en" ? "off during work hours" : "cortada durante el trabajo"}</div>` : ""}</section>
+      ${canDecide() && !isTeam() && acc.state !== "na" && acc.state !== "confirmed" ? `<div style="display:flex;flex-direction:column;gap:8px">
+        <button class="btn primary" data-act="confirm" data-id="${v.id}" data-ver="${v.current_version}">${t("confirm_for")} ${esc(fWin(row.cur.arrive_from, row.cur.arrive_to))}</button>
+        <button class="btn ghost" data-act="suggest" data-id="${v.id}" data-ver="${v.current_version}">${t("suggest_time")}</button>
+        <div class="small" style="text-align:center">${t("decision_note")}</div></div>` : ""}
+      ${canDecide() && !isTeam() && acc.state === "confirmed" ? `<button class="btn ghost" data-act="suggest" data-id="${v.id}" data-ver="${v.current_version}">${t("suggest_time")}</button>` : ""}
+      ${isTeam() ? `<div class="row"><button class="btn primary" data-act="edit-visit" data-id="${v.id}">${L() === "en" ? "Change visit" : "Cambiar visita"}</button><button class="btn ghost" data-act="activity" data-id="${row.act ? row.act.id : ""}">${L() === "en" ? "Work item" : "Trabajo"}</button></div>` : ""}
+      <section class="card"><div class="rowh"><h2>${L() === "en" ? "Visit thread" : "Chat de la visita"}</h2><span class="small">${tmsgs.length}</span></div>
+        ${tmsgs.slice(-2).map((m) => `<div style="font-size:14px"><b>${esc(first(m.author_email))}:</b> ${esc(msgText(m).slice(0, 140))}</div>`).join("")}
+        <button class="btn small ghost" data-act="open-thread" data-kind="visit" data-ref="${v.id}">${L() === "en" ? "Open thread" : "Abrir chat"}</button></section>`;
+  }
+
+  /* --------------------------- Rooms */
+  const ROOM_TYPES = {
+    kitchen: '<rect x="4" y="14" width="24" height="12" rx="1"/><path d="M4 18h24M10 14V8h12v6M9 22h2M21 22h2"/>',
+    bathroom: '<path d="M4 17h24v3a6 6 0 0 1-6 6H10a6 6 0 0 1-6-6z"/><path d="M8 17V7a2 2 0 0 1 4 0M10 26l-1 3M22 26l1 3"/>',
+    bedroom: '<path d="M4 24V10M4 18h24v6M28 18v-3a3 3 0 0 0-3-3H14v6"/><rect x="7" y="13" width="5" height="4" rx="1"/>',
+    living: '<path d="M6 22v-6a3 3 0 0 1 3-3h14a3 3 0 0 1 3 3v6M4 18h24v5H4zM7 23v3M25 23v3"/>',
+    hallway: '<path d="M10 4l-4 24M22 4l4 24M9 10h14M8 17h16M7 24h18"/>',
+    stairs: '<path d="M4 27h6v-6h6v-6h6V9h6V4"/>',
+    laundry: '<rect x="7" y="4" width="18" height="24" rx="2"/><circle cx="16" cy="17" r="6"/><path d="M11 8h2"/>',
+    exterior: '<path d="M4 15l12-10 12 10M7 13v14h18V13M13 27v-7h6v7"/>',
+    other: '<path d="M16 8v16M8 16h16"/>',
+  };
+  const roomIcon = (k, s = 30) => `<svg width="${s}" height="${s}" viewBox="0 0 32 32" fill="none" stroke="#214B66" stroke-width="1.6" aria-hidden="true">${ROOM_TYPES[k] || ROOM_TYPES.other}</svg>`;
+  const WORK = ["paint", "flooring", "fixtures", "lighting", "tile", "drywall", "plumbing", "electrical"];
+  const workLabel = (w) => ({ en: { paint: "Paint", flooring: "Flooring", fixtures: "Fixtures", lighting: "Lighting", tile: "Tile", drywall: "Drywall", plumbing: "Plumbing", electrical: "Electrical", demo: "Demo", other: "Other" }, "es-MX-SON": { paint: "Pintura", flooring: "Piso", fixtures: "Muebles de baño", lighting: "Luminarias", tile: "Azulejo", drywall: "Tablaroca", plumbing: "Plomería", electrical: "Eléctrico", demo: "Demolición", other: "Otro" } }[L()][w] || w);
+  function viewRooms() {
+    const list = S.D.rooms.map((r) => {
+      const acts = S.D.activities.filter((a) => (a.room_ids || []).includes(r.id));
+      const done = acts.length ? Math.round(acts.reduce((s, a) => s + (a.status === "complete" ? 100 : a.progress || 0), 0) / acts.length) : 0;
+      return `<button class="item" data-go="room/${r.id}">${roomIcon(r.type, 28)}<div class="grow"><span class="ttl">${esc(r.name)}</span><span class="small">${esc((r.work_types || []).map(workLabel).join(" · "))}</span></div><span class="chip ${done === 100 ? "c-ok" : "c-mute"}">${done}%</span></button>`;
+    }).join("");
+    return `<div class="rowh"><h2 style="font-size:17px">${t("rooms")}</h2>${isTeam() ? `<button class="btn small primary" data-act="add-room">+ ${t("add_room")}</button>` : ""}</div>
+      <section class="card"><div class="list">${list || `<div class="empty">${L() === "en" ? "No rooms yet." : "Todavía no hay cuartos."}</div>`}</div></section>`;
+  }
+  function pageRoom() {
+    const r = S.D.rooms.find((x) => x.id === S.page.id); if (!r) return "";
+    const acts = S.D.activities.filter((a) => (a.room_ids || []).includes(r.id));
+    const photos = S.D.attachments.filter((a) => (a.parent_kind === "room" && a.parent_id === r.id) && a.kind === "photo");
+    const flags = [r.daily_use && t("used_daily"), r.must_empty && t("must_empty"), r.only_bathroom && t("only_bath"), r.sleepers && t("sleepers")].filter(Boolean);
+    return `<section class="card"><div class="rowh" style="align-items:center">${roomIcon(r.type, 34)}<div class="grow" style="flex:1;margin-left:10px"><h2 style="font-size:18px">${esc(r.name)}</h2><span class="small">${esc((r.work_types || []).map(workLabel).join(" · "))}</span></div>${isTeam() ? `<button class="btn small ghost" data-act="edit-room" data-id="${r.id}">${L() === "en" ? "Edit" : "Editar"}</button>` : ""}</div>
+      ${flags.length ? `<div class="chips">${flags.map((f) => `<span class="chip c-mute">${esc(f)}</span>`).join("")}</div>` : ""}</section>
+      <section class="card"><h2>${L() === "en" ? "Work" : "Trabajos"}</h2><div class="list">${acts.map((a) => `<button class="item" data-act="activity" data-id="${a.id}"><div class="grow"><span class="ttl">${esc(a.title)}</span><span class="small">${esc(fDate(a.start_date))} – ${esc(fDate(a.end_date))}</span></div><span class="chip ${statusChip(a.status)}">${esc(t(a.status))}</span></button>`).join("") || `<div class="empty">—</div>`}</div></section>
+      <section class="card"><div class="rowh"><h2>${L() === "en" ? "Photos" : "Fotos"}</h2><button class="btn small ghost" data-act="room-photo" data-id="${r.id}">+ ${t("photo")}</button></div>
+        <div class="thumbs">${photos.map((p) => `<img src="${fileUrl(p.id)}" alt="${esc(p.caption || r.name)}" loading="lazy" data-act="view-photo" data-id="${p.id}">`).join("") || `<div class="empty">—</div>`}</div>
+        <div class="small">${L() === "en" ? "Adding a photo never marks work complete." : "Subir una foto no marca el trabajo como terminado."}</div></section>
+      <button class="btn ghost" data-act="open-thread" data-kind="room" data-ref="${r.id}">${L() === "en" ? "Room thread" : "Chat del cuarto"}</button>`;
+  }
+
+  /* --------------------------- Chat */
+  const fileUrl = (id) => `/api/file?id=${encodeURIComponent(id)}&t=${encodeURIComponent((S.session && S.session.access_token) || "")}`;
+  const QUICK = {
+    on_the_way: { en: (m) => `${m.who} is on the way.${m.eta ? " Arriving around " + m.eta + "." : ""}`, es: (m) => `${m.who} va en camino.${m.eta ? " Llega como a las " + m.eta + "." : ""}` },
+    late: { en: (m) => `${m.who} is running late. New arrival around ${m.eta || "soon"}.`, es: (m) => `${m.who} va tarde. Nueva hora de llegada: ${m.eta || "pronto"}.` },
+    arrived: { en: () => "The crew has arrived.", es: () => "Ya llegó el equipo." },
+    done: { en: (m) => `Done for today.${m.summary ? " " + m.summary : ""} See today's photos in the app.`, es: (m) => `Terminamos por hoy.${m.summary ? " " + m.summary : ""} Las fotos de hoy están en la app.` },
+  };
+  function msgText(m, forceOriginal) {
+    if (m.kind === "quick" && m.meta && QUICK[m.meta.key]) return QUICK[m.meta.key][L() === "en" ? "en" : "es"](m.meta);
+    if (forceOriginal) return m.body || m.transcript || "";
+    const tr = m.translations || {};
+    const mine = (m.lang || "en") === L();
+    if (!mine && tr[L()]) return tr[L()];
+    return m.body || m.transcript || "";
+  }
+  function unreadCount() {
+    const readSet = new Set(S.D.reads.filter((r) => r.email === S.email).map((r) => r.message_id));
+    return S.D.messages.filter((m) => m.author_email !== S.email && !readSet.has(m.id) && m.kind !== "system").length;
+  }
+  function threadTitle(th) {
+    if (!th) return "";
+    if (th.kind === "general") return L() === "en" ? "Project chat" : "Chat del proyecto";
+    if (th.kind === "visit") { const v = S.D.visits.find((x) => x.id === th.ref_id); const c = v && curVersion(v); const a = v && S.D.activities.find((x) => x.id === v.activity_id); return `${actLabel(a)}${c ? " · " + fDate(c.visit_date) : ""}`; }
+    if (th.kind === "room") return roomName(th.ref_id);
+    return th.title || th.kind;
+  }
+  function viewChat() {
+    const threads = S.D.threads;
+    const sel = S.chatThread;
+    const shown = S.D.messages.filter((m) => sel === "all" || m.thread_id === sel);
+    const pend = OUT.filter((o) => sel === "all" || o.thread_id === sel);
+    const readsBy = {}; S.D.reads.forEach((r) => (readsBy[r.message_id] = readsBy[r.message_id] || []).push(r.email));
+    const chips = `<div style="display:flex;gap:6px;overflow-x:auto;padding-bottom:2px"><button class="pill" data-act="thread" data-id="all" aria-pressed="${sel === "all"}">${L() === "en" ? "All" : "Todo"}</button>${threads.map((th) => `<button class="pill" data-act="thread" data-id="${th.id}" aria-pressed="${sel === th.id}" style="white-space:nowrap">${esc(threadTitle(th))}</button>`).join("")}</div>`;
+    const items = shown.map((m) => {
+      const me = m.author_email === S.email;
+      if (m.kind === "system") return `<div class="msg sys">${esc(msgText(m))}</div>`;
+      const atts = (m.attachment_ids || []).map((id) => S.D.attachments.find((a) => a.id === id) || { id, kind: "photo" });
+      const media = atts.map((a) => a.kind === "voice" ? `<audio controls preload="none" src="${fileUrl(a.id)}" style="width:220px"></audio>` : a.kind === "video" ? `<video controls preload="metadata" playsinline src="${fileUrl(a.id)}" style="max-width:100%;border-radius:10px"></video>` : `<img src="${fileUrl(a.id)}" alt="${esc(a.caption || t("photo"))}" loading="lazy" data-act="view-photo" data-id="${a.id}">`).join("");
+      const translated = !me && (m.lang || "en") !== L() && (m.translations || {})[L()];
+      const flagged = ((m.translations || {}).flagged || []);
+      let txt = esc(msgText(m));
+      flagged.forEach((w) => { const re = new RegExp("(" + w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + ")", "gi"); txt = txt.replace(re, '<span class="flagged" title="?">$1?</span>'); });
+      const seen = (readsBy[m.id] || []).filter((e) => e !== m.author_email).map(first);
+      const ctx = sel === "all" && m.thread_id !== (threads.find((x) => x.kind === "general") || {}).id ? `<span class="small">↳ ${esc(threadTitle(threads.find((x) => x.id === m.thread_id)))}</span>` : "";
+      const card = m.kind === "approval" ? approvalCard(m) : "";
+      return `<div class="msg ${me ? "me" : ""}" data-mid="${m.id}">${me ? "" : `<div class="who">${esc(nameOf(m.author_email))}</div>`}${ctx}
+        ${m.needs_answer_from && !m.answered_at ? `<span class="need">${t("needs_answer")}: ${esc(first(m.needs_answer_from))}</span>` : ""}
+        ${media}${txt ? `<div>${txt}</div>` : ""}${card}
+        ${translated ? `<div class="meta">${t("translated_from")} ${(m.lang || "").startsWith("es") ? (L() === "en" ? "Spanish" : "español") : (L() === "en" ? "English" : "inglés")} · <a href="#" data-act="orig" data-id="${m.id}">${t("see_original")}</a></div>` : ""}
+        <div class="meta">${esc(fAgo(m.created_at))}${m.edited_at ? " · " + t("edited") : ""}${me && seen.length ? " · " + t("seen_by") + " " + esc(seen.join(", ")) : ""}
+        ${m.needs_answer_from === S.email && !m.answered_at ? ` · <a href="#" data-act="answered" data-id="${m.id}">${t("mark_answered")}</a>` : ""}${me && m.kind === "text" ? ` · <a href="#" data-act="edit-msg" data-id="${m.id}">${L() === "en" ? "Edit" : "Editar"}</a>` : ""}${isTeam() && m.kind !== "approval" ? ` · <a href="#" data-act="to-change" data-id="${m.id}">${L() === "en" ? "Make a change" : "Hacer cambio"}</a>` : ""}</div></div>`;
+    }).join("");
+    const pending = pend.map((o) => `<div class="msg me pending"><div>${esc(o.body || (o.files && o.files.length ? "📷" : ""))}</div><div class="meta">${navigator.onLine ? (o.error ? `<a href="#" data-act="retry">${t("not_sent")}</a>` : t("sending")) : (o.files && o.files.length ? `${o.files.length} ${t("photo").toLowerCase()} · ${t("waiting_signal")}` : t("waiting_signal"))}</div></div>`).join("");
+    return chips + `<div class="msgs" id="msgs" style="padding-bottom:80px">${items || pending ? items + pending : `<div class="empty">${L() === "en" ? "No messages yet." : "Todavía no hay mensajes."}</div>`}</div>`;
+  }
+  function changeImpact(cv) {
+    const price = cv.price_cents == null ? (L() === "en" ? "Price pending" : "Precio pendiente") : "+" + fMoney(cv.price_cents);
+    const days = cv.days_impact == null ? (L() === "en" ? "Timing pending" : "Tiempo pendiente")
+      : cv.days_impact === 0 ? (L() === "en" ? "No change to dates" : "Sin cambio de fechas")
+      : "+" + cv.days_impact + (L() === "en" ? " days" : " días");
+    return price + " · " + days;
+  }
+  function approvalCard(m) {
+    const ch = S.D.changes.find((c) => c.id === (m.meta || {}).change_id);
+    if (!ch) return `<div class="small">${L() === "en" ? "Change (visible to people who see money)" : "Cambio"}</div>`;
+    const cv = S.D.changeVersions.filter((x) => x.change_id === ch.id && x.version === ch.current_version)[0];
+    const ap = S.D.approvals.filter((a) => a.record_kind === "change" && a.record_id === ch.id && a.version === ch.current_version).slice(-1)[0];
+    return `<div class="card" style="border:2px solid var(--primary);padding:12px;gap:6px;box-shadow:none"><span style="font-size:12px;font-weight:700;color:var(--primary)">${L() === "en" ? "CHANGE" : "CAMBIO"} #${ch.number} · ${ap ? (ap.decision === "approved" ? "✓ " + (L() === "en" ? "APPROVED" : "APROBADO") : "✕") : (L() === "en" ? "NEEDS APPROVAL" : "FALTA APROBAR")}</span>
+      <b>${esc(ch.title)}</b><span class="small">${cv ? changeImpact(cv) : ""}</span>
+      ${cv ? `<span class="small" style="color:var(--ink)">${esc(cv.scope)}</span>` : ""}
+      ${ap ? `<span class="small">${esc(nameOf(ap.email))} · ${esc(fAgo(ap.created_at))}</span>` : canDecide() && !isTeam() && cv && cv.price_cents != null ? `<div class="row"><button class="btn small primary" data-act="approve-change" data-id="${ch.id}" data-ver="${ch.current_version}">${t("approve")}</button><button class="btn small ghost" data-act="reply-to" data-id="${m.id}">${t("ask_question")}</button></div>` : ""}</div>`;
+  }
+  function composeBar() {
+    const draft = LS.get("ra-draft-" + S.chatThread, "");
+    return `<div class="compose"><button class="iconbtn" data-act="attach" aria-label="${esc(t("photo"))}" style="color:var(--primary)">${ic("cam", 22, 2)}</button>
+      <label class="sr" for="msg">${esc(t("message_team"))}</label><input id="msg" placeholder="${esc(t("message_team"))}" value="${esc(draft)}" autocomplete="off">
+      <button class="iconbtn" data-act="ask" aria-label="${esc(t("needs_answer"))}" style="color:var(--warn);font-weight:700">?</button>
+      <button class="iconbtn" data-act="mic" aria-label="${esc(t("voice"))}" style="background:var(--primary);color:#fff;border-radius:999px">${ic("mic", 20, 2)}</button>
+      <button class="iconbtn" data-act="send" aria-label="${esc(t("send"))}" style="color:var(--primary)">${ic("send", 22, 2)}</button>
+      <input type="file" id="pick" accept="image/*,video/*" multiple hidden></div>`;
+  }
+  function afterChatRender() {
+    window.scrollTo(0, document.body.scrollHeight);
+    const inp = document.getElementById("msg");
+    if (inp) inp.oninput = () => LS.set("ra-draft-" + S.chatThread, inp.value);
+    const readSet = new Set(S.D.reads.filter((r) => r.email === S.email).map((r) => r.message_id));
+    const ids = S.D.messages.filter((m) => m.author_email !== S.email && !readSet.has(m.id) && (S.chatThread === "all" || m.thread_id === S.chatThread)).map((m) => m.id);
+    if (ids.length && navigator.onLine) sb.rpc("mark_read", { p_ids: ids }).then(() => { ids.forEach((id) => S.D.reads.push({ message_id: id, email: S.email })); });
+  }
+  async function threadFor(kind, ref) {
+    let th = S.D.threads.find((x) => x.kind === kind && (kind === "general" ? true : x.ref_id === ref));
+    if (th) return th;
+    const { data, error } = await sb.from("threads").insert({ project_id: S.project.id, kind, ref_id: ref || null }).select().single();
+    if (error) { const r = await sb.from("threads").select().eq("project_id", S.project.id).eq("kind", kind).eq("ref_id", ref).single(); th = r.data; }
+    else th = data;
+    if (th) S.D.threads.push(th);
+    return th;
+  }
+  async function sendText(extra) {
+    const inp = document.getElementById("msg"); const body = (inp && inp.value.trim()) || "";
+    if (!body && !(extra && extra.files && extra.files.length)) return;
+    const th = S.chatThread === "all" ? await threadFor("general") : S.D.threads.find((x) => x.id === S.chatThread);
+    if (!th) { toast(t("not_saved")); return; }
+    LS.set("ra-draft-" + S.chatThread, "");
+    await queueMessage(Object.assign({ thread_id: th.id, kind: "text", body }, extra || {}, { needs_answer_from: S.askFrom || (extra && extra.needs_answer_from) || null }));
+    S.askFrom = null;
+  }
+
+  /* --------------------------- Files and money */
+  function viewFiles() {
+    let money = "";
+    if (S.seesMoney) {
+      const total = (S.D.contract && S.D.contract.total_cents) || 0;
+      const approvedChanges = S.D.changes.filter((c) => c.status === "approved").reduce((s, c) => { const v = S.D.changeVersions.find((x) => x.change_id === c.id && x.version === c.current_version); return s + ((v && v.price_cents) || 0); }, 0);
+      const paid = S.D.payments.filter((p) => p.status === "received").reduce((s, p) => s + Number(p.received_amount_cents || 0), 0);
+      const remaining = total + approvedChanges - paid;
+      const pending = S.D.payments.filter((p) => p.status !== "received");
+      const sch = S.D.schedule;
+      const unapproved = sch.length && sch.some((x) => !x.approved_at);
+      money = `<section class="hero">${HOUSE_ART}<div class="lbl">${t("remaining")}</div><div class="big" style="font-size:28px">${fMoney(remaining)}</div>
+        <div class="grid2" style="grid-template-columns:repeat(3,minmax(0,1fr));font-size:12px;color:#DCE7EE"><div>${t("contract")}<br><b style="color:#fff;font-size:14px">${fMoney(total)}</b></div><div>${t("changes")}<br><b style="color:#fff;font-size:14px">+${fMoney(approvedChanges)}</b></div><div>${t("paid")}<br><b style="color:#fff;font-size:14px">${fMoney(paid)}</b></div></div></section>
+        ${pending.map((p) => paymentCard(p)).join("")}
+        <section class="card"><div class="rowh"><h2>${t("schedule_payments")}</h2>${isTeam() ? `<button class="btn small ghost" data-act="money-setup">${L() === "en" ? "Set up" : "Configurar"}</button>` : ""}</div>
+          <div class="list">${sch.map((x) => { const pay = S.D.payments.filter((p) => p.schedule_id === x.id).slice(-1)[0];
+            const st = !pay ? (isTeam() && x.approved_at ? `<button class="btn small primary" data-act="request-pay" data-id="${x.id}">${t("request_payment")}</button>` : `<span class="chip c-mute">${t("upcoming")}</span>`) : pay.status === "received" ? `<span class="chip c-ok">✓ ${t("reconciled")}</span>` : pay.status === "mismatch" ? `<span class="chip c-err">${t("mismatch")}</span>` : `<span class="chip c-warn">${t(pay.status)}</span>`;
+            return `<div class="item"><div class="grow"><span class="ttl">${x.n}. ${esc(x.label)}</span><span class="small">${fMoney(x.amount_cents)}${x.trigger_note ? " · " + esc(x.trigger_note) : ""}${pay && pay.sent_by ? " · " + t("sent") + ": " + esc(first(pay.sent_by)) : ""}${pay && pay.received_by ? " · " + t("received") + ": " + esc(first(pay.received_by)) : ""}</span></div>${st}</div>`; }).join("") || `<div class="empty">—</div>`}</div>
+          ${unapproved && canDecide() && !isTeam() ? `<button class="btn primary" data-act="approve-schedule">${t("approve_schedule")}</button><div class="small">${t("decision_note")}</div>` : unapproved ? `<div class="small">${L() === "en" ? "Waiting for the family to approve the schedule." : "Esperando que la familia apruebe el plan."}</div>` : ""}</section>`;
+      const aps = S.D.approvals;
+      if (aps.length) money += `<section class="card"><h2>${t("approvals")}</h2><div class="list">${aps.slice().reverse().map((a) => `<div class="item"><div class="grow"><span class="ttl">${esc(a.summary)}</span><span class="small">${a.decision === "approved" ? "✓" : "✕"} ${esc(nameOf(a.email))} · ${esc(fAgo(a.created_at))} · v${a.version ?? ""} · #${esc((a.hash || "").slice(0, 8))}</span></div></div>`).join("")}</div></section>`;
+    }
+    const docs = S.D.documents.map((d) => `<a class="item" href="${fileUrl(d.attachment_id)}" target="_blank" rel="noopener" style="text-decoration:none;color:inherit">${ic("file", 22)}<div class="grow"><span class="ttl">${esc(d.title)}</span><span class="small">${esc(d.kind)}${!d.published ? " · " + t("private_team") : ""}</span></div></a>`).join("");
+    return money + `<section class="card"><div class="rowh"><h2>${t("documents")}</h2>${isTeam() ? `<button class="btn small ghost" data-act="add-doc">${t("upload_doc")}</button>` : ""}</div><div class="list">${docs || `<div class="empty">—</div>`}</div></section>`;
+  }
+  function paymentCard(p) {
+    const sch = S.D.schedule.find((x) => x.id === p.schedule_id) || {};
+    const steps = [["requested", true], ["sent", !!p.sent_by], ["received", !!p.received_by]];
+    const action = p.status === "requested" && canDecide() && !isTeam() ? `<button class="btn primary" data-act="pay-sent" data-id="${p.id}">${t("i_sent_it")} · Zelle</button>`
+      : (p.status === "sent" || p.status === "requested") && isTeam() ? `<button class="btn primary" data-act="pay-received" data-id="${p.id}">${t("mark_received")}</button>` : "";
+    return `<section class="card" style="border:2px solid ${p.status === "mismatch" ? "var(--err)" : "var(--warn)"}"><div class="rowh"><h2>${esc(sch.label || t("payments"))}</h2><span class="chip ${p.status === "mismatch" ? "c-err" : "c-warn"}">${esc(p.status === "mismatch" ? t("mismatch") : t(p.status))}</span></div>
+      <div class="muted">${fMoney(p.amount_cents)} · ${L() === "en" ? "Pay" : "Pagar a"} ${esc(S.project.branding_business || "Ramon Rodriguez")} ${L() === "en" ? "by Zelle" : "por Zelle"}${p.sent_ref ? " · #" + esc(p.sent_ref) : ""}</div>
+      <div class="chips">${steps.map(([k, on]) => `<span class="chip ${on ? "c-ok" : "c-mute"}">${on ? "✓ " : ""}${t(k)}</span>`).join("")}</div>${action}</section>`;
+  }
+
+  /* --------------------------- People (owner) */
+  function pagePeople() {
+    if (!isOwner()) return `<section class="card"><div class="empty">${t("owner_only")}</div></section>`;
+    const roles = ["decision", "lead", "admin", "viewer"];
+    const people = S.D.members.map((m) => {
+      const exp = m.status === "invited" && m.invite_expires_at && new Date(m.invite_expires_at) < new Date();
+      return `<div class="item"><div class="grow"><span class="ttl">${esc(m.name || m.email)}</span><span class="small">${esc(t(m.role))} · ${m.language === "en" ? "English" : "Español"} · ${esc(m.email)}${m.sees_money || ["owner", "admin", "lead"].includes(m.role) ? "" : " · no $"}</span></div>
+        ${m.role === "owner" ? `<span class="chip c-ok">${t("owner")}</span>` : `<span class="chip ${m.status === "active" ? "c-ok" : exp ? "c-err" : "c-warn"}">${exp ? (L() === "en" ? "Expired" : "Vencido") : t(m.status)}</span>
+        ${m.status !== "active" ? `<button class="btn small ghost" data-act="resend" data-email="${esc(m.email)}">${t("resend")}</button>` : ""}<button class="btn small ghost" data-act="edit-person" data-email="${esc(m.email)}" aria-label="${esc(m.name)}">…</button>`}</div>`;
+    }).join("");
+    return `<section class="card"><h2>${L() === "en" ? "Add a person" : "Agregar persona"}</h2>
+      <div class="grid2"><label class="f">${t("name")}<input class="in" id="pName" autocomplete="off"></label><label class="f">${t("email")}<input class="in" id="pEmail" type="email" autocomplete="off"></label></div>
+      <label class="f">${t("role")}<select class="in" id="pRole">${roles.map((r) => `<option value="${r}">${esc(t(r))}</option>`).join("")}</select></label>
+      <div class="rowh" style="align-items:center"><div class="seg" role="group" aria-label="${esc(t("language"))}"><button data-act="plang" data-l="en" aria-pressed="true">English</button><button data-act="plang" data-l="es-MX-SON" aria-pressed="false">Español</button></div>
+      <label style="display:flex;gap:6px;align-items:center;font-size:13px">${t("sees_money")}<input type="checkbox" id="pMoney" checked style="width:20px;height:20px;accent-color:var(--primary)"></label></div>
+      <button class="btn primary" data-act="invite">${t("invite")}</button>
+      <div class="small">${L() === "en" ? "They get an email with a sign-in button, an emailed code, and home-screen steps for iPhone and Android. Invites expire after 7 days." : "Les llega un correo con botón para entrar, código por correo y pasos para la pantalla de inicio."}</div></section>
+      <section class="card"><div class="list">${people}</div></section>`;
+  }
+
+  /* ------------------------------------------------------------------ pop-ups (X in the top-right corner) */
+  let modalDirty = false;
+  function openModal(title, html, onReady) {
+    closeModal(true);
+    const m = document.createElement("div");
+    m.className = "modal"; m.id = "modal";
+    m.innerHTML = `<div class="sheet" role="dialog" aria-modal="true" aria-label="${esc(title)}"><header><h2>${esc(title)}</h2><button class="iconbtn" data-x aria-label="${esc(t("close"))}">${ic("x", 22, 2)}</button></header><div class="body">${html}</div></div>`;
+    document.body.appendChild(m);
+    modalDirty = false;
+    m.querySelectorAll("input,select,textarea").forEach((el) => el.addEventListener("input", () => (modalDirty = true)));
+    m.querySelector("[data-x]").onclick = () => closeModal();
+    document.body.style.overflow = "hidden";
+    if (onReady) onReady(m);
+    const f = m.querySelector("input,select,textarea,button:not([data-x])"); if (f) setTimeout(() => f.focus(), 30);
+    return m;
+  }
+  function closeModal(force) {
+    const m = document.getElementById("modal"); if (!m) return;
+    if (!force && modalDirty) {
+      const bar = m.querySelector(".discard");
+      if (!bar) {
+        const d = document.createElement("div"); d.className = "card discard"; d.style.cssText = "background:var(--warnbg);border-color:var(--warnbg)";
+        d.innerHTML = `<b style="color:var(--warn)">${t("discard_q")}</b><div class="row"><button class="btn small red" data-d="y">${t("discard")}</button><button class="btn small ghost" data-d="n">${t("keep_editing")}</button></div>`;
+        m.querySelector(".body").prepend(d);
+        d.querySelector('[data-d="y"]').onclick = () => closeModal(true);
+        d.querySelector('[data-d="n"]').onclick = () => d.remove();
+      }
+      return;
+    }
+    m.remove(); document.body.style.overflow = ""; modalDirty = false;
+  }
+  const val = (m, id) => { const el = m.querySelector("#" + id); return el ? el.value.trim() : ""; };
+  async function saving(btn, fn) {
+    const old = btn.textContent; btn.disabled = true; btn.textContent = "…";
+    try { await fn(); closeModal(true); toast(t("saved")); await loadAll(); }
+    catch (e) { console.warn(e); btn.disabled = false; btn.textContent = old; toast(e.message && e.message.length < 120 ? e.message : t("not_saved")); }
+  }
+  const roomPicker = (sel) => `<div class="chips">${S.D.rooms.map((r) => `<button type="button" class="pill" data-room="${r.id}" aria-pressed="${(sel || []).includes(r.id)}">${esc(r.name)}</button>`).join("") || `<span class="small">${L() === "en" ? "Add rooms first (Rooms tab)." : "Primero agrega cuartos."}</span>`}</div>`;
+  const pickedRooms = (m) => [...m.querySelectorAll("[data-room][aria-pressed=true]")].map((b) => b.dataset.room);
+  function bindPills(m) { m.querySelectorAll("[data-room],[data-work]").forEach((b) => (b.onclick = () => { b.setAttribute("aria-pressed", b.getAttribute("aria-pressed") !== "true"); modalDirty = true; })); }
+
+  function modalRoom(r) {
+    r = r || {};
+    let type = r.type || "bathroom";
+    const html = `<div class="tiles">${Object.keys(ROOM_TYPES).map((k) => `<button type="button" class="tile" data-type="${k}" aria-pressed="${k === type}">${roomIcon(k)}${esc({ en: { kitchen: "Kitchen", bathroom: "Bathroom", bedroom: "Bedroom", living: "Living", hallway: "Hallway", stairs: "Stairs", laundry: "Laundry", exterior: "Exterior", other: "Other" }, "es-MX-SON": { kitchen: "Cocina", bathroom: "Baño", bedroom: "Recámara", living: "Sala", hallway: "Pasillo", stairs: "Escaleras", laundry: "Lavandería", exterior: "Exterior", other: "Otro" } }[L()][k])}</button>`).join("")}</div>
+      <label class="f">${t("room_name")}<input class="in" id="rName" value="${esc(r.name || "")}"></label>
+      <div class="f" style="font-size:13px;font-weight:600">${t("work_in_room")}</div><div class="chips">${WORK.map((w) => `<button type="button" class="pill" data-work="${w}" aria-pressed="${(r.work_types || []).includes(w)}">${esc(workLabel(w))}</button>`).join("")}</div>
+      <section class="card" style="padding:4px 14px;gap:0">${[["daily_use", "used_daily", r.id ? r.daily_use : true], ["must_empty", "must_empty", r.must_empty], ["only_bathroom", "only_bath", r.only_bathroom], ["sleepers", "sleepers", r.sleepers]].map(([k, l, v]) => `<label class="check">${t(l)}<input type="checkbox" id="c_${k}" ${v ? "checked" : ""}></label>`).join("")}</section>
+      <div class="small" style="background:var(--sel);color:var(--primary);padding:10px 12px;border-radius:12px">${L() === "en" ? "These settings power the auto flags: work order, cure times, water shutoffs and the family's prep tasks." : "Estos datos activan los avisos automáticos."}</div>
+      <button class="btn primary" id="save">${t("save")}</button>`;
+    openModal(r.id ? r.name : t("add_room"), html, (m) => {
+      bindPills(m);
+      m.querySelectorAll("[data-type]").forEach((b) => (b.onclick = () => { type = b.dataset.type; m.querySelectorAll("[data-type]").forEach((x) => x.setAttribute("aria-pressed", x === b)); modalDirty = true; }));
+      m.querySelector("#save").onclick = (e) => saving(e.target, async () => {
+        const row = { project_id: S.project.id, name: val(m, "rName") || "Room", type, work_types: [...m.querySelectorAll("[data-work][aria-pressed=true]")].map((b) => b.dataset.work),
+          daily_use: m.querySelector("#c_daily_use").checked, must_empty: m.querySelector("#c_must_empty").checked, only_bathroom: m.querySelector("#c_only_bathroom").checked, sleepers: m.querySelector("#c_sleepers").checked };
+        const res = r.id ? await sb.from("rooms").update(row).eq("id", r.id) : await sb.from("rooms").insert(row);
+        if (res.error) throw res.error;
+      });
+    });
+  }
+
+  const TRADES = ["paint", "flooring", "lighting", "fixtures", "tile", "drywall", "plumbing", "electrical", "demo", "other"];
+  function modalActivity(a) {
+    a = a || {};
+    const editing = !!a.id;
+    if (editing && !isTeam()) return modalActivityView(a);
+    const v = editing ? S.D.visits.find((x) => x.activity_id === a.id) : null;
+    const html = `<label class="f">${t("title")}<input class="in" id="aTitle" value="${esc(a.title || "")}" placeholder="${L() === "en" ? "Downstairs painting" : "Pintura de abajo"}"></label>
+      <div class="grid2"><label class="f">${t("trade")}<select class="in" id="aTrade">${TRADES.map((x) => `<option value="${x}" ${a.trade === x ? "selected" : ""}>${esc(workLabel(x))}</option>`).join("")}</select></label>
+      <label class="f">${t("done_by")}<input class="in" id="aBy" value="${esc(a.done_by && a.done_by !== "crew" ? a.done_by : "")}" placeholder="${L() === "en" ? "Ramon's crew" : "Equipo de Ramon"}"></label></div>
+      <div class="f" style="font-size:13px;font-weight:600">${t("rooms")}</div>${roomPicker(a.room_ids)}
+      <div class="grid2"><label class="f">${t("start")}<input class="in" type="date" id="aStart" value="${esc(a.start_date || today())}"></label><label class="f">${t("end")}<input class="in" type="date" id="aEnd" value="${esc(a.end_date || today())}"></label></div>
+      <label class="f">${t("status")}<select class="in" id="aStatus">${["tentative", "confirmed", "in_progress", "waiting", "complete"].map((s) => `<option value="${s}" ${(a.status || "tentative") === s ? "selected" : ""}>${esc(t(s))}</option>`).join("")}</select></label>
+      ${editing ? `<label class="f">${L() === "en" ? "Progress" : "Avance"} (%)<input class="in" type="number" min="0" max="100" step="10" id="aProg" value="${a.progress || 0}"></label>` : ""}
+      <section class="card" style="padding:4px 14px;gap:0">
+        <label class="check">${L() === "en" ? "Dusty (sanding, drywall, tile cutting)" : "Hace polvo"}<input type="checkbox" id="aDust" ${a.dust ? "checked" : ""}></label>
+        <label class="check">${L() === "en" ? "Strong smell" : "Olor fuerte"}<input type="checkbox" id="aFumes" ${a.fumes ? "checked" : ""}></label>
+        <label class="check">${L() === "en" ? "Needs inspection" : "Necesita inspección"}<input type="checkbox" id="aInsp" ${a.needs_inspection ? "checked" : ""}></label>
+        ${a.needs_inspection ? `<label class="check">${L() === "en" ? "Inspection passed" : "Pasó la inspección"}<input type="checkbox" id="aPassed" ${a.inspection_passed_at ? "checked" : ""}></label>` : ""}</section>
+      <div class="grid2"><label class="f">${L() === "en" ? "Cure time (hours)" : "Secado (horas)"}<input class="in" type="number" min="0" id="aCure" value="${a.cure_hours || 0}"></label>
+        <label class="f">${L() === "en" ? "Material" : "Material"}<select class="in" id="aMat"><option value="">${t("none")}</option><option value="ordered" ${a.material_status === "ordered" ? "selected" : ""}>${L() === "en" ? "Ordered" : "Pedido"}</option><option value="received" ${a.material_status === "received" ? "selected" : ""}>${L() === "en" ? "Received" : "Llegó"}</option></select></label></div>
+      ${!editing ? `<section class="card"><h2>${L() === "en" ? "First crew visit" : "Primera visita"}</h2>
+        <div class="grid2"><label class="f">${t("date")}<input class="in" type="date" id="vDate" value="${today()}"></label><label class="f">${t("work_until")}<input class="in" type="time" id="vUntil" value="18:00"></label></div>
+        <div class="grid2"><label class="f">${t("crew_arrives")} ${t("from").toLowerCase()}<input class="in" type="time" id="vFrom" value="07:00"></label><label class="f">${t("to")}<input class="in" type="time" id="vTo" value="08:00"></label></div>
+        <label class="f">${t("prep")}<input class="in" id="vPrep" placeholder="${L() === "en" ? "Clear furniture from the walls" : "Retirar muebles de las paredes"}"></label>
+        <div class="grid2"><label class="f">${t("shutoff")}<select class="in" id="vShut"><option value="">${t("none")}</option><option value="water">${t("water")}</option><option value="power">${t("power")}</option></select></label>
+        <label class="check" style="border:0">${t("needs_access")}<input type="checkbox" id="vAccess" checked></label></div>
+        <label class="check" style="border:0">${L() === "en" ? "Repeat every day through the end date" : "Repetir cada día hasta la fecha final"}<input type="checkbox" id="vRepeat"></label></section>` : v ? `<button class="btn ghost" data-go-visit="${v.id}">${L() === "en" ? "Open crew visit" : "Abrir visita"}</button>` : ""}
+      <button class="btn primary" id="save">${t("save")}</button>`;
+    openModal(editing ? a.title : t("add_activity").replace("+ ", ""), html, (m) => {
+      bindPills(m);
+      const gv = m.querySelector("[data-go-visit]"); if (gv) gv.onclick = () => { closeModal(true); go("visit/" + gv.dataset.goVisit); };
+      m.querySelector("#save").onclick = (e) => saving(e.target, async () => {
+        const row = { project_id: S.project.id, title: val(m, "aTitle") || workLabel(val(m, "aTrade")), trade: val(m, "aTrade"), done_by: val(m, "aBy") || "crew", room_ids: pickedRooms(m),
+          start_date: val(m, "aStart"), end_date: val(m, "aEnd") < val(m, "aStart") ? val(m, "aStart") : val(m, "aEnd"), status: val(m, "aStatus"),
+          dust: m.querySelector("#aDust").checked, fumes: m.querySelector("#aFumes").checked, needs_inspection: m.querySelector("#aInsp").checked,
+          cure_hours: Number(val(m, "aCure")) || 0, material_status: val(m, "aMat") || null };
+        if (editing) {
+          row.progress = Math.max(0, Math.min(100, Number(val(m, "aProg")) || 0));
+          if (row.status === "complete") row.progress = 100;
+          const passed = m.querySelector("#aPassed");
+          if (passed) row.inspection_passed_at = passed.checked ? (a.inspection_passed_at || new Date().toISOString()) : null;
+          const r = await sb.from("activities").update(row).eq("id", a.id); if (r.error) throw r.error;
+          return;
+        }
+        const r = await sb.from("activities").insert(row).select().single(); if (r.error) throw r.error;
+        const dates = m.querySelector("#vRepeat").checked ? (() => { const out = []; for (let d = val(m, "vDate"); d <= row.end_date; d = addDays(d, 1)) out.push(d); return out.slice(0, 31); })() : [val(m, "vDate")];
+        for (const d of dates) {
+          const vr = await sb.from("visits").insert({ project_id: S.project.id, activity_id: r.data.id }).select().single(); if (vr.error) throw vr.error;
+          const p = await sb.rpc("publish_visit_version", { p_visit: vr.data.id, p_date: d, p_from: val(m, "vFrom") || null, p_to: val(m, "vTo") || null, p_until: val(m, "vUntil") || null, p_rooms: row.room_ids, p_prep: val(m, "vPrep") || null, p_shutoff: val(m, "vShut") || null, p_needs_access: m.querySelector("#vAccess").checked, p_note: null, p_by_phone: false });
+          if (p.error) throw p.error;
+        }
+        notify("schedule_new", r.data.id);
+      });
+    });
+  }
+  function modalActivityView(a) {
+    openModal(a.title, `<div class="muted" style="color:var(--ink)">${esc(fDate(a.start_date))} – ${esc(fDate(a.end_date))}</div><div>${esc(roomsText(a.room_ids))}</div><div class="chips"><span class="chip ${statusChip(a.status)}">${esc(t(a.status))}</span><span class="chip c-mute">${a.progress || 0}%</span></div>
+      ${a.done_by && a.done_by !== "crew" ? `<div class="small">${t("done_by")}: ${esc(a.done_by)}</div>` : ""}`);
+  }
+
+  function modalEditVisit(v) {
+    const cur = curVersion(v);
+    const html = `<div class="grid2"><label class="f">${t("date")}<input class="in" type="date" id="vDate" value="${esc(cur.visit_date)}"></label><label class="f">${t("work_until")}<input class="in" type="time" id="vUntil" value="${esc((cur.work_until || "").slice(0, 5))}"></label></div>
+      <div class="grid2"><label class="f">${t("crew_arrives")} ${t("from").toLowerCase()}<input class="in" type="time" id="vFrom" value="${esc((cur.arrive_from || "").slice(0, 5))}"></label><label class="f">${t("to")}<input class="in" type="time" id="vTo" value="${esc((cur.arrive_to || "").slice(0, 5))}"></label></div>
+      <div class="f" style="font-size:13px;font-weight:600">${t("rooms")}</div>${roomPicker(cur.room_ids)}
+      <label class="f">${t("prep")}<input class="in" id="vPrep" value="${esc(cur.prep || "")}"></label>
+      <div class="grid2"><label class="f">${t("shutoff")}<select class="in" id="vShut"><option value="">${t("none")}</option><option value="water" ${cur.shutoff === "water" ? "selected" : ""}>${t("water")}</option><option value="power" ${cur.shutoff === "power" ? "selected" : ""}>${t("power")}</option></select></label>
+      <label class="check" style="border:0">${t("needs_access")}<input type="checkbox" id="vAccess" ${cur.needs_access ? "checked" : ""}></label></div>
+      <label class="f">${t("change_note")}<input class="in" id="vNote" placeholder="${L() === "en" ? "Arrival moved to 9 AM" : "La llegada cambió a las 9"}"></label>
+      <label class="check" style="border:0">${t("by_phone")}<input type="checkbox" id="vPhone"></label>
+      <div class="small">${L() === "en" ? "Publishing makes a new version. Earlier access confirmations stop counting, and the family is asked again." : "Publicar crea una nueva versión. La familia confirma otra vez."}</div>
+      <div class="row"><button class="btn primary" id="save">${t("publish")}</button><button class="btn ghost" id="cancelVisit" style="color:var(--err);border-color:var(--err)">${L() === "en" ? "Cancel visit" : "Cancelar visita"}</button></div>`;
+    openModal(L() === "en" ? "Change visit" : "Cambiar visita", html, (m) => {
+      bindPills(m);
+      m.querySelector("#save").onclick = (e) => saving(e.target, async () => {
+        const p = await sb.rpc("publish_visit_version", { p_visit: v.id, p_date: val(m, "vDate"), p_from: val(m, "vFrom") || null, p_to: val(m, "vTo") || null, p_until: val(m, "vUntil") || null, p_rooms: pickedRooms(m), p_prep: val(m, "vPrep") || null, p_shutoff: val(m, "vShut") || null, p_needs_access: m.querySelector("#vAccess").checked, p_note: val(m, "vNote") || null, p_by_phone: m.querySelector("#vPhone").checked });
+        if (p.error) throw p.error;
+        const th = await threadFor("visit", v.id);
+        if (th) await sb.from("messages").insert({ project_id: S.project.id, thread_id: th.id, kind: "system", body: `${nameOf(S.email)}: ${val(m, "vNote") || (L() === "en" ? "Visit updated" : "Visita actualizada")} → ${fDate(val(m, "vDate"))} ${fWin(val(m, "vFrom"), val(m, "vTo"))}`, lang: L(), client_id: uid() });
+        notify("visit_changed", v.id);
+      });
+      m.querySelector("#cancelVisit").onclick = (e) => saving(e.target, async () => {
+        const r = await sb.from("visits").update({ crew_status: "canceled" }).eq("id", v.id); if (r.error) throw r.error;
+        notify("visit_canceled", v.id);
+      });
+    });
+  }
+
+  function modalSuggest(visitId, ver) {
+    const v = S.D.visits.find((x) => x.id === visitId); const cur = v && curVersion(v);
+    const html = `<div class="grid2"><label class="f">${t("date")}<input class="in" type="date" id="sDate" value="${esc(cur ? cur.visit_date : today())}"></label><span></span></div>
+      <div class="grid2"><label class="f">${t("from")}<input class="in" type="time" id="sFrom" value="09:00"></label><label class="f">${t("to")}<input class="in" type="time" id="sTo" value="10:00"></label></div>
+      <label class="f">${t("reason")}<input class="in" id="sWhy"></label>
+      <button class="btn primary" id="save">${t("send")}</button><div class="small">${t("decision_note")}</div>`;
+    openModal(t("suggest_time"), html, (m) => {
+      m.querySelector("#save").onclick = (e) => saving(e.target, async () => {
+        const r = await sb.rpc("respond_access", { p_visit: visitId, p_version: Number(ver), p_response: "suggested", p_date: val(m, "sDate"), p_from: val(m, "sFrom"), p_to: val(m, "sTo"), p_reason: val(m, "sWhy") || null });
+        if (r.error) throw r.error;
+        if (r.data === "outdated") { toast(t("outdated")); return; }
+        notify("access_suggested", visitId);
+      });
+    });
+  }
+  async function confirmAccess(visitId, ver) {
+    const r = await sb.rpc("respond_access", { p_visit: visitId, p_version: Number(ver), p_response: "confirmed" });
+    if (r.error) { toast(t("not_saved")); return; }
+    if (r.data === "outdated") { toast(t("outdated")); await loadAll(); go("visit/" + visitId); return; }
+    toast("✓ " + t("access_confirmed")); notify("access_confirmed", visitId); loadAll();
+  }
+
+  function modalBlock() {
+    const html = `<div class="f" style="font-size:13px;font-weight:600">${t("room")}</div>
+      <div class="chips"><button type="button" class="pill" data-whole aria-pressed="true">${t("whole_house")}</button>${S.D.rooms.map((r) => `<button type="button" class="pill" data-one="${r.id}" aria-pressed="false">${esc(r.name)}</button>`).join("")}</div>
+      <div class="grid2"><label class="f">${t("from")}<input class="in" type="date" id="bFrom" value="${today()}"></label><label class="f">${t("to")}<input class="in" type="date" id="bTo" value="${today()}"></label></div>
+      <label class="f">${t("reason")}<input class="in" id="bWhy"></label><button class="btn primary" id="save">${t("save")}</button>`;
+    openModal(t("add_unavailable").replace("+ ", ""), html, (m) => {
+      let room = null;
+      m.querySelectorAll("[data-whole],[data-one]").forEach((b) => (b.onclick = () => { room = b.dataset.one || null; m.querySelectorAll("[data-whole],[data-one]").forEach((x) => x.setAttribute("aria-pressed", x === b)); modalDirty = true; }));
+      m.querySelector("#save").onclick = (e) => saving(e.target, async () => {
+        const r = await sb.from("household_blocks").insert({ project_id: S.project.id, room_id: room, starts_on: val(m, "bFrom"), ends_on: val(m, "bTo") < val(m, "bFrom") ? val(m, "bFrom") : val(m, "bTo"), reason: val(m, "bWhy") || null, created_by: S.email }).select().single();
+        if (r.error) throw r.error;
+        notify("conflict_flagged", r.data.id);
+      });
+    });
+  }
+
+  function modalTask(x) {
+    x = x || {};
+    if (x.id) {
+      const mine = x.owner_email === S.email;
+      openModal(x.title, `<div class="muted" style="color:var(--ink)">${L() === "en" ? "From" : "De"} ${esc(nameOf(x.created_by))} → ${esc(nameOf(x.owner_email))}${x.due_on ? " · " + t("due") + " " + esc(fDate(x.due_on)) : ""}</div>
+        <span class="chip ${x.status === "done" ? "c-ok" : x.status === "clarify" ? "c-warn" : "c-info"}" style="align-self:flex-start">${x.status === "done" ? t("done") : x.status === "clarify" ? t("clarify") : t("due")}</span>
+        <div class="small">${L() === "en" ? "Tasks never change the schedule, the scope or the price." : "Las tareas no cambian agenda, trabajo ni precio."}</div>
+        ${mine && x.status !== "done" ? `<div class="row"><button class="btn primary" id="tDone">${t("done")}</button><button class="btn ghost" id="tQ">${t("clarify")}</button></div>` : ""}
+        ${x.created_by === S.email && x.status === "done" ? `<button class="btn ghost" id="tReopen">${L() === "en" ? "Reopen" : "Reabrir"}</button>` : ""}`, (m) => {
+        const set = (status, btn) => saving(btn, async () => { const r = await sb.from("tasks").update({ status, done_at: status === "done" ? new Date().toISOString() : null }).eq("id", x.id); if (r.error) throw r.error; notify("task_" + status, x.id); });
+        const d = m.querySelector("#tDone"); if (d) d.onclick = (e) => set("done", e.target);
+        const q = m.querySelector("#tQ"); if (q) q.onclick = (e) => set("clarify", e.target);
+        const ro = m.querySelector("#tReopen"); if (ro) ro.onclick = (e) => set("open", e.target);
+      });
+      return;
+    }
+    const people = S.D.members.filter((p) => p.status !== "removed" && p.role !== "viewer");
+    openModal(t("add_task").replace("+ ", ""), `<label class="f">${t("title")}<input class="in" id="tTitle" placeholder="${L() === "en" ? "Clear living room furniture" : "Mover muebles de la sala"}"></label>
+      <label class="f">${t("assign_to")}<select class="in" id="tWho">${people.map((p) => `<option value="${esc(p.email)}" ${p.email === S.email ? "selected" : ""}>${esc(p.name || p.email)}</option>`).join("")}</select></label>
+      <label class="f">${t("due")}<input class="in" type="date" id="tDue"></label><button class="btn primary" id="save">${t("save")}</button>`, (m) => {
+      m.querySelector("#save").onclick = (e) => saving(e.target, async () => {
+        const r = await sb.from("tasks").insert({ project_id: S.project.id, title: val(m, "tTitle"), owner_email: val(m, "tWho"), due_on: val(m, "tDue") || null, created_by: S.email }).select().single();
+        if (r.error) throw r.error; notify("task_assigned", r.data.id);
+      });
+    });
+  }
+
+  function modalSettings() {
+    const me = S.D.members.find((x) => x.email === S.email) || {};
+    openModal(t("settings"), `<div class="f" style="font-size:13px;font-weight:600">${t("language")}</div>
+      <div class="seg" role="group" aria-label="${esc(t("language"))}" style="align-self:flex-start"><button data-l="en" aria-pressed="${L() === "en"}">English</button><button data-l="es-MX-SON" aria-pressed="${L() !== "en"}">Español</button></div>
+      <label class="f">${t("phone")}<input class="in" id="sPhone" type="tel" value="${esc(me.phone || "")}"></label>
+      <section class="card" style="padding:4px 14px;gap:0"><label class="check">${t("quiet_hours")}<input type="checkbox" id="sQuiet" ${me.quiet_hours !== false ? "checked" : ""}></label></section>
+      <button class="btn primary" id="save">${t("save")}</button>
+      ${isOwner() ? `<button class="btn ghost" id="people">${ic("people", 20)} ${t("people")}</button>` : ""}
+      <button class="btn ghost" id="push">${L() === "en" ? "Turn on alerts on this phone" : "Activar avisos en este teléfono"}</button>
+      <div class="small">${esc(S.email)} · ${esc(t(S.role))}</div><button class="btn ghost" id="out" style="color:var(--err);border-color:var(--err)">${t("sign_out")}</button>`, (m) => {
+      let lang = L();
+      m.querySelectorAll("[data-l]").forEach((b) => (b.onclick = () => { lang = b.dataset.l; m.querySelectorAll("[data-l]").forEach((x) => x.setAttribute("aria-pressed", x === b)); modalDirty = true; }));
+      m.querySelector("#save").onclick = (e) => saving(e.target, async () => {
+        const r = await sb.rpc("update_my_settings", { p: S.project.id, lang, ph: val(m, "sPhone"), cemail: "", quiet: m.querySelector("#sQuiet").checked });
+        if (r.error) throw r.error;
+        S.lang = lang; LS.set("ra-lang", lang); LS.set("ra-lang-set", true); document.documentElement.lang = lang === "en" ? "en" : "es";
+      });
+      const pp = m.querySelector("#people"); if (pp) pp.onclick = () => { closeModal(true); go("people"); };
+      m.querySelector("#push").onclick = () => enablePush();
+      m.querySelector("#out").onclick = async () => { if (OUT.length && !confirm(L() === "en" ? "Some messages haven't sent yet. Sign out anyway?" : "Hay mensajes sin enviar. ¿Salir de todos modos?")) return; await sb.auth.signOut(); localStorage.clear(); location.reload(); };
+    });
+  }
+
+  function modalPaySent(p) {
+    openModal(t("i_sent_it"), `<label class="f">${t("amount")}<input class="in" id="pAmt" inputmode="decimal" value="${(p.amount_cents / 100).toFixed(2)}"></label>
+      <label class="f">${t("zelle_ref")}<input class="in" id="pRef"></label><button class="btn primary" id="save">${t("i_sent_it")}</button><div class="small">${t("decision_note")}</div>`, (m) => {
+      m.querySelector("#save").onclick = (e) => saving(e.target, async () => {
+        const r = await sb.rpc("mark_payment_sent", { p_payment: p.id, p_amount: toCents(val(m, "pAmt")), p_ref: val(m, "pRef"), p_attachment: null });
+        if (r.error) throw r.error;
+        if (String(r.data).startsWith("already_sent_by:")) throw new Error((L() === "en" ? "Already marked sent by " : "Ya lo marcó ") + nameOf(String(r.data).split(":")[1]));
+        notify("payment_sent", p.id);
+      });
+    });
+  }
+  function modalPayReceived(p) {
+    openModal(t("mark_received"), `<div class="muted" style="color:var(--ink)">${t("requested")}: ${fMoney(p.amount_cents)}${p.sent_amount_cents != null ? " · " + t("sent") + ": " + fMoney(p.sent_amount_cents) + (p.sent_ref ? " #" + esc(p.sent_ref) : "") : ""}</div>
+      <label class="f">${t("amount")}<input class="in" id="pAmt" inputmode="decimal" value="${((p.sent_amount_cents || p.amount_cents) / 100).toFixed(2)}"></label><button class="btn primary" id="save">${t("mark_received")}</button>`, (m) => {
+      m.querySelector("#save").onclick = (e) => saving(e.target, async () => {
+        const r = await sb.rpc("mark_payment_received", { p_payment: p.id, p_amount: toCents(val(m, "pAmt")) });
+        if (r.error) throw r.error;
+        notify("payment_received", p.id);
+      });
+    });
+  }
+  function modalMoneySetup() {
+    const c = S.D.contract || {};
+    const rows = S.D.schedule.length ? S.D.schedule : [{ n: 1, label: t("deposit"), amount_cents: 0 }];
+    openModal(t("schedule_payments"), `<label class="f">${t("contract_total")}<input class="in" id="mTotal" inputmode="decimal" value="${c.total_cents ? (c.total_cents / 100).toFixed(2) : ""}"></label>
+      <div id="mRows" style="display:flex;flex-direction:column;gap:8px">${rows.map((r, i) => moneyRow(r, i)).join("")}</div>
+      <button class="btn ghost small" id="mAdd">+ ${L() === "en" ? "Add payment" : "Agregar pago"}</button>
+      <div class="small">${L() === "en" ? "Once the family approves the schedule, it's locked. Changes after that need a change order." : "Cuando la familia aprueba el plan, queda fijo."}</div>
+      <button class="btn primary" id="save">${t("save")}</button>`, (m) => {
+      m.querySelector("#mAdd").onclick = () => { const d = document.createElement("div"); d.innerHTML = moneyRow({ n: m.querySelectorAll(".mrow").length + 1, label: "", amount_cents: 0 }, 0); m.querySelector("#mRows").appendChild(d.firstElementChild); };
+      m.querySelector("#save").onclick = (e) => saving(e.target, async () => {
+        const total = toCents(val(m, "mTotal"));
+        const cr = await sb.from("contract").upsert({ project_id: S.project.id, total_cents: total }); if (cr.error) throw cr.error;
+        for (const el of m.querySelectorAll(".mrow")) {
+          const n = Number(el.dataset.n); const ex = S.D.schedule.find((x) => x.n === n);
+          if (ex && ex.approved_at) continue;
+          const row = { project_id: S.project.id, n, label: el.querySelector(".ml").value.trim() || ("#" + n), amount_cents: toCents(el.querySelector(".ma").value), trigger_note: el.querySelector(".mt").value.trim() || null };
+          const r = ex ? await sb.from("payment_schedule").update(row).eq("id", ex.id) : await sb.from("payment_schedule").insert(row);
+          if (r.error) throw r.error;
+        }
+      });
+    });
+  }
+  const moneyRow = (r) => `<div class="card mrow" data-n="${r.n}" style="padding:10px;gap:6px"><b>#${r.n}${r.approved_at ? " · ✓" : ""}</b><div class="grid2"><input class="in ml" placeholder="${esc(t("label"))}" value="${esc(r.label || "")}" ${r.approved_at ? "disabled" : ""}><input class="in ma" placeholder="$" inputmode="decimal" value="${r.amount_cents ? (r.amount_cents / 100).toFixed(2) : ""}" ${r.approved_at ? "disabled" : ""}></div><input class="in mt" placeholder="${L() === "en" ? "When (e.g. after painting)" : "Cuándo"}" value="${esc(r.trigger_note || "")}" ${r.approved_at ? "disabled" : ""}></div>`;
+
+  function modalChange(fromMsg) {
+    openModal(L() === "en" ? "New change" : "Nuevo cambio", `<label class="f">${t("title")}<input class="in" id="cTitle"></label>
+      <label class="f">${L() === "en" ? "Scope" : "Alcance"}<textarea class="in" id="cScope">${esc(fromMsg ? msgText(fromMsg) : "")}</textarea></label>
+      <div class="grid2"><label class="f">${L() === "en" ? "Price ($, blank = pending)" : "Precio ($)"}<input class="in" id="cPrice" inputmode="decimal"></label><label class="f">${L() === "en" ? "Days added (blank = pending)" : "Días extra"}<input class="in" id="cDays" type="number"></label></div>
+      <div class="f" style="font-size:13px;font-weight:600">${t("rooms")}</div>${roomPicker([])}
+      <div class="small">${L() === "en" ? "This posts an approval card in the chat. Nothing changes until a decision-maker approves it." : "Se publica en el chat para aprobación."}</div>
+      <button class="btn primary" id="save">${L() === "en" ? "Send for approval" : "Enviar para aprobar"}</button>`, (m) => {
+      bindPills(m);
+      m.querySelector("#save").onclick = (e) => saving(e.target, async () => {
+        const n = (S.D.changes.reduce((x, c) => Math.max(x, c.number), 0) || 0) + 1;
+        const c = await sb.from("changes").insert({ project_id: S.project.id, number: n, title: val(m, "cTitle") || "Change " + n, current_version: 1, status: "sent" }).select().single(); if (c.error) throw c.error;
+        const pr = val(m, "cPrice"), dy = val(m, "cDays");
+        const cv = await sb.from("change_versions").insert({ change_id: c.data.id, project_id: S.project.id, version: 1, scope: val(m, "cScope") || val(m, "cTitle"), price_cents: pr === "" ? null : toCents(pr), days_impact: dy === "" ? null : Number(dy), room_ids: pickedRooms(m) }); if (cv.error) throw cv.error;
+        const th = fromMsg ? S.D.threads.find((x) => x.id === fromMsg.thread_id) : await threadFor("general");
+        const mr = await sb.from("messages").insert({ project_id: S.project.id, thread_id: th.id, kind: "approval", body: val(m, "cTitle"), lang: L(), meta: { change_id: c.data.id }, client_id: uid() }).select().single();
+        if (mr.error) throw mr.error;
+        notify("change_needs_approval", c.data.id);
+      });
+    });
+  }
+  async function approveChange(id, ver) {
+    const ch = S.D.changes.find((c) => c.id === id); const cv = S.D.changeVersions.find((x) => x.change_id === id && x.version === Number(ver));
+    if (!ch || !cv) return;
+    const summary = `Change #${ch.number} v${ver}: ${ch.title} · ${cv.price_cents == null ? "price pending" : "+" + fMoney(cv.price_cents)} · ${cv.days_impact == null ? "timing pending" : (cv.days_impact || 0) + " days"} · ${cv.scope}`;
+    openModal(t("approve"), `<div class="card"><b>${esc(ch.title)}</b><span class="muted">${esc(summary)}</span></div><div class="small">${t("decision_note")}</div><button class="btn primary" id="save">${t("approve")}</button>`, (m) => {
+      m.querySelector("#save").onclick = (e) => saving(e.target, async () => {
+        const r = await sb.rpc("approve_record", { p_kind: "change", p_record: id, p_version: Number(ver), p_decision: "approved", p_summary: summary, p_device: navigator.userAgent.slice(0, 180) });
+        if (r.error) throw r.error; notify("change_approved", id);
+      });
+    });
+  }
+  async function approveSchedule() {
+    const sch = S.D.schedule.filter((x) => !x.approved_at);
+    const summary = "Payment schedule: " + S.D.schedule.map((x) => `${x.n}. ${x.label} ${fMoney(x.amount_cents)}${x.trigger_note ? " (" + x.trigger_note + ")" : ""}`).join("; ") + ` · Contract ${fMoney((S.D.contract || {}).total_cents)}`;
+    openModal(t("approve_schedule"), `<div class="card"><span class="muted" style="color:var(--ink)">${esc(summary)}</span></div><div class="small">${t("decision_note")}</div><button class="btn primary" id="save">${t("approve")}</button>`, (m) => {
+      m.querySelector("#save").onclick = (e) => saving(e.target, async () => {
+        const r = await sb.rpc("approve_record", { p_kind: "payment_schedule", p_record: S.project.id, p_version: 0, p_decision: "approved", p_summary: summary, p_device: navigator.userAgent.slice(0, 180) });
+        if (r.error) throw r.error; notify("schedule_approved", S.project.id);
+      });
+    });
+    return sch;
+  }
+
+  /* --------------------------- quick buttons: logged in the chat, plus a prewritten text from the lead's phone */
+  async function quick(key, visitId) {
+    let eta = "";
+    if (key === "late" || key === "on_the_way") {
+      eta = await askTime(key === "late" ? t("eta_q") : (L() === "en" ? "Arriving around" : "Llegada aproximada"));
+      if (eta === null) return;
+    }
+    const status = { on_the_way: "on_the_way", late: "late", arrived: "arrived", done: "done" }[key];
+    const u = await sb.from("visits").update({ crew_status: status, eta: eta || null }).eq("id", visitId);
+    if (u.error) { toast(t("not_saved")); return; }
+    const th = await threadFor("visit", visitId);
+    const meta = { key, who: (S.myName || nameOf(S.email)).split(" ")[0], eta: eta || "" };
+    await queueMessage({ thread_id: th.id, kind: "quick", body: QUICK[key].en(meta), meta });
+    notify("crew_" + key, visitId, { eta });
+    const phones = S.D.members.filter((m) => m.role === "decision" && m.phone).map((m) => m.phone.replace(/[^\d+]/g, ""));
+    const text = QUICK[key].en(meta) + " (Jamison Remodel app)";
+    if (phones.length) {
+      openModal(t("text_family"), `<div class="card"><span>${esc(text)}</span></div><a class="btn primary" style="text-decoration:none" href="sms:${phones.join(",")}${/iPhone|iPad/.test(navigator.userAgent) ? "&" : "?"}body=${encodeURIComponent(text)}">${t("text_family")}</a><div class="small">${L() === "en" ? "Already saved in the app. The text is optional." : "Ya quedó en la app. El texto es opcional."}</div>`);
+    } else toast("✓ " + t("saved"));
+    loadAll();
+  }
+  function askTime(title) {
+    return new Promise((res) => {
+      const now = new Date(Date.now() + 30 * 60000);
+      const m = openModal(title, `<label class="f">${esc(title)}<input class="in" type="time" id="qT" value="${pad(now.getHours())}:${pad(Math.round(now.getMinutes() / 15) * 15 % 60)}"></label><button class="btn primary" id="ok">${t("send")}</button>`);
+      m.querySelector("#ok").onclick = () => { const v = val(m, "qT"); closeModal(true); res(v ? fTime(v) : ""); };
+      m.querySelector("[data-x]").onclick = () => { closeModal(true); res(null); };
+    });
+  }
+
+  /* --------------------------- photos: pick, shrink, optional markup, queue */
+  async function shrink(file) {
+    if (!/^image\//.test(file.type) && !/\.(heic|heif)$/i.test(file.name)) return file;
+    try {
+      const url = URL.createObjectURL(file);
+      const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
+      const sc = Math.min(1, 1800 / Math.max(img.naturalWidth, img.naturalHeight));
+      const c = document.createElement("canvas"); c.width = Math.round(img.naturalWidth * sc); c.height = Math.round(img.naturalHeight * sc);
+      c.getContext("2d").drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url);
+      return await new Promise((r) => c.toBlob(r, "image/jpeg", 0.85));
+    } catch (e) { return file; }
+  }
+  function markup(blob) {
+    return new Promise((resolve) => {
+      const url = URL.createObjectURL(blob);
+      const m = openModal(t("markup"), `<div class="mk"><canvas id="mkc"></canvas></div><div class="row"><button class="btn ghost small" id="mkUndo">${L() === "en" ? "Undo" : "Deshacer"}</button><button class="btn ghost small" id="mkCircle">○</button><button class="btn ghost small" id="mkArrow">➚</button><button class="btn ghost small" id="mkPen">✎</button></div>
+        <label class="f">${L() === "en" ? "Caption (optional)" : "Nota (opcional)"}<input class="in" id="mkCap"></label><button class="btn primary" id="mkDone">${t("send")}</button>`);
+      const cv = m.querySelector("#mkc"); const ctx = cv.getContext("2d"); const img = new Image();
+      let tool = "circle", strokes = [], cur = null;
+      img.onload = () => { cv.width = img.naturalWidth; cv.height = img.naturalHeight; draw(); };
+      img.src = url;
+      const lw = () => Math.max(4, cv.width / 160);
+      function draw() {
+        ctx.drawImage(img, 0, 0); ctx.strokeStyle = "#FF5C18"; ctx.lineWidth = lw(); ctx.lineCap = "round"; ctx.lineJoin = "round";
+        for (const s of strokes.concat(cur ? [cur] : [])) {
+          ctx.beginPath();
+          if (s.t === "pen") { s.p.forEach((p, i) => (i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]))); }
+          else { const [a, b] = [s.p[0], s.p[s.p.length - 1]];
+            if (s.t === "circle") { ctx.ellipse((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, Math.abs(b[0] - a[0]) / 2 || 1, Math.abs(b[1] - a[1]) / 2 || 1, 0, 0, 7); }
+            else { ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); const ang = Math.atan2(b[1] - a[1], b[0] - a[0]), h = lw() * 4; ctx.moveTo(b[0], b[1]); ctx.lineTo(b[0] - h * Math.cos(ang - 0.5), b[1] - h * Math.sin(ang - 0.5)); ctx.moveTo(b[0], b[1]); ctx.lineTo(b[0] - h * Math.cos(ang + 0.5), b[1] - h * Math.sin(ang + 0.5)); } }
+          ctx.stroke();
+        }
+      }
+      const pt = (e) => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) * cv.width / r.width, (e.clientY - r.top) * cv.height / r.height]; };
+      cv.onpointerdown = (e) => { cv.setPointerCapture(e.pointerId); cur = { t: tool, p: [pt(e)] }; modalDirty = true; };
+      cv.onpointermove = (e) => { if (!cur) return; cur.p.push(pt(e)); draw(); };
+      cv.onpointerup = () => { if (cur) strokes.push(cur); cur = null; draw(); };
+      m.querySelector("#mkUndo").onclick = () => { strokes.pop(); draw(); };
+      [["mkCircle", "circle"], ["mkArrow", "arrow"], ["mkPen", "pen"]].forEach(([id, k]) => (m.querySelector("#" + id).onclick = () => (tool = k)));
+      m.querySelector("#mkDone").onclick = () => { const cap = val(m, "mkCap"); cv.toBlob((b) => { closeModal(true); URL.revokeObjectURL(url); resolve({ blob: b, markup: strokes.length ? { strokes: strokes.map((s) => ({ t: s.t, p: s.p.filter((_, i, a) => s.t === "pen" || i === 0 || i === a.length - 1) })) } : null, caption: cap }); }, "image/jpeg", 0.85); };
+      m.querySelector("[data-x]").onclick = () => { closeModal(true); URL.revokeObjectURL(url); resolve(null); };
+    });
+  }
+  async function pickAndSend(files, target) {
+    const list = [];
+    for (const f of files) {
+      if (/^video\//.test(f.type)) {
+        if (f.size > 80 * 1024 * 1024) { toast(L() === "en" ? "Video is too long (keep it under 60 seconds)." : "El video es muy largo."); continue; }
+        list.push({ blob: f, name: f.name || "video.mp4", kind: "video" }); continue;
+      }
+      const small = await shrink(f);
+      const marked = files.length === 1 ? await markup(small) : { blob: small };
+      if (!marked) return;
+      list.push({ blob: marked.blob, name: "photo.jpg", kind: "photo", markup: marked.markup, caption: marked.caption });
+    }
+    if (!list.length) return;
+    if (target && target.room) {
+      for (const it of list) { try { await uploadBlob(it.blob, { name: it.name, kind: it.kind, client_id: uid(), parent_kind: "room", parent_id: target.room, markup: it.markup, caption: it.caption }); } catch (e) { toast(t("not_saved")); } }
+      loadAll(); return;
+    }
+    const inp = document.getElementById("msg");
+    const cap = list.map((x) => x.caption).filter(Boolean).join(" ");
+    if (inp && cap && !inp.value) inp.value = cap;
+    await sendText({ kind: list.some((x) => x.kind === "video") ? "video" : "photo", files: list });
+  }
+
+  /* --------------------------- voice notes (transcribed and translated on the server) */
+  let rec = null;
+  async function toggleMic(btn) {
+    if (rec) { rec.stop(); return; }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const type = MediaRecorder.isTypeSupported("audio/webm") ? "audio/webm" : "audio/mp4";
+      const chunks = []; rec = new MediaRecorder(stream, { mimeType: type });
+      rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+      rec.onstop = async () => { stream.getTracks().forEach((x) => x.stop()); rec = null; btn.style.background = "var(--primary)"; const blob = new Blob(chunks, { type }); if (blob.size < 2000) return; await sendText({ kind: "voice", files: [{ blob, name: "voice." + (type.includes("webm") ? "webm" : "m4a"), kind: "voice" }] }); };
+      rec.start(); btn.style.background = "var(--err)"; toast(L() === "en" ? "Recording… tap again to send" : "Grabando… toca otra vez para enviar");
+      setTimeout(() => rec && rec.state === "recording" && rec.stop(), 120000);
+    } catch (e) { toast(L() === "en" ? "Microphone not available." : "Micrófono no disponible."); }
+  }
+
+  /* --------------------------- push alerts */
+  async function enablePush() {
+    try {
+      if (!("serviceWorker" in navigator) || !("PushManager" in window)) { toast(/iPhone|iPad/.test(navigator.userAgent) ? (L() === "en" ? "On iPhone, add the app to your Home Screen first (Share → Add to Home Screen), then open it from there." : "En iPhone, primero agrégala a la pantalla de inicio.") : "Alerts aren't supported on this browser."); return; }
+      const perm = await Notification.requestPermission(); if (perm !== "granted") { toast(L() === "en" ? "Alerts are off for this phone." : "Avisos apagados."); return; }
+      const reg = await navigator.serviceWorker.ready;
+      const key = CFG.vapidPublicKey; if (!key) { toast(L() === "en" ? "Alerts will be available shortly. Email alerts are on." : "Pronto. Los avisos por correo están activos."); return; }
+      const raw = atob(key.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((key.length + 3) % 4));
+      const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: Uint8Array.from(raw, (c) => c.charCodeAt(0)) });
+      const j = sub.toJSON();
+      const r = await sb.from("push_subscriptions").upsert({ endpoint: j.endpoint, email: S.email, keys: j.keys, user_agent: navigator.userAgent.slice(0, 200) }); if (r.error) throw r.error;
+      toast("✓ " + (L() === "en" ? "Alerts on for this phone" : "Avisos activados"));
+    } catch (e) { toast(t("not_saved")); }
+  }
+
+  /* ------------------------------------------------------------------ events */
+  function bind() {
+    $app.querySelectorAll("[data-tab]").forEach((b) => (b.onclick = () => { S.page = null; S.tab = b.dataset.tab; go(b.dataset.tab === "chat" ? "chat" : b.dataset.tab); }));
+    $app.querySelectorAll("[data-go]").forEach((b) => (b.onclick = (e) => { e.preventDefault(); go(b.dataset.go); }));
+    $app.querySelectorAll("[data-sched]").forEach((b) => (b.onclick = (e) => { e.preventDefault(); S.schedView = b.dataset.sched; LS.set("ra-sched-view", S.schedView); go("schedule"); }));
+    $app.querySelectorAll("[data-act]").forEach((b) => (b.onclick = (e) => { e.preventDefault(); act(b.dataset.act, b); }));
+    const inp = document.getElementById("msg"); if (inp) inp.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); sendText(); } };
+    const pick = document.getElementById("pick"); if (pick) pick.onchange = () => { const f = [...pick.files]; pick.value = ""; if (f.length) pickAndSend(f.slice(0, 10)); };
+  }
+  async function act(a, el) {
+    const id = el.dataset.id;
+    switch (a) {
+      case "back": history.length > 1 ? history.back() : go(S.tab); break;
+      case "settings": modalSettings(); break;
+      case "confirm": confirmAccess(id, el.dataset.ver); break;
+      case "suggest": modalSuggest(id, el.dataset.ver); break;
+      case "quick": quick(el.dataset.k, id); break;
+      case "flag-ok": { const r = await sb.from("flag_reviews").insert({ project_id: S.project.id, flag_key: el.dataset.k, decision: "ok" }); if (r.error) toast(t("not_saved")); else loadAll(); break; }
+      case "add-task": modalTask(); break;
+      case "task": modalTask(S.D.tasks.find((x) => x.id === id)); break;
+      case "wk": S.weekStart = addDays(weekDays()[0], Number(el.dataset.d)); render(); break;
+      case "sv": S.schedView = el.dataset.v; LS.set("ra-sched-view", S.schedView); render(); break;
+      case "add-activity": modalActivity(); break;
+      case "activity": if (id) modalActivity(S.D.activities.find((x) => x.id === id)); break;
+      case "block": modalBlock(); break;
+      case "edit-visit": modalEditVisit(S.D.visits.find((x) => x.id === id)); break;
+      case "add-room": modalRoom(); break;
+      case "edit-room": modalRoom(S.D.rooms.find((x) => x.id === id)); break;
+      case "room-photo": { const i = document.createElement("input"); i.type = "file"; i.accept = "image/*"; i.multiple = true; i.onchange = () => pickAndSend([...i.files].slice(0, 10), { room: id }); i.click(); break; }
+      case "view-photo": window.open(fileUrl(id), "_blank", "noopener"); break;
+      case "open-thread": { const th = await threadFor(el.dataset.kind, el.dataset.ref); if (th) go("chat/" + th.id); break; }
+      case "thread": S.chatThread = id; go(id === "all" ? "chat" : "chat/" + id); break;
+      case "attach": document.getElementById("pick").click(); break;
+      case "send": sendText(); break;
+      case "mic": toggleMic(el); break;
+      case "retry": OUT.forEach((o) => delete o.error); flushOutbox(); break;
+      case "ask": {
+        const people = S.D.members.filter((m) => m.email !== S.email && m.status !== "removed");
+        openModal(t("needs_answer"), `<div class="list">${people.map((p) => `<button class="item" data-who="${esc(p.email)}"><div class="grow"><span class="ttl">${esc(p.name || p.email)}</span><span class="small">${esc(t(p.role))}</span></div></button>`).join("")}</div>`, (m) => {
+          m.querySelectorAll("[data-who]").forEach((b) => (b.onclick = () => { S.askFrom = b.dataset.who; closeModal(true); toast(t("needs_answer") + ": " + first(S.askFrom)); const i = document.getElementById("msg"); if (i) i.focus(); }));
+        });
+        break;
+      }
+      case "answered": { const r = await sb.from("messages").update({ answered_at: new Date().toISOString() }).eq("id", id); if (r.error) toast(t("not_saved")); else loadAll(); break; }
+      case "orig": { const m = S.D.messages.find((x) => x.id === id); if (m) openModal(t("see_original"), `<div class="card"><span>${esc(msgText(m, true))}</span></div>`); break; }
+      case "edit-msg": {
+        const m = S.D.messages.find((x) => x.id === id); if (!m) break;
+        openModal(L() === "en" ? "Edit message" : "Editar mensaje", `<textarea class="in" id="eBody">${esc(m.body || "")}</textarea><div class="small">${L() === "en" ? "The original stays visible in the edit history." : "El original queda guardado."}</div><button class="btn primary" id="save">${t("save")}</button>`, (mm) => {
+          mm.querySelector("#save").onclick = (e) => saving(e.target, async () => { const r = await sb.from("messages").update({ body: val(mm, "eBody"), translations: {} }).eq("id", id); if (r.error) throw r.error; api("translate", { message_id: id }).catch(() => {}); });
+        });
+        break;
+      }
+      case "to-change": modalChange(S.D.messages.find((x) => x.id === id)); break;
+      case "approve-change": approveChange(id, el.dataset.ver); break;
+      case "reply-to": { S.askFrom = null; const i = document.getElementById("msg"); if (i) i.focus(); break; }
+      case "approve-schedule": approveSchedule(); break;
+      case "money-setup": modalMoneySetup(); break;
+      case "request-pay": { const s = S.D.schedule.find((x) => x.id === id); const r = await sb.rpc("request_payment", { p_schedule: id, p_amount: s.amount_cents, p_note: null }); if (r.error) toast(t("not_saved")); else { notify("payment_requested", r.data); loadAll(); } break; }
+      case "pay-sent": modalPaySent(S.D.payments.find((x) => x.id === id)); break;
+      case "pay-received": modalPayReceived(S.D.payments.find((x) => x.id === id)); break;
+      case "add-doc": {
+        openModal(t("upload_doc"), `<label class="f">${t("title")}<input class="in" id="dTitle"></label><label class="f">${L() === "en" ? "Type" : "Tipo"}<select class="in" id="dKind">${["contract", "permit", "invoice", "change_order", "warranty", "other"].map((k) => `<option value="${k}">${k}</option>`).join("")}</select></label>
+          <label class="check">${t("private_team")}<input type="checkbox" id="dPriv"></label><input type="file" id="dFile" accept="application/pdf,image/*"><button class="btn primary" id="save">${t("save")}</button>`, (m) => {
+          m.querySelector("#save").onclick = (e) => saving(e.target, async () => {
+            const f = m.querySelector("#dFile").files[0]; if (!f) throw new Error(L() === "en" ? "Choose a file." : "Elige un archivo.");
+            const priv = m.querySelector("#dPriv").checked;
+            const att = await uploadBlob(f, { name: f.name, kind: /pdf/.test(f.type) ? "pdf" : "photo", client_id: uid(), parent_kind: "document", private_to_team: priv });
+            const r = await sb.from("documents").insert({ project_id: S.project.id, title: val(m, "dTitle") || f.name, kind: val(m, "dKind"), attachment_id: att.id, published: !priv }); if (r.error) throw r.error;
+            if (!priv) notify("document_published", att.id);
+          });
+        });
+        break;
+      }
+      case "plang": el.parentElement.querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", x === el)); break;
+      case "invite": {
+        const name = document.getElementById("pName").value.trim(), email = document.getElementById("pEmail").value.trim().toLowerCase();
+        const lang = (el.closest(".card").querySelector('[data-act=plang][aria-pressed=true]') || {}).dataset?.l || "en";
+        if (!/.+@.+\..+/.test(email)) { toast(L() === "en" ? "Enter a valid email." : "Correo no válido."); break; }
+        el.disabled = true; el.textContent = "…";
+        try { await api("people", { action: "invite", project_id: S.project.id, name, email, role: document.getElementById("pRole").value, language: lang, sees_money: document.getElementById("pMoney").checked }); toast("✓ " + t("invite")); await loadAll(); }
+        catch (e) { toast(e.message || t("not_saved")); el.disabled = false; el.textContent = t("invite"); }
+        break;
+      }
+      case "resend": try { await api("people", { action: "resend", project_id: S.project.id, email: el.dataset.email }); toast("✓ " + t("resend")); loadAll(); } catch (e) { toast(e.message || t("not_saved")); } break;
+      case "edit-person": {
+        const p = S.D.members.find((x) => x.email === el.dataset.email); if (!p) break;
+        openModal(p.name || p.email, `<label class="f">${t("role")}<select class="in" id="eRole">${["decision", "lead", "admin", "viewer"].map((r) => `<option value="${r}" ${p.role === r ? "selected" : ""}>${esc(t(r))}</option>`).join("")}</select></label>
+          <label class="check">${t("sees_money")}<input type="checkbox" id="eMoney" ${p.sees_money ? "checked" : ""}></label>
+          <button class="btn primary" id="save">${t("save")}</button><button class="btn ghost" id="rm" style="color:var(--err);border-color:var(--err)">${t("remove")}</button>
+          <div class="small">${L() === "en" ? "Removing ends access right away. Their messages and approvals stay on record." : "Quitar termina el acceso de inmediato. Sus mensajes quedan guardados."}</div>`, (m) => {
+          m.querySelector("#save").onclick = (e) => saving(e.target, () => api("people", { action: "update", project_id: S.project.id, email: p.email, role: val(m, "eRole"), sees_money: m.querySelector("#eMoney").checked }));
+          m.querySelector("#rm").onclick = (e) => saving(e.target, () => api("people", { action: "remove", project_id: S.project.id, email: p.email }));
+        });
+        break;
+      }
+    }
+  }
+
+  /* ------------------------------------------------------------------ boot */
+  if ("serviceWorker" in navigator) window.addEventListener("load", () => navigator.serviceWorker.register("/sw.js").catch(() => {}));
+  async function boot() {
+    if (!CFG.supabaseUrl || /YOUR-/.test(CFG.supabaseUrl)) { $app.innerHTML = `<div class="login"><div class="box"><h1>Almost set up</h1><p>Add the Supabase URL and publishable key to config.js.</p></div></div>`; return; }
+    const { data } = await sb.auth.getSession();
+    await onSession(data.session);
+    sb.auth.onAuthStateChange((evt, s) => {
+      if (evt === "SIGNED_IN" && !S.project) onSession(s);
+      else if (evt === "TOKEN_REFRESHED") S.session = s;
+      else if (evt === "SIGNED_OUT") { S.project = null; showLogin("email"); }
+    });
+  }
+  // project settings and branding come with the project row
+  const _onSession = onSession;
+  onSession = async function (s) { await _onSession(s); if (S.project) { const r = await sb.from("projects").select("settings,branding").eq("id", S.project.id).maybeSingle(); if (r.data) { S.project.settings = r.data.settings || {}; S.project.branding_business = (r.data.branding || {}).business; render(); } } };
+  window.RA = { S, render, loadAll }; // for testing
+  document.readyState === "loading" ? document.addEventListener("DOMContentLoaded", boot) : boot();
+})();

@@ -1,0 +1,145 @@
+// POST /api/notify {project_id, event, ref, eta?}
+// Called by the app after something happens. The server decides who hears about it,
+// in their own language, by email (push comes later). Emails never include door codes,
+// amounts or the address: they say what happened and link to the record.
+// Quiet hours: non-urgent emails after 9 PM wait until 7 AM. Chat emails are grouped (one per 30 minutes per person).
+// Each call also sends any held emails that are now due.
+import { json, bearer, caller, db, sendEmail, emailHtml, isUuid, configured } from "../../lib/server.js";
+
+const TEAM = ["owner", "admin", "lead"];
+const T = {
+  en: {
+    visit_changed: (x) => [`Your ${x.what} visit on ${x.date} changed.`, `Please confirm the new time.`],
+    visit_canceled: (x) => [`The ${x.what} visit on ${x.date} was canceled.`],
+    schedule_new: (x) => [`New work was added to the schedule: ${x.what}.`],
+    access_confirmed: (x) => [`${x.by} confirmed access for ${x.what} on ${x.date}.`],
+    access_suggested: (x) => [`${x.by} suggested another time for ${x.what} on ${x.date}.`],
+    conflict_flagged: (x) => [`${x.by} marked time as unavailable (${x.what}).`, `Check the schedule for conflicts.`],
+    crew_late: (x) => [`The crew is running late.${x.eta ? " New arrival around " + x.eta + "." : ""}`],
+    message: (x) => [`${x.count > 1 ? x.count + " new messages" : "New message from " + x.by} in the ${x.project}.`],
+    needs_answer: (x) => [`${x.by} needs an answer from you.`],
+    task_assigned: (x) => [`${x.by} assigned you a task: ${x.what}.`],
+    task_done: (x) => [`${x.by} finished: ${x.what}.`],
+    task_clarify: (x) => [`${x.by} needs clarification on: ${x.what}.`],
+    change_needs_approval: (x) => [`Change #${x.n} is ready for your approval.`],
+    change_approved: (x) => [`${x.by} approved change #${x.n}.`],
+    payment_requested: (x) => [`Payment ${x.n} has been requested. Details are in the app.`],
+    payment_sent: (x) => [`${x.by} marked payment ${x.n} as sent.`],
+    payment_received: (x) => [`Ramon marked payment ${x.n} as received.`],
+    schedule_approved: (x) => [`${x.by} approved the payment schedule.`],
+    document_published: () => [`A new document was added to Files.`],
+  },
+  "es-MX-SON": {
+    visit_changed: (x) => [`Cambió la visita de ${x.what} del ${x.date}.`, `Confirma la nueva hora.`],
+    visit_canceled: (x) => [`Se canceló la visita de ${x.what} del ${x.date}.`],
+    schedule_new: (x) => [`Se agregó trabajo a la agenda: ${x.what}.`],
+    access_confirmed: (x) => [`${x.by} confirmó el acceso para ${x.what} el ${x.date}.`],
+    access_suggested: (x) => [`${x.by} sugirió otra hora para ${x.what} el ${x.date}.`],
+    conflict_flagged: (x) => [`${x.by} marcó tiempo no disponible (${x.what}).`, `Revisa la agenda.`],
+    crew_late: (x) => [`El equipo va tarde.${x.eta ? " Llega como a las " + x.eta + "." : ""}`],
+    message: (x) => [`${x.count > 1 ? x.count + " mensajes nuevos" : "Mensaje nuevo de " + x.by} en ${x.project}.`],
+    needs_answer: (x) => [`${x.by} necesita tu respuesta.`],
+    task_assigned: (x) => [`${x.by} te asignó una tarea: ${x.what}.`],
+    task_done: (x) => [`${x.by} terminó: ${x.what}.`],
+    task_clarify: (x) => [`${x.by} necesita aclaración: ${x.what}.`],
+    change_needs_approval: (x) => [`El cambio #${x.n} está listo para aprobar.`],
+    change_approved: (x) => [`${x.by} aprobó el cambio #${x.n}.`],
+    payment_requested: (x) => [`Se pidió el pago ${x.n}.`],
+    payment_sent: (x) => [`${x.by} marcó el pago ${x.n} como enviado.`],
+    payment_received: (x) => [`Se marcó el pago ${x.n} como recibido.`],
+    schedule_approved: (x) => [`${x.by} aprobó el plan de pagos.`],
+    document_published: () => [`Se agregó un documento nuevo.`],
+  },
+};
+const URGENT = new Set(["crew_late", "visit_canceled", "conflict_flagged"]);
+
+function localHour(tz) {
+  try { return Number(new Intl.DateTimeFormat("en-US", { timeZone: tz || "America/Los_Angeles", hour: "numeric", hourCycle: "h23" }).format(new Date())); } catch (e) { return new Date().getUTCHours() - 8; }
+}
+function nextMorningISO(tz) {
+  const h = localHour(tz); const hoursUntil7 = ((7 - h) + 24) % 24 || 24;
+  return new Date(Date.now() + hoursUntil7 * 3600e3).toISOString();
+}
+const fmtDate = (d, lang) => { if (!d) return ""; const [y, m, dd] = d.split("-").map(Number); return new Date(Date.UTC(y, m - 1, dd, 12)).toLocaleDateString(lang === "en" ? "en-US" : "es-MX", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" }); };
+
+async function details(env, P, event, ref) {
+  const x = {};
+  if (!isUuid(ref)) return x;
+  if (/^visit|^access|^crew/.test(event)) {
+    const v = (await db(env, "GET", `visits?id=eq.${ref}&project_id=eq.${P}&select=id,activity_id,current_version`))[0];
+    if (v) {
+      const vv = (await db(env, "GET", `visit_versions?visit_id=eq.${v.id}&version=eq.${v.current_version}&select=visit_date`))[0];
+      const a = v.activity_id ? (await db(env, "GET", `activities?id=eq.${v.activity_id}&select=title`))[0] : null;
+      x.what = (a && a.title) || "work"; x.rawDate = vv && vv.visit_date; x.link = `#visit/${v.id}`;
+    }
+  } else if (event === "schedule_new") {
+    const a = (await db(env, "GET", `activities?id=eq.${ref}&project_id=eq.${P}&select=title`))[0]; x.what = a && a.title; x.link = "#schedule";
+  } else if (event === "conflict_flagged") {
+    x.link = "#schedule";
+  } else if (/^task/.test(event)) {
+    const t = (await db(env, "GET", `tasks?id=eq.${ref}&project_id=eq.${P}&select=title,owner_email,created_by`))[0]; if (t) { x.what = t.title; x.owner = t.owner_email; x.creator = t.created_by; } x.link = "#project";
+  } else if (/^change/.test(event)) {
+    const c = (await db(env, "GET", `changes?id=eq.${ref}&project_id=eq.${P}&select=number`))[0]; x.n = c && c.number; x.link = "#chat";
+  } else if (/^payment/.test(event)) {
+    const p = (await db(env, "GET", `payments?id=eq.${ref}&project_id=eq.${P}&select=schedule_id`))[0];
+    const s = p && p.schedule_id ? (await db(env, "GET", `payment_schedule?id=eq.${p.schedule_id}&select=n`))[0] : null; x.n = s ? s.n : ""; x.link = "#files";
+  } else if (event === "message" || event === "needs_answer") {
+    const m = (await db(env, "GET", `messages?id=eq.${ref}&project_id=eq.${P}&select=thread_id,needs_answer_from`))[0]; x.link = m ? `#chat/${m.thread_id}` : "#chat"; x.target = m && m.needs_answer_from;
+  } else x.link = "#files";
+  return x;
+}
+
+async function flushDue(env, limit) {
+  const due = await db(env, "GET", `outbox?status=eq.queued&send_after=lte.${new Date().toISOString()}&order=created_at&limit=${limit || 10}&select=*`);
+  for (const o of due || []) {
+    const r = await sendEmail(env, o.payload);
+    await db(env, "PATCH", `outbox?id=eq.${o.id}`, { status: r.ok ? "sent" : "failed", sent_at: new Date().toISOString(), error: r.ok ? null : r.error }, { Prefer: "return=minimal" });
+  }
+}
+
+export async function onRequestPost({ request, env, waitUntil }) {
+  if (!configured(env)) return json({ ok: false, code: "not_configured" }, 503);
+  let body; try { body = await request.json(); } catch (e) { return json({ ok: false, code: "bad_body" }, 400); }
+  const P = body.project_id, event = String(body.event || "");
+  const who = await caller(env, bearer(request), P);
+  if (!who) return json({ ok: false, code: "not_allowed" }, 403);
+  if (!T.en[event]) { waitUntil(flushDue(env)); return json({ ok: true, skipped: "in_app_only" }); }
+
+  const project = (await db(env, "GET", `projects?id=eq.${P}&select=name,settings`))[0];
+  const tz = (project.settings || {}).tz || "America/Los_Angeles";
+  const members = (await db(env, "GET", `members?project_id=eq.${P}&status=neq.removed&select=email,name,role,language,sees_money,quiet_hours,contact_email`)) || [];
+  const me = members.find((m) => m.email === who.email) || { name: who.email };
+  const x = Object.assign({ by: (me.name || who.email).split(" ")[0], project: project.name, eta: body.eta || "" }, await details(env, P, event, body.ref));
+  const team = members.filter((m) => TEAM.includes(m.role));
+  const deciders = members.filter((m) => m.role === "decision");
+  const money = (list) => list.filter((m) => TEAM.includes(m.role) || m.sees_money);
+  let to = [];
+  switch (event) {
+    case "visit_changed": case "visit_canceled": case "schedule_new": case "crew_late": case "document_published": to = deciders; break;
+    case "access_confirmed": case "access_suggested": case "conflict_flagged": case "change_approved": case "payment_sent": case "schedule_approved": to = team; break;
+    case "change_needs_approval": case "payment_requested": case "payment_received": to = money(deciders); break;
+    case "message": to = members; break;
+    case "needs_answer": to = members.filter((m) => m.email === x.target); break;
+    case "task_assigned": to = members.filter((m) => m.email === x.owner); break;
+    case "task_done": case "task_clarify": to = members.filter((m) => m.email === x.creator); break;
+  }
+  to = to.filter((m) => m.email !== who.email && m.role !== "viewer");
+  const appUrl = (env.APP_URL || new URL(request.url).origin) + "/" + (x.link || "");
+  const quietNow = (() => { const h = localHour(tz); return h >= 21 || h < 7; })();
+  const bucket = Math.floor(Date.now() / (30 * 60e3));
+  let queued = 0;
+  for (const m of to) {
+    const lang = m.language === "es-MX-SON" ? "es-MX-SON" : "en";
+    const lines = T[lang][event](Object.assign({}, x, { date: fmtDate(x.rawDate, lang), count: 1 }));
+    const subject = `${project.name}: ${lines[0]}`.slice(0, 140);
+    const payload = { to: m.contact_email || m.email, subject, text: lines.join("\n") + "\n\n" + appUrl, html: emailHtml(lines, { url: appUrl, label: lang === "en" ? "Open in the app" : "Abrir en la app" }) };
+    const hold = quietNow && m.quiet_hours !== false && !URGENT.has(event);
+    const key = event === "message" ? `msg:${P}:${m.email}:${bucket}` : `${event}:${body.ref}:${m.email}:${x.rawDate || ""}:${Date.now() - (Date.now() % 60000)}`;
+    try {
+      await db(env, "POST", "outbox", [{ project_id: P, event, recipient: m.email, channel: "email", payload, dedupe_key: key, send_after: hold ? nextMorningISO(tz) : new Date().toISOString() }], { Prefer: "return=minimal" });
+      queued++;
+    } catch (e) { /* duplicate key: already queued in this window */ }
+  }
+  waitUntil(flushDue(env, 20));
+  return json({ ok: true, queued });
+}

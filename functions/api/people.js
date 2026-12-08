@@ -1,0 +1,98 @@
+// POST /api/people  Owner only (Marc). Add, update, resend or remove people on a project.
+//   {action:"invite", project_id, name, email, role, language, sees_money}
+//   {action:"resend", project_id, email}
+//   {action:"update", project_id, email, role, sees_money}
+//   {action:"remove", project_id, email}
+// Nothing is deleted: removing sets status "removed", which cuts access at once. Their messages and approvals stay.
+// The owner row can't be changed here, and nobody can be made owner here.
+import { json, bearer, caller, db, sendEmail, emailHtml, isUuid, configured } from "../../lib/server.js";
+
+const ROLES = ["admin", "lead", "decision", "viewer"];
+const okEmail = (e) => /^[^@\s<>"(),;:]+@[^@\s<>"(),;:]+\.[a-z]{2,}$/i.test(e || "");
+
+function svc(env) { const k = env.SUPABASE_SERVICE_KEY; const h = { apikey: k, "content-type": "application/json" }; if (/^eyJ/.test(k)) h.Authorization = `Bearer ${k}`; return h; }
+async function ensureAuthUser(env, email) {
+  const r = await fetch(`${env.SUPABASE_URL}/auth/v1/admin/users`, { method: "POST", headers: svc(env), body: JSON.stringify({ email, email_confirm: true }) });
+  return r.ok || r.status === 422;
+}
+
+const ROLE_LABEL = {
+  en: { admin: "an admin", lead: "the project lead", decision: "a decision-maker", viewer: "a viewer" },
+  "es-MX-SON": { admin: "administrador", lead: "encargado del proyecto", decision: "responsable", viewer: "solo para ver" },
+};
+
+async function sendInvite(env, project, m, inviterName, appUrl) {
+  const es = m.language === "es-MX-SON";
+  const first = String(m.name || "").trim().split(/\s+/)[0] || (es ? "Hola" : "there");
+  const lines = es ? [
+    `Hola ${first},`,
+    `${inviterName} te agregó a la app de la ${project.name === "Jamison Remodel" ? "Remodelación Jamison" : project.name} como ${ROLE_LABEL["es-MX-SON"][m.role] || m.role}. Aquí verás la agenda, el chat con la familia y los cambios y pagos.`,
+    `1. Toca Iniciar sesión. 2. Escribe este correo (${m.email}). 3. Escribe el código de 6 dígitos que te mandamos. No necesitas contraseña.`,
+    `Agrégala a tu pantalla de inicio para recibir avisos. En iPhone: abre el enlace en Safari, toca Compartir y luego Agregar a inicio. En Android: ábrelo en Chrome, toca el menú y luego Instalar app.`,
+    `Esta invitación vence en 7 días.`,
+  ] : [
+    `Hi ${first},`,
+    `${inviterName} added you to the ${project.name} app as ${ROLE_LABEL.en[m.role] || m.role}. It's where you'll see the schedule, confirm when the crew can come in, chat with the team, and approve changes and payments.`,
+    `1. Tap Sign in. 2. Enter this email address (${m.email}). 3. Type the 6-digit code we email you. No password needed.`,
+    `Add it to your home screen to get alerts. On iPhone, open the link in Safari, tap Share, then Add to Home Screen. On Android, open it in Chrome, tap the menu, then Install app.`,
+    `This invite expires in 7 days.`,
+  ];
+  const subject = es ? `Te invitaron a la app de la ${project.name === "Jamison Remodel" ? "Remodelación Jamison" : project.name}` : `You're invited to the ${project.name} app`;
+  return sendEmail(env, { to: m.email, subject, text: lines.join("\n\n") + `\n\n${appUrl}`, html: emailHtml(lines, { url: appUrl, label: es ? "Iniciar sesión" : "Sign in" }) });
+}
+
+export async function onRequestPost({ request, env }) {
+  if (!configured(env)) return json({ ok: false, code: "not_configured", message: "The server keys aren't set up in Cloudflare yet." }, 503);
+  let body; try { body = await request.json(); } catch (e) { body = {}; }
+  if (!isUuid(body.project_id)) return json({ ok: false, code: "bad_request" }, 400);
+  const who = await caller(env, bearer(request), body.project_id);
+  if (!who) return json({ ok: false, code: "not_granted", message: "Sign in again." }, 401);
+  if (who.role !== "owner") return json({ ok: false, code: "owner_only", message: "Only the owner manages people." }, 403);
+  const P = body.project_id;
+  const email = String(body.email || "").trim().toLowerCase();
+  if (!okEmail(email)) return json({ ok: false, code: "bad_email", message: "That email address doesn't look right." }, 400);
+  const project = (await db(env, "GET", `projects?id=eq.${P}&select=id,name`))[0];
+  const existing = (await db(env, "GET", `members?project_id=eq.${P}&email=eq.${encodeURIComponent(email)}&select=*`))[0];
+  if (existing && existing.role === "owner") return json({ ok: false, code: "owner_locked", message: "The owner can't be changed here." }, 400);
+  const me = (await db(env, "GET", `members?project_id=eq.${P}&email=eq.${encodeURIComponent(who.email)}&select=name`))[0];
+  const inviter = (me && me.name) || "Marc";
+  const appUrl = env.APP_URL || new URL(request.url).origin;
+  const filt = `members?project_id=eq.${P}&email=eq.${encodeURIComponent(email)}`;
+
+  try {
+    if (body.action === "invite") {
+      const role = String(body.role || "decision");
+      if (!ROLES.includes(role)) return json({ ok: false, code: "bad_role", message: "Pick a role." }, 400);
+      const language = body.language === "es-MX-SON" ? "es-MX-SON" : "en";
+      const row = { name: String(body.name || "").trim().slice(0, 80), role, language, sees_money: body.sees_money !== false, status: "invited", invited_by: who.email,
+        invited_at: new Date().toISOString(), invite_expires_at: new Date(Date.now() + 7 * 864e5).toISOString(), removed_at: null };
+      if (existing) await db(env, "PATCH", filt, row, { Prefer: "return=minimal" });
+      else await db(env, "POST", "members", [Object.assign({ project_id: P, email }, row)], { Prefer: "return=minimal" });
+      const account = await ensureAuthUser(env, email);
+      const sent = await sendInvite(env, project, Object.assign({ email }, row), inviter, appUrl);
+      return json({ ok: true, account, emailed: sent.ok, message: sent.ok ? undefined : "Saved, but the invite email didn't send: " + sent.error });
+    }
+    if (!existing) return json({ ok: false, code: "not_found", message: "That person isn't on this project." }, 404);
+    if (body.action === "resend") {
+      if (existing.status === "active") return json({ ok: true, already_active: true });
+      await db(env, "PATCH", filt, { status: "invited", invite_expires_at: new Date(Date.now() + 7 * 864e5).toISOString() }, { Prefer: "return=minimal" });
+      await ensureAuthUser(env, email);
+      const sent = await sendInvite(env, project, existing, inviter, appUrl);
+      return json({ ok: sent.ok, message: sent.ok ? undefined : sent.error });
+    }
+    if (body.action === "update") {
+      const role = String(body.role || existing.role);
+      if (!ROLES.includes(role)) return json({ ok: false, code: "bad_role" }, 400);
+      await db(env, "PATCH", filt, { role, sees_money: body.sees_money !== false }, { Prefer: "return=minimal" });
+      return json({ ok: true });
+    }
+    if (body.action === "remove") {
+      if (email === who.email) return json({ ok: false, code: "self", message: "You can't remove yourself." }, 400);
+      await db(env, "PATCH", filt, { status: "removed", removed_at: new Date().toISOString() }, { Prefer: "return=minimal" });
+      return json({ ok: true });
+    }
+    return json({ ok: false, code: "bad_action" }, 400);
+  } catch (e) {
+    return json({ ok: false, code: "error", message: String(e.message || e).slice(0, 300) }, 500);
+  }
+}

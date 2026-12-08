@@ -1,0 +1,30 @@
+# Keeping remodel data safe through changes
+
+## Where data lives
+| Data | Where |
+|---|---|
+| Projects, people, rooms, work, visits, chat, tasks, money, approvals | Supabase Postgres tables in `supabase/schema.sql` |
+| Every photo, video, voice note and PDF | Cloudflare R2 bucket `remodel-app-files` **and** Supabase storage bucket `files`, same key (`<project>/<uuid>.<ext>`) |
+| Drafts and messages not yet sent | The phone's IndexedDB outbox (`ra-outbox`) until the server confirms |
+| Offline copy of the last screen data | The phone's localStorage (`ra-cache-<project>`) |
+
+## Rules for every change
+1. Design-only changes never touch stored data.
+2. Additive only: new columns get a default; never rename, drop or reuse a column, table or id.
+3. No hard deletes. The `no_delete` trigger blocks them on every table, for everyone. Archive instead.
+4. Permanent tables (`visit_versions`, `access_responses`, `approvals`, `change_versions`, `selection_versions`, `message_edits`, `audit_log`) can't be updated (`no_update` trigger).
+5. Money changes state only through the functions `request_payment`, `mark_payment_sent` (first one locks), `mark_payment_received`. Amounts are cents.
+6. A visit changes only through `publish_visit_version`, which makes a new version. Access confirmations point at one version, so a change makes older ones outdated automatically.
+7. Any SQL: Marc takes a backup first (Supabase → Database → Backups), then runs it.
+
+## Fail-safes
+1. `audit_log` keeps every insert and update (who, when, old and new values).
+2. Supabase Pro daily backups (7 days).
+3. Every file stored twice (R2 + Supabase).
+4. Approvals are chained with SHA-256 fingerprints (`prev_hash`, `hash`), so any later change would show.
+5. To add: hourly export of approvals, payments, messages and visit versions to R2, and a nightly full export (scheduled Worker). Monthly restore drill.
+
+## Release checklist
+1. Pull, change, run the local test (`test/run.sh`).
+2. If SQL changed: append it to `supabase/schema.sql` (re-runnable) or add a dated file in `supabase/changes/`; tell Marc to back up first.
+3. Commit and push. Cloudflare deploys automatically. Roll back in Cloudflare Pages → Deployments if needed; data is untouched by a rollback.

@@ -1,0 +1,916 @@
+-- Remodel app: database setup
+-- Paste this whole file into Supabase: SQL Editor -> New query -> Run.
+-- Safe to run more than once. Everything is additive: nothing here drops or renames data.
+--
+-- Safety rules (see MIGRATIONS.md):
+--   * Records are archived (archived_at), never deleted. No delete rights are granted to anyone.
+--   * Every update is copied to audit_log (who, when, old and new values).
+--   * Visit changes create a new visit_version; old versions are never edited.
+--   * Approvals are insert-only and chained with a SHA-256 fingerprint, so any later change would show.
+--   * Money moves only through the functions at the bottom (request, mark sent, mark received).
+--   * Money is stored in cents.
+
+create extension if not exists pgcrypto with schema extensions;
+
+-- =========================================================================
+-- 1. Projects and people
+-- =========================================================================
+create table if not exists public.projects (
+  id uuid primary key default gen_random_uuid(),
+  name text not null,
+  branding jsonb not null default '{}'::jsonb,   -- {business, lead_label, phone, email, footer, logo_key}
+  settings jsonb not null default '{}'::jsonb,   -- {day_start:"07:00", day_end:"18:00", quiet_after:"21:00", quiet_until:"07:00", tz:"America/Los_Angeles", deposit_cap_flag:false}
+  created_at timestamptz not null default now(),
+  archived_at timestamptz
+);
+
+-- role: owner | admin | lead | decision | sub | viewer
+create table if not exists public.members (
+  project_id uuid not null references public.projects(id),
+  email text not null,
+  name text not null default '',
+  role text not null default 'viewer',
+  sees_money boolean not null default true,
+  language text not null default 'en',            -- 'en' | 'es-MX-SON'
+  phone text,
+  contact_email text,
+  quiet_hours boolean not null default true,
+  status text not null default 'invited',         -- invited | active | removed
+  invited_by text,
+  invited_at timestamptz default now(),
+  invite_expires_at timestamptz default now() + interval '7 days',
+  joined_at timestamptz,
+  removed_at timestamptz,
+  created_at timestamptz not null default now(),
+  primary key (project_id, email),
+  constraint members_role_ok check (role in ('owner','admin','lead','decision','sub','viewer')),
+  constraint members_email_lower check (email = lower(email))
+);
+
+create or replace function public.jwt_email() returns text
+language sql stable as $$ select lower(coalesce(auth.jwt() ->> 'email', '')) $$;
+
+-- Active membership. An unexpired invite counts as active (first sign-in flips it to active).
+create or replace function public.my_role(p uuid) returns text
+language sql stable security definer set search_path = public as $$
+  select role from public.members
+  where project_id = p and email = public.jwt_email()
+    and (status = 'active' or (status = 'invited' and invite_expires_at > now()))
+$$;
+create or replace function public.is_member(p uuid) returns boolean
+language sql stable security definer set search_path = public as $$ select public.my_role(p) is not null $$;
+create or replace function public.is_team(p uuid) returns boolean
+language sql stable security definer set search_path = public as $$ select public.my_role(p) in ('owner','admin','lead') $$;
+create or replace function public.is_owner(p uuid) returns boolean
+language sql stable security definer set search_path = public as $$ select public.my_role(p) = 'owner' $$;
+create or replace function public.can_decide(p uuid) returns boolean
+language sql stable security definer set search_path = public as $$ select public.my_role(p) in ('owner','admin','lead','decision') $$;
+create or replace function public.sees_money(p uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select coalesce((select role in ('owner','admin','lead') or sees_money from public.members
+    where project_id = p and email = public.jwt_email()
+      and (status = 'active' or (status = 'invited' and invite_expires_at > now()))), false)
+$$;
+
+-- What the signed-in person belongs to (used right after sign-in).
+create or replace function public.my_projects() returns table (project_id uuid, name text, role text, language text, sees_money boolean, member_name text)
+language sql stable security definer set search_path = public as $$
+  select p.id, p.name, m.role, m.language, (m.role in ('owner','admin','lead') or m.sees_money), m.name
+  from public.members m join public.projects p on p.id = m.project_id
+  where m.email = public.jwt_email() and p.archived_at is null
+    and (m.status = 'active' or (m.status = 'invited' and m.invite_expires_at > now()))
+$$;
+
+-- First sign-in: invited -> active.
+create or replace function public.claim_invites() returns integer
+language plpgsql security definer set search_path = public as $$
+declare n integer;
+begin
+  update public.members set status = 'active', joined_at = now()
+  where email = public.jwt_email() and status = 'invited' and invite_expires_at > now();
+  get diagnostics n = row_count;
+  return n;
+end $$;
+
+-- Everyone may change their own language, phone, contact email and quiet hours. Nothing else.
+create or replace function public.update_my_settings(p uuid, lang text, ph text, cemail text, quiet boolean) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if lang not in ('en','es-MX-SON') then raise exception 'bad language'; end if;
+  update public.members set language = lang, phone = nullif(trim(ph),''), contact_email = nullif(lower(trim(cemail)),''), quiet_hours = quiet
+  where project_id = p and email = public.jwt_email();
+end $$;
+
+-- =========================================================================
+-- 2. Rooms, work, visits
+-- =========================================================================
+create table if not exists public.rooms (
+  id uuid primary key default gen_random_uuid(),
+  project_id uuid not null references public.projects(id),
+  name text not null,
+  type text not null default 'other',            -- kitchen | bathroom | bedroom | living | hallway | stairs | laundry | exterior | other
+  work_types text[] not null default '{}',       -- paint | flooring | fixtures | lighting | tile | drywall | plumbing | electrical
+  size text default 'medium',
+  daily_use boolean not null default true,
+  must_empty boolean not null default false,
+  only_bathroom boolean not null default false,
+  sleepers boolean not null default false,       -- kids or pets sleep here
+  notes text,
+  created_by text default public.jwt_email(),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  archived_at timestamptz
+);
+
+create table if not exists public.activities (
+  id uuid primary key default gen_random_uuid(),
+  project_id uuid not null references public.projects(id),
+  title text not null,
+  trade text not null default 'other',           -- paint | flooring | lighting | electrical | plumbing | tile | drywall | fixtures | demo | other
+  done_by text default 'crew',                   -- crew, or the subcontractor's company name
+  room_ids uuid[] not null default '{}',
+  start_date date not null,
+  end_date date not null,
+  status text not null default 'tentative',      -- tentative | confirmed | in_progress | waiting | complete
+  progress integer not null default 0,
+  dust boolean not null default false,           -- sanding, drywall, tile cutting
+  fumes boolean not null default false,
+  shutoff text,                                  -- null | water | power
+  cure_hours integer default 0,
+  needs_inspection boolean not null default false,
+  inspection_passed_at timestamptz,
+  material_status text,                          -- null | ordered | received
+  material_note text,
+  depends_on uuid[] not null default '{}',
+  notes text,
+  created_by text default public.jwt_email(),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  archived_at timestamptz,
+  constraint activities_dates_ok check (end_date >= start_date)
+);
+
+create table if not exists public.visits (
+  id uuid primary key default gen_random_uuid(),
+  project_id uuid not null references public.projects(id),
+  activity_id uuid references public.activities(id),
+  current_version integer not null default 0,
+  crew_status text not null default 'scheduled', -- scheduled | on_the_way | late | arrived | done | canceled
+  eta text,
+  created_by text default public.jwt_email(),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  archived_at timestamptz
+);
+
+-- Never edited. A change to a visit is a new row with version + 1.
+create table if not exists public.visit_versions (
+  id uuid primary key default gen_random_uuid(),
+  visit_id uuid not null references public.visits(id),
+  project_id uuid not null references public.projects(id),
+  version integer not null,
+  visit_date date not null,
+  arrive_from time,
+  arrive_to time,
+  work_until time,
+  room_ids uuid[] not null default '{}',
+  prep text,
+  shutoff text,
+  needs_access boolean not null default true,
+  change_note text,                              -- what changed, shown to the family
+  agreed_by_phone boolean not null default false,
+  created_by text default public.jwt_email(),
+  created_at timestamptz not null default now(),
+  unique (visit_id, version)
+);
+
+-- Insert-only. Tied to one version, so a newer version makes older responses outdated automatically.
+create table if not exists public.access_responses (
+  id uuid primary key default gen_random_uuid(),
+  project_id uuid not null references public.projects(id),
+  visit_id uuid not null references public.visits(id),
+  version_id uuid not null references public.visit_versions(id),
+  email text not null default public.jwt_email(),
+  response text not null,                        -- confirmed | suggested
+  suggested_date date,
+  suggested_from time,
+  suggested_to time,
+  reason text,
+  created_at timestamptz not null default now(),
+  constraint access_response_ok check (response in ('confirmed','suggested'))
+);
+
+create table if not exists public.household_blocks (
+  id uuid primary key default gen_random_uuid(),
+  project_id uuid not null references public.projects(id),
+  room_id uuid references public.rooms(id),      -- null = whole house
+  starts_on date not null,
+  ends_on date not null,
+  from_time time,
+  to_time time,
+  reason text,
+  created_by text default public.jwt_email(),
+  created_at timestamptz not null default now(),
+  archived_at timestamptz
+);
+
+-- Flags are worked out by the app; this table remembers the ones someone reviewed ("OK as is").
+create table if not exists public.flag_reviews (
+  id uuid primary key default gen_random_uuid(),
+  project_id uuid not null references public.projects(id),
+  flag_key text not null,
+  decision text not null default 'ok',           -- ok | will_fix
+  note text,
+  created_by text default public.jwt_email(),
+  created_at timestamptz not null default now(),
+  unique (project_id, flag_key)
+);
+
+create table if not exists public.tasks (
+  id uuid primary key default gen_random_uuid(),
+  project_id uuid not null references public.projects(id),
+  title text not null,
+  owner_email text not null,
+  due_on date,
+  link_kind text,                                -- visit | room | activity | change | payment
+  link_id uuid,
+  status text not null default 'open',           -- open | done | clarify
+  done_at timestamptz,
+  created_by text default public.jwt_email(),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  archived_at timestamptz
+);
+
+-- =========================================================================
+-- 3. Chat, files, translation
+-- =========================================================================
+create table if not exists public.threads (
+  id uuid primary key default gen_random_uuid(),
+  project_id uuid not null references public.projects(id),
+  kind text not null default 'general',          -- general | visit | room | activity | change | payment
+  ref_id uuid,
+  title text,
+  created_at timestamptz not null default now(),
+  unique (project_id, kind, ref_id)
+);
+
+create table if not exists public.messages (
+  id uuid primary key default gen_random_uuid(),
+  project_id uuid not null references public.projects(id),
+  thread_id uuid not null references public.threads(id),
+  author_email text not null default public.jwt_email(),
+  kind text not null default 'text',             -- text | voice | photo | video | quick | system | approval
+  body text,
+  lang text,                                     -- language the author wrote in
+  translations jsonb not null default '{}'::jsonb, -- {"en": "...", "es-MX-SON": "...", flagged:[words]}
+  transcript text,
+  attachment_ids uuid[] not null default '{}',
+  needs_answer_from text,
+  answered_at timestamptz,
+  urgent boolean not null default false,
+  meta jsonb not null default '{}'::jsonb,       -- quick button key, approval card ref, etc.
+  client_id text unique,                         -- stops duplicates when a phone retries
+  edited_at timestamptz,
+  created_at timestamptz not null default now(),
+  archived_at timestamptz
+);
+create index if not exists messages_thread_idx on public.messages (thread_id, created_at);
+create index if not exists messages_project_idx on public.messages (project_id, created_at);
+
+create table if not exists public.message_edits (
+  id bigserial primary key,
+  message_id uuid not null references public.messages(id),
+  body text,
+  edited_at timestamptz not null default now()
+);
+
+create table if not exists public.message_reads (
+  message_id uuid not null references public.messages(id),
+  email text not null default public.jwt_email(),
+  read_at timestamptz not null default now(),
+  primary key (message_id, email)
+);
+
+create table if not exists public.attachments (
+  id uuid primary key default gen_random_uuid(),
+  project_id uuid not null references public.projects(id),
+  parent_kind text,                              -- message | visit | room | activity | task | payment | document | cost | punch
+  parent_id uuid,
+  uploader text not null,
+  kind text not null default 'photo',            -- photo | video | voice | pdf
+  mime text not null,
+  size_bytes bigint not null default 0,
+  storage_key text not null unique,              -- same key in R2 and Supabase storage
+  private_to_team boolean not null default false,
+  markup jsonb,                                  -- drawn circles, arrows, notes
+  caption text,
+  label text,                                    -- before | progress | complete
+  captured_at timestamptz,
+  client_id text unique,
+  second_copy_ok boolean not null default false, -- saved in both R2 and Supabase storage
+  created_at timestamptz not null default now(),
+  archived_at timestamptz
+);
+
+create table if not exists public.glossary (
+  id uuid primary key default gen_random_uuid(),
+  project_id uuid references public.projects(id),   -- null = shared by all projects
+  es text not null,
+  en text not null,
+  keep_english boolean not null default false,
+  note text,
+  created_by text default public.jwt_email(),
+  created_at timestamptz not null default now(),
+  archived_at timestamptz
+);
+
+-- =========================================================================
+-- 4. Selections, changes, approvals
+-- =========================================================================
+create table if not exists public.selections (
+  id uuid primary key default gen_random_uuid(),
+  project_id uuid not null references public.projects(id),
+  room_id uuid references public.rooms(id),
+  title text not null,
+  need_by date,
+  lead_days integer,
+  current_version integer not null default 0,
+  chosen_option text,
+  buyer text,                                    -- who purchases: lead | family
+  order_status text,                             -- null | ordered | received | installed
+  created_by text default public.jwt_email(),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  archived_at timestamptz
+);
+create table if not exists public.selection_versions (
+  id uuid primary key default gen_random_uuid(),
+  selection_id uuid not null references public.selections(id),
+  project_id uuid not null references public.projects(id),
+  version integer not null,
+  options jsonb not null default '[]'::jsonb,    -- [{key, name, price_delta_cents, days_delta, attachment_id, link}]
+  note text,
+  created_by text default public.jwt_email(),
+  created_at timestamptz not null default now(),
+  unique (selection_id, version)
+);
+
+create table if not exists public.changes (
+  id uuid primary key default gen_random_uuid(),
+  project_id uuid not null references public.projects(id),
+  number integer not null,
+  title text not null,
+  current_version integer not null default 0,
+  status text not null default 'draft',          -- draft | sent | approved | declined | withdrawn
+  created_by text default public.jwt_email(),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  archived_at timestamptz,
+  unique (project_id, number)
+);
+create table if not exists public.change_versions (
+  id uuid primary key default gen_random_uuid(),
+  change_id uuid not null references public.changes(id),
+  project_id uuid not null references public.projects(id),
+  version integer not null,
+  scope text not null,
+  price_cents bigint,                            -- null = still being priced
+  days_impact integer,                           -- null = still being worked out
+  room_ids uuid[] not null default '{}',
+  created_by text default public.jwt_email(),
+  created_at timestamptz not null default now(),
+  unique (change_id, version)
+);
+
+-- Insert-only, chained fingerprints.
+create table if not exists public.approvals (
+  id uuid primary key default gen_random_uuid(),
+  seq bigserial,
+  project_id uuid not null references public.projects(id),
+  record_kind text not null,                     -- change | selection | payment_schedule
+  record_id uuid not null,
+  version_id uuid,
+  version integer,
+  email text not null default public.jwt_email(),
+  decision text not null,                        -- approved | declined
+  amount_cents bigint,
+  days_impact integer,
+  summary text not null,                         -- exactly what the person saw
+  device text,
+  prev_hash text,
+  hash text,
+  created_at timestamptz not null default now()
+);
+
+create or replace function public.approval_chain() returns trigger
+language plpgsql security definer set search_path = public, extensions as $$
+begin
+  select hash into new.prev_hash from public.approvals where project_id = new.project_id order by seq desc limit 1;
+  new.hash := encode(extensions.digest(
+    coalesce(new.prev_hash,'') || '|' || new.project_id || '|' || new.record_kind || '|' || new.record_id || '|' ||
+    coalesce(new.version::text,'') || '|' || new.email || '|' || new.decision || '|' || coalesce(new.amount_cents::text,'') || '|' ||
+    coalesce(new.days_impact::text,'') || '|' || new.summary || '|' || new.created_at::text, 'sha256'), 'hex');
+  return new;
+end $$;
+drop trigger if exists approvals_chain on public.approvals;
+create trigger approvals_chain before insert on public.approvals for each row execute function public.approval_chain();
+
+-- =========================================================================
+-- 5. Money (decision-makers who see money, and the project team)
+-- =========================================================================
+create table if not exists public.contract (
+  project_id uuid primary key references public.projects(id),
+  total_cents bigint not null default 0,
+  signed_on date,
+  document_id uuid,
+  updated_at timestamptz not null default now()
+);
+create table if not exists public.payment_schedule (
+  id uuid primary key default gen_random_uuid(),
+  project_id uuid not null references public.projects(id),
+  n integer not null,
+  label text not null,
+  amount_cents bigint not null,
+  trigger_note text,
+  approved_at timestamptz,
+  approved_by text,
+  created_at timestamptz not null default now(),
+  archived_at timestamptz,
+  unique (project_id, n)
+);
+create table if not exists public.payments (
+  id uuid primary key default gen_random_uuid(),
+  project_id uuid not null references public.projects(id),
+  schedule_id uuid references public.payment_schedule(id),
+  amount_cents bigint not null,
+  status text not null default 'requested',      -- requested | sent | received | mismatch
+  requested_by text, requested_at timestamptz,
+  invoice_id uuid,
+  sent_by text, sent_at timestamptz, sent_amount_cents bigint, sent_ref text, sent_attachment uuid,
+  received_by text, received_at timestamptz, received_amount_cents bigint,
+  note text,
+  created_at timestamptz not null default now()
+);
+create table if not exists public.invoices (
+  id uuid primary key default gen_random_uuid(),
+  project_id uuid not null references public.projects(id),
+  number integer not null,
+  amount_cents bigint not null,
+  items jsonb not null default '[]'::jsonb,
+  pdf_key text,                                  -- issued PDF, never changed
+  issued_at timestamptz, issued_by text,
+  replaces uuid,
+  created_at timestamptz not null default now(),
+  unique (project_id, number)
+);
+-- Private job costs: project team only.
+create table if not exists public.costs (
+  id uuid primary key default gen_random_uuid(),
+  project_id uuid not null references public.projects(id),
+  vendor text, spent_on date, total_cents bigint not null default 0,
+  trade text, room_id uuid, change_id uuid, attachment_id uuid, note text,
+  created_by text default public.jwt_email(),
+  created_at timestamptz not null default now(),
+  archived_at timestamptz
+);
+
+-- =========================================================================
+-- 6. Documents, punch list, notifications, audit
+-- =========================================================================
+create table if not exists public.documents (
+  id uuid primary key default gen_random_uuid(),
+  project_id uuid not null references public.projects(id),
+  title text not null,
+  kind text not null default 'other',            -- contract | permit | invoice | change_order | warranty | other
+  attachment_id uuid references public.attachments(id),
+  published boolean not null default true,       -- false = project team only
+  created_by text default public.jwt_email(),
+  created_at timestamptz not null default now(),
+  archived_at timestamptz
+);
+create table if not exists public.punch_items (
+  id uuid primary key default gen_random_uuid(),
+  project_id uuid not null references public.projects(id),
+  room_id uuid,
+  title text not null,
+  owner_email text,
+  due_on date,
+  status text not null default 'open',           -- open | resolved | reopened
+  resolved_by text, resolved_at timestamptz, proof_attachment uuid,
+  created_by text default public.jwt_email(),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  archived_at timestamptz
+);
+create table if not exists public.outbox (
+  id uuid primary key default gen_random_uuid(),
+  project_id uuid references public.projects(id),
+  event text not null,
+  recipient text not null,
+  channel text not null,                         -- email | push | sms_link
+  payload jsonb not null default '{}'::jsonb,
+  status text not null default 'queued',         -- queued | sent | failed | skipped
+  dedupe_key text unique,
+  send_after timestamptz not null default now(),
+  sent_at timestamptz,
+  error text,
+  created_at timestamptz not null default now()
+);
+create table if not exists public.push_subscriptions (
+  endpoint text primary key,
+  email text not null default public.jwt_email(),
+  keys jsonb not null,
+  user_agent text,
+  created_at timestamptz not null default now(),
+  archived_at timestamptz
+);
+create table if not exists public.audit_log (
+  id bigserial primary key,
+  project_id uuid,
+  actor text,
+  action text not null,
+  table_name text not null,
+  record_id text,
+  old_row jsonb,
+  new_row jsonb,
+  at timestamptz not null default now()
+);
+
+create or replace function public.audit_change() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare pid uuid; rid text;
+begin
+  begin pid := (to_jsonb(coalesce(new, old)) ->> 'project_id')::uuid; exception when others then pid := null; end;
+  rid := coalesce(to_jsonb(coalesce(new, old)) ->> 'id', to_jsonb(coalesce(new, old)) ->> 'email');
+  insert into public.audit_log (project_id, actor, action, table_name, record_id, old_row, new_row)
+  values (pid, coalesce(nullif(public.jwt_email(),''), 'system'), lower(tg_op), tg_table_name, rid,
+          case when tg_op = 'INSERT' then null else to_jsonb(old) end,
+          case when tg_op = 'DELETE' then null else to_jsonb(new) end);
+  if tg_op = 'UPDATE' and to_jsonb(new) ? 'updated_at' then new.updated_at := now(); end if;
+  return coalesce(new, old);
+end $$;
+
+do $$
+declare t text;
+begin
+  foreach t in array array['projects','members','rooms','activities','visits','household_blocks','tasks','messages','attachments',
+    'glossary','selections','changes','contract','payment_schedule','payments','invoices','costs','documents','punch_items']
+  loop
+    execute format('drop trigger if exists %I on public.%I', t || '_audit', t);
+    execute format('create trigger %I before insert or update on public.%I for each row execute function public.audit_change()', t || '_audit', t);
+  end loop;
+end $$;
+
+-- Keep every earlier wording of an edited message.
+create or replace function public.keep_message_edit() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if new.body is distinct from old.body then
+    insert into public.message_edits (message_id, body) values (old.id, old.body);
+    new.edited_at := now();
+  end if;
+  return new;
+end $$;
+drop trigger if exists messages_keep_edit on public.messages;
+create trigger messages_keep_edit before update on public.messages for each row execute function public.keep_message_edit();
+
+-- Hard deletes are blocked on every table, for everyone (including the server key).
+create or replace function public.no_delete() returns trigger language plpgsql as $$
+begin raise exception 'Records are archived, never deleted (remodel app safety rule).'; end $$;
+do $$
+declare t text;
+begin
+  foreach t in array array['projects','members','rooms','activities','visits','visit_versions','access_responses','household_blocks',
+    'flag_reviews','tasks','threads','messages','message_edits','attachments','glossary','selections','selection_versions','changes',
+    'change_versions','approvals','contract','payment_schedule','payments','invoices','costs','documents','punch_items','audit_log']
+  loop
+    execute format('drop trigger if exists %I on public.%I', t || '_no_delete', t);
+    execute format('create trigger %I before delete on public.%I for each row execute function public.no_delete()', t || '_no_delete', t);
+  end loop;
+end $$;
+
+-- Insert-only tables can't be edited either.
+create or replace function public.no_update() returns trigger language plpgsql as $$
+begin raise exception 'This record is permanent and can''t be edited (remodel app safety rule).'; end $$;
+do $$
+declare t text;
+begin
+  foreach t in array array['visit_versions','access_responses','approvals','change_versions','selection_versions','message_edits','audit_log']
+  loop
+    execute format('drop trigger if exists %I on public.%I', t || '_no_update', t);
+    execute format('create trigger %I before update on public.%I for each row execute function public.no_update()', t || '_no_update', t);
+  end loop;
+end $$;
+
+-- =========================================================================
+-- 7. Row-level security: who can see and change what
+-- =========================================================================
+do $$
+declare t text;
+begin
+  foreach t in array array['projects','members','rooms','activities','visits','visit_versions','access_responses','household_blocks',
+    'flag_reviews','tasks','threads','messages','message_edits','message_reads','attachments','glossary','selections','selection_versions',
+    'changes','change_versions','approvals','contract','payment_schedule','payments','invoices','costs','documents','punch_items',
+    'outbox','push_subscriptions','audit_log']
+  loop
+    execute format('alter table public.%I enable row level security', t);
+  end loop;
+end $$;
+
+-- helper to (re)create a policy
+create or replace function public._pol(tbl text, name text, cmd text, using_sql text, check_sql text default null) returns void
+language plpgsql as $$
+begin
+  execute format('drop policy if exists %I on public.%I', name, tbl);
+  if cmd = 'insert' then
+    execute format('create policy %I on public.%I for insert to authenticated with check (%s)', name, tbl, check_sql);
+  elsif cmd = 'update' then
+    execute format('create policy %I on public.%I for update to authenticated using (%s) with check (%s)', name, tbl, using_sql, coalesce(check_sql, using_sql));
+  else
+    execute format('create policy %I on public.%I for %s to authenticated using (%s)', name, tbl, cmd, using_sql);
+  end if;
+end $$;
+
+select public._pol('projects','projects_read','select','public.is_member(id)');
+select public._pol('projects','projects_owner_update','update','public.is_owner(id)');
+
+select public._pol('members','members_read','select','public.is_member(project_id)');
+
+-- Plain project records: everyone on the project reads; the project team writes.
+do $$
+declare t text;
+begin
+  foreach t in array array['rooms','activities','visits','visit_versions','selections','selection_versions','changes','change_versions','punch_items']
+  loop
+    perform public._pol(t, t || '_read', 'select', 'public.is_member(project_id)');
+    perform public._pol(t, t || '_team_insert', 'insert', null, 'public.is_team(project_id)');
+    if t not in ('visit_versions','selection_versions','change_versions') then
+      perform public._pol(t, t || '_team_update', 'update', 'public.is_team(project_id)');
+    end if;
+  end loop;
+end $$;
+-- Changes carry prices: only people who see money read them.
+select public._pol('changes','changes_read','select','public.is_member(project_id) and public.sees_money(project_id)');
+select public._pol('change_versions','change_versions_read','select','public.is_member(project_id) and public.sees_money(project_id)');
+-- Punch items: decision-makers can add and resolve them too.
+select public._pol('punch_items','punch_items_team_insert','insert',null,'public.can_decide(project_id)');
+select public._pol('punch_items','punch_items_team_update','update','public.can_decide(project_id)');
+
+-- Anyone on the project: access responses (as themselves), household blocks, tasks, threads, messages, reads.
+select public._pol('access_responses','access_read','select','public.is_member(project_id)');
+select public._pol('access_responses','access_insert','insert',null,'public.can_decide(project_id) and email = public.jwt_email()');
+
+select public._pol('household_blocks','blocks_read','select','public.is_member(project_id)');
+select public._pol('household_blocks','blocks_insert','insert',null,'public.can_decide(project_id) and created_by = public.jwt_email()');
+select public._pol('household_blocks','blocks_update','update','public.can_decide(project_id) and (created_by = public.jwt_email() or public.is_team(project_id))');
+
+select public._pol('flag_reviews','flags_read','select','public.is_member(project_id)');
+select public._pol('flag_reviews','flags_insert','insert',null,'public.is_team(project_id)');
+
+select public._pol('tasks','tasks_read','select','public.is_member(project_id)');
+select public._pol('tasks','tasks_insert','insert',null,'public.can_decide(project_id) and created_by = public.jwt_email()');
+select public._pol('tasks','tasks_update','update','public.is_member(project_id) and (owner_email = public.jwt_email() or created_by = public.jwt_email() or public.is_team(project_id))');
+
+select public._pol('threads','threads_read','select','public.is_member(project_id)');
+select public._pol('threads','threads_insert','insert',null,'public.is_member(project_id) and public.my_role(project_id) <> ''viewer''');
+
+select public._pol('messages','messages_read','select','public.is_member(project_id)');
+select public._pol('messages','messages_insert','insert',null,'public.is_member(project_id) and public.my_role(project_id) <> ''viewer'' and author_email = public.jwt_email()');
+select public._pol('messages','messages_update_own','update','public.is_member(project_id) and author_email = public.jwt_email()');
+select public._pol('message_edits','edits_read','select','exists (select 1 from public.messages m where m.id = message_id and public.is_member(m.project_id))');
+select public._pol('message_reads','reads_read','select','exists (select 1 from public.messages m where m.id = message_id and public.is_member(m.project_id))');
+select public._pol('message_reads','reads_insert','insert',null,'email = public.jwt_email() and exists (select 1 from public.messages m where m.id = message_id and public.is_member(m.project_id))');
+
+-- Files: team-only files stay with the team. Uploads go through /api/upload (server key).
+select public._pol('attachments','attachments_read','select','public.is_member(project_id) and (not private_to_team or public.is_team(project_id))');
+select public._pol('attachments','attachments_update','update','public.is_member(project_id) and (uploader = public.jwt_email() or public.is_team(project_id))');
+
+select public._pol('glossary','glossary_read','select','project_id is null or public.is_member(project_id)');
+select public._pol('glossary','glossary_insert','insert',null,'project_id is not null and public.is_team(project_id)');
+select public._pol('glossary','glossary_update','update','project_id is not null and public.is_team(project_id)');
+
+-- Approvals: read by people who see money; written only by approve_record().
+select public._pol('approvals','approvals_read','select','public.is_member(project_id) and public.sees_money(project_id)');
+
+-- Money: read by people who see money; written by the team or the functions below.
+select public._pol('contract','contract_read','select','public.sees_money(project_id)');
+select public._pol('contract','contract_team_insert','insert',null,'public.is_team(project_id)');
+select public._pol('contract','contract_team_update','update','public.is_team(project_id)');
+select public._pol('payment_schedule','schedule_read','select','public.sees_money(project_id)');
+select public._pol('payment_schedule','schedule_team_insert','insert',null,'public.is_team(project_id)');
+select public._pol('payment_schedule','schedule_team_update','update','public.is_team(project_id) and approved_at is null');
+select public._pol('payments','payments_read','select','public.sees_money(project_id)');
+select public._pol('invoices','invoices_read','select','public.sees_money(project_id)');
+select public._pol('invoices','invoices_team_insert','insert',null,'public.is_team(project_id)');
+
+-- Private costs: project team only.
+select public._pol('costs','costs_team_read','select','public.is_team(project_id)');
+select public._pol('costs','costs_team_insert','insert',null,'public.is_team(project_id)');
+select public._pol('costs','costs_team_update','update','public.is_team(project_id)');
+
+select public._pol('documents','documents_read','select','public.is_member(project_id) and (published or public.is_team(project_id))');
+select public._pol('documents','documents_team_insert','insert',null,'public.is_team(project_id)');
+select public._pol('documents','documents_team_update','update','public.is_team(project_id)');
+
+select public._pol('push_subscriptions','push_own','select','email = public.jwt_email()');
+select public._pol('push_subscriptions','push_insert','insert',null,'email = public.jwt_email()');
+select public._pol('push_subscriptions','push_update','update','email = public.jwt_email()');
+
+select public._pol('audit_log','audit_owner_read','select','project_id is not null and public.is_owner(project_id)');
+-- outbox: server only (no policies).
+
+-- =========================================================================
+-- 8. Functions for actions that must be exact
+-- =========================================================================
+
+-- Publish a new version of a visit (team only). Returns the new version number.
+create or replace function public.publish_visit_version(
+  p_visit uuid, p_date date, p_from time, p_to time, p_until time, p_rooms uuid[], p_prep text,
+  p_shutoff text, p_needs_access boolean, p_note text, p_by_phone boolean default false) returns integer
+language plpgsql security definer set search_path = public as $$
+declare v public.visits; nv integer;
+begin
+  select * into v from public.visits where id = p_visit for update;
+  if v.id is null or not public.is_team(v.project_id) then raise exception 'not allowed'; end if;
+  nv := v.current_version + 1;
+  insert into public.visit_versions (visit_id, project_id, version, visit_date, arrive_from, arrive_to, work_until, room_ids, prep, shutoff, needs_access, change_note, agreed_by_phone)
+  values (p_visit, v.project_id, nv, p_date, p_from, p_to, p_until, coalesce(p_rooms,'{}'), p_prep, p_shutoff, coalesce(p_needs_access,true), p_note, coalesce(p_by_phone,false));
+  update public.visits set current_version = nv, crew_status = case when crew_status = 'canceled' then 'scheduled' else crew_status end where id = p_visit;
+  return nv;
+end $$;
+
+-- Confirm or suggest, only against the CURRENT version. An old link fails safely.
+create or replace function public.respond_access(p_visit uuid, p_version integer, p_response text,
+  p_date date default null, p_from time default null, p_to time default null, p_reason text default null) returns text
+language plpgsql security definer set search_path = public as $$
+declare v public.visits; vv uuid;
+begin
+  select * into v from public.visits where id = p_visit;
+  if v.id is null or not public.can_decide(v.project_id) then raise exception 'not allowed'; end if;
+  if p_version <> v.current_version then return 'outdated'; end if;
+  select id into vv from public.visit_versions where visit_id = p_visit and version = p_version;
+  insert into public.access_responses (project_id, visit_id, version_id, response, suggested_date, suggested_from, suggested_to, reason)
+  values (v.project_id, p_visit, vv, p_response, p_date, p_from, p_to, nullif(trim(p_reason),''));
+  return 'ok';
+end $$;
+
+-- Approve or decline a change or selection version. Records exactly what was shown.
+create or replace function public.approve_record(p_kind text, p_record uuid, p_version integer, p_decision text, p_summary text, p_device text default null) returns uuid
+language plpgsql security definer set search_path = public as $$
+declare pid uuid; cur integer; vid uuid; amt bigint; days integer; aid uuid;
+begin
+  if p_decision not in ('approved','declined') then raise exception 'bad decision'; end if;
+  if p_kind = 'change' then
+    select project_id, current_version into pid, cur from public.changes where id = p_record;
+    select id, price_cents, days_impact into vid, amt, days from public.change_versions where change_id = p_record and version = p_version;
+  elsif p_kind = 'selection' then
+    select project_id, current_version into pid, cur from public.selections where id = p_record;
+    select id into vid from public.selection_versions where selection_id = p_record and version = p_version;
+  elsif p_kind = 'payment_schedule' then
+    pid := p_record; cur := p_version;
+  else raise exception 'bad kind'; end if;
+  if pid is null or not public.can_decide(pid) then raise exception 'not allowed'; end if;
+  if p_version <> cur then raise exception 'outdated: a newer version exists'; end if;
+  insert into public.approvals (project_id, record_kind, record_id, version_id, version, decision, amount_cents, days_impact, summary, device)
+  values (pid, p_kind, p_record, vid, p_version, p_decision, amt, days, p_summary, left(p_device, 200))
+  returning id into aid;
+  if p_kind = 'change' then update public.changes set status = p_decision where id = p_record; end if;
+  if p_kind = 'payment_schedule' and p_decision = 'approved' then
+    update public.payment_schedule set approved_at = now(), approved_by = public.jwt_email() where project_id = pid and approved_at is null and archived_at is null;
+  end if;
+  return aid;
+end $$;
+
+-- Payments: request (team) -> sent (customer, first one locks) -> received (team).
+create or replace function public.request_payment(p_schedule uuid, p_amount bigint, p_note text default null) returns uuid
+language plpgsql security definer set search_path = public as $$
+declare s public.payment_schedule; pid uuid;
+begin
+  select * into s from public.payment_schedule where id = p_schedule;
+  if s.id is null or not public.is_team(s.project_id) then raise exception 'not allowed'; end if;
+  insert into public.payments (project_id, schedule_id, amount_cents, requested_by, requested_at, note)
+  values (s.project_id, s.id, coalesce(p_amount, s.amount_cents), public.jwt_email(), now(), p_note) returning id into pid;
+  return pid;
+end $$;
+
+create or replace function public.mark_payment_sent(p_payment uuid, p_amount bigint, p_ref text, p_attachment uuid default null) returns text
+language plpgsql security definer set search_path = public as $$
+declare p public.payments;
+begin
+  select * into p from public.payments where id = p_payment for update;
+  if p.id is null or not public.can_decide(p.project_id) or not public.sees_money(p.project_id) then raise exception 'not allowed'; end if;
+  if p.sent_by is not null then return 'already_sent_by:' || p.sent_by; end if;
+  update public.payments set status = 'sent', sent_by = public.jwt_email(), sent_at = now(), sent_amount_cents = p_amount,
+    sent_ref = nullif(trim(p_ref),''), sent_attachment = p_attachment where id = p_payment;
+  return 'ok';
+end $$;
+
+create or replace function public.mark_payment_received(p_payment uuid, p_amount bigint) returns text
+language plpgsql security definer set search_path = public as $$
+declare p public.payments; st text;
+begin
+  select * into p from public.payments where id = p_payment for update;
+  if p.id is null or not public.is_team(p.project_id) then raise exception 'not allowed'; end if;
+  if p.received_by is not null then return 'already_received'; end if;
+  st := case when p.sent_amount_cents is not null and p.sent_amount_cents <> p_amount then 'mismatch'
+             when p_amount <> p.amount_cents then 'mismatch' else 'received' end;
+  update public.payments set status = st, received_by = public.jwt_email(), received_at = now(), received_amount_cents = p_amount where id = p_payment;
+  return st;
+end $$;
+
+-- Mark messages as seen.
+create or replace function public.mark_read(p_ids uuid[]) returns void
+language sql security definer set search_path = public as $$
+  insert into public.message_reads (message_id, email)
+  select m.id, public.jwt_email() from public.messages m
+  where m.id = any(p_ids) and public.is_member(m.project_id)
+  on conflict do nothing
+$$;
+
+-- =========================================================================
+-- 9. Grants. Nobody gets delete. Insert-only tables get no update.
+-- =========================================================================
+revoke all on all tables in schema public from anon;
+revoke delete on all tables in schema public from authenticated;
+grant select on public.projects, public.members to authenticated;
+grant update on public.projects to authenticated;
+grant select, insert, update on public.rooms, public.activities, public.visits, public.household_blocks, public.tasks, public.messages,
+  public.attachments, public.glossary, public.selections, public.changes, public.contract, public.payment_schedule, public.costs,
+  public.documents, public.punch_items, public.push_subscriptions to authenticated;
+grant select, insert on public.visit_versions, public.selection_versions, public.change_versions, public.access_responses,
+  public.flag_reviews, public.threads, public.message_reads, public.invoices to authenticated;
+grant select on public.message_edits, public.approvals, public.payments, public.audit_log to authenticated;
+grant usage, select on all sequences in schema public to authenticated;
+grant execute on function public.my_role(uuid), public.is_member(uuid), public.is_team(uuid), public.is_owner(uuid), public.can_decide(uuid),
+  public.sees_money(uuid), public.my_projects(), public.claim_invites(), public.update_my_settings(uuid,text,text,text,boolean),
+  public.publish_visit_version(uuid,date,time,time,time,uuid[],text,text,boolean,text,boolean),
+  public.respond_access(uuid,integer,text,date,time,time,text), public.approve_record(text,uuid,integer,text,text,text),
+  public.request_payment(uuid,bigint,text), public.mark_payment_sent(uuid,bigint,text,uuid), public.mark_payment_received(uuid,bigint),
+  public.mark_read(uuid[]) to authenticated;
+revoke execute on function public._pol(text,text,text,text,text) from public, anon, authenticated;
+
+-- =========================================================================
+-- 10. Starter data: the Jamison Remodel, its people, and the glossary
+--     Emails marked TODO are filled in from the People screen once known.
+-- =========================================================================
+insert into public.projects (id, name, branding, settings)
+values ('11111111-1111-4111-8111-111111111111', 'Jamison Remodel',
+  '{"business":"Ramon Rodriguez","lead_label":"Project lead"}',
+  '{"day_start":"07:00","day_end":"18:00","quiet_after":"21:00","quiet_until":"07:00","tz":"America/Los_Angeles","deposit_cap_flag":false}')
+on conflict (id) do nothing;
+
+insert into public.threads (project_id, kind, ref_id, title)
+select '11111111-1111-4111-8111-111111111111', 'general', null, 'Project chat'
+where not exists (select 1 from public.threads where project_id = '11111111-1111-4111-8111-111111111111' and kind = 'general');
+
+insert into public.members (project_id, email, name, role, language, status, invited_by, joined_at)
+values ('11111111-1111-4111-8111-111111111111', 'marc@masonpacificconstruction.com', 'Marc Lomeli', 'owner', 'en', 'active', 'setup', now())
+on conflict (project_id, email) do nothing;
+
+insert into public.glossary (project_id, es, en, keep_english)
+select * from (values
+  (null::uuid,'pintura','paint',false),(null,'sellador','primer',true),(null,'rodillo','roller',false),(null,'brocha','brush',false),
+  (null,'cinta de pintor, masking, el tape','painter''s tape',true),(null,'resanar','patch',false),(null,'lijar','sand',false),
+  (null,'mate / satinado / semibrillo','flat / satin / semi-gloss',false),(null,'zoclo','baseboard',false),(null,'moldura','trim',true),
+  (null,'plafón','ceiling',false),(null,'tablaroca, sheetrock, el drywall','drywall',true),(null,'textura','texture',false),
+  (null,'subpiso','subfloor',false),(null,'piso laminado','laminate',false),(null,'piso vinílico','vinyl plank',false),
+  (null,'loseta, azulejo','tile',false),(null,'boquilla','grout',true),(null,'bajo piso','underlayment',false),
+  (null,'nivelador','self-leveler',false),(null,'alfombra, carpeta','carpet',false),(null,'luminaria','light fixture',false),
+  (null,'foco','bulb',false),(null,'luz empotrada','recessed light',false),(null,'apagador','switch',false),(null,'contacto','outlet',false),
+  (null,'centro de carga','breaker panel',false),(null,'inodoro, taza','toilet',false),(null,'sello de cera','wax ring',false),
+  (null,'lavabo, lavamanos','sink',false),(null,'tocador','vanity',false),(null,'regadera','shower',false),(null,'tina','tub',false),
+  (null,'llave','faucet',false),(null,'llave de paso','shutoff valve',false),(null,'silicón','caulk',true),
+  (null,'cancel de baño','shower door',false),(null,'permiso','permit',false),(null,'inspección','inspection',false),
+  (null,'orden de cambio','change order',false),(null,'anticipo','deposit',false),(null,'recibo','receipt',false),
+  (null,'la troca','the truck',false),(null,'la yarda','the yard',false),(null,'parquear','to park',false),(null,'el rufo, la rufa','the roof',false),
+  (null,'el bil, la bila','the bill',false),(null,'el lonche','lunch',false),(null,'chequear','to check',false),(null,'el estimado','the estimate',false),
+  (null,'ahorita','right now or soon (ask for a time)',false),(null,'al rato','later today',false),(null,'el patrón, la patrona','the homeowner',false),
+  (null::uuid,'lista de pendientes','punch list',false),(null,'tiempo de secado','cure time',false)
+) as g(project_id, es, en, keep_english)
+where not exists (select 1 from public.glossary where project_id is null);
+
+-- =========================================================================
+-- 11. Live updates for chat and visits (Supabase Realtime). Safe to re-run.
+-- =========================================================================
+do $$
+declare t text;
+begin
+  if exists (select 1 from pg_publication where pubname = 'supabase_realtime') then
+    foreach t in array array['messages','visits'] loop
+      if not exists (select 1 from pg_publication_tables where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = t) then
+        execute format('alter publication supabase_realtime add table public.%I', t);
+      end if;
+    end loop;
+  end if;
+end $$;
+
+-- =========================================================================
+-- 12. Private file bucket in Supabase storage (second home for every file; R2 is the first).
+-- =========================================================================
+do $$
+begin
+  if exists (select 1 from information_schema.schemata where schema_name = 'storage') then
+    insert into storage.buckets (id, name, public) values ('files', 'files', false) on conflict (id) do nothing;
+  end if;
+end $$;

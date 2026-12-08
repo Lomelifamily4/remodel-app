@@ -1,0 +1,63 @@
+# Local screen test: serves public/ with the mock database, clicks through every tab and pop-up as each role, and fails on any console error.
+import sys, os, json, threading, http.server, functools
+from playwright.sync_api import sync_playwright
+ROOT = os.path.join(os.path.dirname(__file__), "..")
+PUB = os.path.join(ROOT, "public")
+class H(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def do_GET(self):
+        if self.path.startswith("/vendor/supabase.js"):
+            self.send_response(200); self.send_header("content-type","application/javascript"); self.end_headers()
+            self.wfile.write(open(os.path.join(ROOT,"test","mock-supabase.js"),"rb").read()); return
+        if self.path.startswith("/config.js"):
+            self.send_response(200); self.send_header("content-type","application/javascript"); self.end_headers()
+            self.wfile.write(b'window.RA_CONFIG={supabaseUrl:"https://x.supabase.co",supabaseAnonKey:"k"};'); return
+        return super().do_GET()
+srv = http.server.ThreadingHTTPServer(("127.0.0.1", 8799), functools.partial(H, directory=PUB))
+threading.Thread(target=srv.serve_forever, daemon=True).start()
+errors = []; shots = []
+OUT = sys.argv[1] if len(sys.argv) > 1 else "/tmp/ra-shots"; os.makedirs(OUT, exist_ok=True)
+with sync_playwright() as p:
+    b = p.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--no-sandbox"])
+    for role, me, lang in [("owner","marc@masonpacificconstruction.com","en"),("lead","ramon@x.com","es-MX-SON"),("decision","annabel@x.com","en")]:
+        ctx = b.new_context(viewport={"width":390,"height":844}, device_scale_factor=2)
+        ctx.add_init_script(f"window.__ROLE='{role}';window.__ME='{me}';window.__LANG='{lang}';localStorage.clear();")
+        ctx.route("**/api/**", lambda r: r.fulfill(status=200, content_type="application/json", body='{"ok":true}'))
+        ctx.route("https://fonts.googleapis.com/**", lambda r: r.fulfill(status=200, content_type="text/css", body=""))
+        pg = ctx.new_page()
+        pg.on("console", lambda m, role=role: errors.append(f"{role} console: {m.text}") if m.type == "error" else None)
+        pg.on("pageerror", lambda e, role=role: errors.append(f"{role} pageerror: {e}"))
+        pg.goto("http://127.0.0.1:8799/"); pg.wait_for_timeout(800)
+        def shot(name):
+            f = f"{OUT}/{role}-{name}.png"; pg.screenshot(path=f, full_page=True); shots.append(f)
+        shot("project")
+        for tab in ["schedule","rooms","chat","files"]:
+            pg.click(f"nav.tabs [data-tab={tab}]"); pg.wait_for_timeout(300); shot(tab)
+        pg.click("nav.tabs [data-tab=schedule]"); pg.wait_for_timeout(200)
+        pg.click("[data-act=sv][data-v=timeline]"); pg.wait_for_timeout(200); shot("timeline")
+        pg.click("[data-act=sv][data-v=list]"); pg.wait_for_timeout(200)
+        pg.click("main [data-go^='visit/']"); pg.wait_for_timeout(300); shot("visit")
+        pg.click("[data-act=settings]"); pg.wait_for_timeout(200); shot("settings")
+        pg.click("#modal [data-x]"); pg.wait_for_timeout(100)
+        if role in ("owner","lead"):
+            pg.click("nav.tabs [data-tab=rooms]"); pg.wait_for_timeout(200)
+            pg.click("[data-act=add-room]"); pg.wait_for_timeout(200)
+            pg.fill("#rName", "Hall bath"); pg.click("#modal [data-x]"); pg.wait_for_timeout(150); shot("discard-ask")
+            assert pg.locator("#modal .discard").count() == 1, "discard prompt missing"
+            pg.click("#modal [data-d=y]"); pg.wait_for_timeout(100)
+            pg.click("nav.tabs [data-tab=schedule]"); pg.click("[data-act=add-activity]"); pg.wait_for_timeout(200); shot("add-activity")
+            pg.click("#modal [data-x]")
+        if role == "owner":
+            pg.goto("http://127.0.0.1:8799/#people"); pg.wait_for_timeout(500); shot("people")
+        if role == "decision":
+            pg.click("nav.tabs [data-tab=files]"); pg.wait_for_timeout(200)
+            pg.click("[data-act=pay-sent]"); pg.wait_for_timeout(200); shot("pay-sent"); pg.click("#modal [data-x]")
+            pg.click("nav.tabs [data-tab=chat]"); pg.wait_for_timeout(200)
+            pg.fill("#msg", "Can you send a closer photo?"); pg.click("[data-act=send]"); pg.wait_for_timeout(600); shot("chat-sent")
+            calls = pg.evaluate("window.__CALLS.filter(c => c[0]==='messages' && c[1]==='insert').length")
+            assert calls == 1, f"expected 1 message insert, got {calls}"
+        ctx.close()
+    b.close()
+srv.shutdown()
+print("\n".join(errors) if errors else "NO ERRORS"); print(len(shots), "screenshots in", OUT)
+sys.exit(1 if errors else 0)
