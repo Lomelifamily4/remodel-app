@@ -1022,6 +1022,7 @@ create table if not exists public.room_items (
   archived_at timestamptz
 );
 create index if not exists room_items_room on public.room_items(project_id, room_id);
+alter table public.room_items add column if not exists translations jsonb;   -- English/Spanish next to the original
 
 -- Who answered is stamped by the database, so it's provable.
 create or replace function public.room_item_stamp() returns trigger language plpgsql as $$

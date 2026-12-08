@@ -1,4 +1,4 @@
-// POST /api/translate {message_id}
+// POST /api/translate {message_id} or {room_item_id}
 // Transcribes a voice note (Workers AI Whisper) if needed, then translates the message
 // between English and Sonoran Mexican Spanish using the project glossary.
 // The original is always kept. If anything fails, the original still shows.
@@ -19,6 +19,7 @@ export async function onRequestPost({ request, env }) {
   if (!configured(env)) return json({ ok: false, code: "not_configured" }, 503);
   const token = bearer(request);
   let body; try { body = await request.json(); } catch (e) { return json({ ok: false, code: "bad_body" }, 400); }
+  if (isUuid(body.room_item_id)) return translateRoomItem(env, token, body.room_item_id);
   if (!isUuid(body.message_id)) return json({ ok: false, code: "bad_request" }, 400);
   // The caller must be able to see the message (row rules decide).
   const seen = await asUser(env, token, "GET", `messages?id=eq.${body.message_id}&select=id,project_id`);
@@ -74,4 +75,33 @@ export async function onRequestPost({ request, env }) {
   } catch (e) {
     return json({ ok: false, code: "translate_failed" }, 502);
   }
+}
+
+// Room to-do items: translate the title, details and Ramon's answer both ways. Originals are never changed.
+async function translateRoomItem(env, token, id) {
+  const seen = await asUser(env, token, "GET", `room_items?id=eq.${id}&select=id,project_id`);
+  if (!seen || !seen[0]) return json({ ok: false, code: "not_allowed" }, 403);
+  if (!env.ANTHROPIC_API_KEY) return json({ ok: true, skipped: "no_key" });
+  const it = (await db(env, "GET", `room_items?id=eq.${id}&select=*`))[0];
+  const fields = { title: it.title || "", notes: it.notes || "", response: it.response || "" };
+  const gl = await db(env, "GET", `glossary?or=(project_id.is.null,project_id.eq.${it.project_id})&archived_at=is.null&select=es,en,keep_english`);
+  const glossary = (gl || []).map((g) => `${g.es} = ${g.en}${g.keep_english ? " (keep_english)" : ""}`).join("\n");
+  const sys = SYSTEM.replace(/Reply with JSON only:[\s\S]*$/, "") + `Reply with JSON only: {"en":{"title":"...","notes":"...","response":"..."},"es-MX-SON":{"title":"...","notes":"...","response":"..."}}. Keep empty fields empty. Each field may be in either language; put the English version under "en" and the Spanish under "es-MX-SON".`;
+  try {
+    const r = await fetch("https://api.anthropic.com/v1/messages", {
+      method: "POST",
+      headers: { "x-api-key": env.ANTHROPIC_API_KEY, "anthropic-version": "2023-06-01", "content-type": "application/json" },
+      body: JSON.stringify({ model: env.TRANSLATE_MODEL || "claude-haiku-5-5", max_tokens: 1200, system: sys,
+        messages: [{ role: "user", content: `Glossary (Spanish = English):\n${glossary}\n\n<message>${JSON.stringify(fields).slice(0, 4000)}</message>` }] }),
+    });
+    if (!r.ok) return json({ ok: false, code: "translate_failed" }, 502);
+    const j = await r.json();
+    const out = (j.content || []).filter((c) => c.type === "text").map((c) => c.text).join("");
+    const mm = out.match(/\{[\s\S]*\}/); if (!mm) return json({ ok: false, code: "translate_failed" }, 502);
+    const p = JSON.parse(mm[0]);
+    const clean = (o) => ({ title: String((o && o.title) || "").slice(0, 300), notes: String((o && o.notes) || "").slice(0, 3000), response: String((o && o.response) || "").slice(0, 1000) });
+    const translations = { en: clean(p.en), "es-MX-SON": clean(p["es-MX-SON"]), of: fields };
+    await db(env, "PATCH", `room_items?id=eq.${id}`, { translations }, { Prefer: "return=minimal" });
+    return json({ ok: true });
+  } catch (e) { return json({ ok: false, code: "translate_failed" }, 502); }
 }

@@ -697,6 +697,13 @@
         const ph = [...(m.querySelector("#pPh").files || [])]; if (ph.length) await uploadPhotos(ph, "punch", r.data.id); });
     });
   }
+  function itemText(x, f) {
+    const orig = x[f] || "", tr = x.translations, mine = tr && tr[L()] && tr[L()][f];
+    if (!orig || !mine || !tr.of || tr.of[f] !== orig || mine.trim().toLowerCase() === orig.trim().toLowerCase()) return orig;
+    return mine;
+  }
+  const isTr = (x, f) => itemText(x, f) !== (x[f] || "");
+  const trItem = (id) => api("translate", { room_item_id: id }).then(() => loadAll()).catch(() => {});
   const ITEM_ST = { open: ["c-warn", "Waiting for Ramon", "Esperando a Ramon"], scheduled: ["c-info", "On the schedule", "En la agenda"], done: ["c-ok", "✓ Done", "✓ Hecho"], not_doing: ["c-mute", "Not doing", "No se hará"] };
   function roomItemsCard(r) {
     const en = L() === "en", items = (S.D.roomItems || []).filter((x) => x.room_id === r.id);
@@ -704,7 +711,7 @@
     items.sort((a, b) => order[a.status] - order[b.status] || a.created_at.localeCompare(b.created_at));
     return `<section class="card"><div class="rowh"><h2>${en ? "What needs to be done" : "Qué hay que hacer"}</h2>${canDecide() ? `<button class="btn small primary" data-act="add-room-item" data-id="${r.id}">+ ${t("add")}</button>` : ""}</div>
       <div class="list">${items.map((x) => { const st = ITEM_ST[x.status] || ITEM_ST.open; const ph = photosOf("room_item", x.id).length;
-        return `<button class="item" data-act="room-item" data-id="${x.id}"><div class="grow"><span class="ttl">${esc(x.title)}</span><span class="small">${en ? "Added by" : "Agregado por"} ${esc(first(x.created_by))}${ph ? " · " + ph + " " + (en ? "photo" + (ph > 1 ? "s" : "") : "foto" + (ph > 1 ? "s" : "")) : ""}${x.status === "not_doing" && x.response ? " · " + esc(x.response) : ""}</span></div><span class="chip ${st[0]}">${esc(en ? st[1] : st[2])}</span></button>`; }).join("") || `<div class="empty">${en ? "Nothing listed yet." : "Nada todavía."}</div>`}</div></section>`;
+        return `<button class="item" data-act="room-item" data-id="${x.id}"><div class="grow"><span class="ttl">${esc(itemText(x, "title"))}</span><span class="small">${en ? "Added by" : "Agregado por"} ${esc(first(x.created_by))}${ph ? " · " + ph + " " + (en ? "photo" + (ph > 1 ? "s" : "") : "foto" + (ph > 1 ? "s" : "")) : ""}${x.status === "not_doing" && x.response ? " · " + esc(itemText(x, "response")) : ""}</span></div><span class="chip ${st[0]}">${esc(en ? st[1] : st[2])}</span></button>`; }).join("") || `<div class="empty">${en ? "Nothing listed yet." : "Nada todavía."}</div>`}</div></section>`;
   }
   function modalRoomItem(roomId, x) {
     const en = L() === "en";
@@ -719,17 +726,19 @@
           const r = await sb.from("room_items").insert({ project_id: S.project.id, room_id: roomId, title: val(m, "iT"), notes: val(m, "iN") || null, created_by: S.email }).select().single();
           if (r.error) throw /room_items/.test(r.error.message || "") ? new Error(en ? "This needs a quick database update first (ask Marc)." : "Falta una actualización (pregúntale a Marc).") : r.error;
           const ph = [...(m.querySelector("#iPh").files || [])]; if (ph.length) await uploadPhotos(ph, "room_item", r.data.id);
-          notify("room_item_added", r.data.id);
+          notify("room_item_added", r.data.id); trItem(r.data.id);
         });
       });
       return;
     }
     const st = ITEM_ST[x.status] || ITEM_ST.open, mine = x.created_by === S.email && x.status === "open";
     const act = x.activity_id ? S.D.activities.find((a) => a.id === x.activity_id) : null;
-    openModal(x.title, `<div class="small">${en ? "Added by" : "Agregado por"} ${esc(nameOf(x.created_by))} · ${esc(fWhen(x.created_at))}</div>
+    const trNote = isTr(x, "title") || isTr(x, "notes") || isTr(x, "response");
+    openModal(itemText(x, "title"), `<div class="small">${en ? "Added by" : "Agregado por"} ${esc(nameOf(x.created_by))} · ${esc(fWhen(x.created_at))}</div>
       <span class="chip ${st[0]}" style="align-self:flex-start">${esc(en ? st[1] : st[2])}${x.responded_by ? " · " + esc(first(x.responded_by)) + " " + esc(fWhen(x.responded_at)) : ""}</span>
-      ${x.notes ? `<div class="card" style="white-space:pre-wrap">${esc(x.notes)}</div>` : ""}
-      ${x.response ? `<div class="small"><b>${en ? "Answer:" : "Respuesta:"}</b> ${esc(x.response)}</div>` : ""}
+      ${x.notes ? `<div class="card" style="white-space:pre-wrap">${esc(itemText(x, "notes"))}</div>` : ""}
+      ${x.response ? `<div class="small"><b>${en ? "Answer:" : "Respuesta:"}</b> ${esc(itemText(x, "response"))}</div>` : ""}
+      ${trNote ? `<details class="small"><summary>${en ? "Translated · see original" : "Traducido · ver original"}</summary><div style="white-space:pre-wrap;margin-top:6px">${esc([x.title, x.notes, x.response].filter(Boolean).join("\n\n"))}</div></details>` : ""}
       ${act ? `<button class="btn ghost small" data-act="activity" data-id="${act.id}" style="align-self:flex-start">${en ? "Scheduled as" : "Agendado como"}: ${esc(act.title)}</button>` : ""}
       ${thumbs(photosOf("room_item", x.id))}
       ${S.role !== "viewer" ? `<button class="btn small ghost" data-act="add-photo" data-pk="room_item" data-id="${x.id}" style="align-self:flex-start">+ ${t("photo")}</button>` : ""}
@@ -741,15 +750,15 @@
         const resp = (m.querySelector("#iResp") || {}).value || "";
         if (status === "not_doing" && !resp.trim()) throw new Error(en ? "Add a short reason for the family." : "Escribe una razón corta.");
         const r = await sb.from("room_items").update(Object.assign({ status, response: resp.trim() || null }, extra || {})).eq("id", x.id); if (r.error) throw r.error;
-        notify("room_item_answered", x.id);
+        notify("room_item_answered", x.id); if (resp.trim()) trItem(x.id);
       });
       const sc = m.querySelector("#iSched");
-      if (sc) sc.onclick = () => { closeModal(true); modalActivity({ title: x.title, room_ids: [x.room_id], notes: x.notes || null }, async (actId) => { await sb.from("room_items").update({ status: "scheduled", activity_id: actId }).eq("id", x.id); notify("room_item_answered", x.id); }); };
+      if (sc) sc.onclick = () => { closeModal(true); modalActivity({ title: itemText(x, "title"), room_ids: [x.room_id], notes: x.notes || null }, async (actId) => { await sb.from("room_items").update({ status: "scheduled", activity_id: actId }).eq("id", x.id); notify("room_item_answered", x.id); }); };
       const dn = m.querySelector("#iDone"); if (dn) dn.onclick = (e) => answer("done", e.target);
       const no = m.querySelector("#iNo"); if (no) no.onclick = (e) => answer("not_doing", e.target);
       const ed = m.querySelector("#iEdit");
       if (ed) ed.onclick = () => openModal(en ? "Edit" : "Editar", `<label class="f">${en ? "What" : "Qué"}<input class="in" id="eT" value="${esc(x.title)}"></label><label class="f">${en ? "Details" : "Detalles"}<textarea class="in" id="eN" rows="3">${esc(x.notes || "")}</textarea></label><button class="btn primary" id="save">${t("save")}</button>`, (m2) => {
-        m2.querySelector("#save").onclick = (e) => saving(e.target, async () => { const r = await sb.from("room_items").update({ title: val(m2, "eT"), notes: val(m2, "eN") || null }).eq("id", x.id); if (r.error) throw r.error; });
+        m2.querySelector("#save").onclick = (e) => saving(e.target, async () => { const r = await sb.from("room_items").update({ title: val(m2, "eT"), notes: val(m2, "eN") || null }).eq("id", x.id); if (r.error) throw r.error; trItem(x.id); });
       });
     });
   }
