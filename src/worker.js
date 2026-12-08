@@ -8,10 +8,11 @@ import * as people from "../functions/api/people.js";
 import * as notify from "../functions/api/notify.js";
 import * as cron from "../functions/api/cron.js";
 import * as pushKey from "../functions/api/push-key.js";
+import * as health from "../functions/api/health.js";
 
 const ROUTES = {
   "/api/upload": upload, "/api/file": file, "/api/translate": translate, "/api/people": people,
-  "/api/notify": notify, "/api/cron": cron, "/api/push-key": pushKey,
+  "/api/notify": notify, "/api/cron": cron, "/api/push-key": pushKey, "/api/health": health,
 };
 
 export default {
@@ -27,7 +28,7 @@ export default {
         return await handler({ request, env, waitUntil: (p) => ctx.waitUntil(p) });
       } catch (e) {
         console.error("api error", url.pathname, e && e.message);
-        return new Response(JSON.stringify({ ok: false, code: "server_error", message: "Something went wrong. Try again." }), { status: 500, headers: { "content-type": "application/json" } });
+        return new Response(JSON.stringify({ ok: false, code: "server_error", message: "Something went wrong: " + String((e && e.message) || e).slice(0, 240) }), { status: 500, headers: { "content-type": "application/json" } });
       }
     }
     return env.ASSETS.fetch(request);
