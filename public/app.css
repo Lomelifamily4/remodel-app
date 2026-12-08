@@ -164,3 +164,11 @@ table.pt td{border-bottom:1px solid var(--line2);padding:7px 6px 7px 0;vertical-
   .print{background:#fff}
   .sheetp{padding:0;border-radius:0;max-width:none}
 }
+
+/* photo viewer: X in the top-right corner closes it */
+.viewer{position:fixed;inset:0;z-index:60;background:#0E1A22;display:flex;align-items:center;justify-content:center;touch-action:pan-y pinch-zoom}
+.viewer .vimg{max-width:100%;max-height:100%;object-fit:contain;user-select:none;-webkit-user-select:none}
+.viewer .vx{position:absolute;top:calc(env(safe-area-inset-top) + 12px);right:12px;width:48px;height:48px;border-radius:24px;border:0;background:rgba(255,255,255,.92);color:#192B38;display:flex;align-items:center;justify-content:center;z-index:2;box-shadow:0 2px 10px rgba(0,0,0,.35)}
+.viewer .vnav{position:absolute;top:50%;transform:translateY(-50%);width:44px;height:64px;border:0;border-radius:12px;background:rgba(255,255,255,.18);color:#fff;font-size:34px;line-height:1}
+.viewer .vprev{left:8px}.viewer .vnext{right:8px}
+.viewer .vcount{position:absolute;bottom:calc(env(safe-area-inset-bottom) + 16px);left:0;right:0;text-align:center;color:#fff;font-size:14px;font-weight:600}

@@ -119,6 +119,15 @@ with sync_playwright() as p:
                 pg.click("#modal #save"); pg.wait_for_timeout(500)
                 last = pg.evaluate("JSON.stringify(window.__CALLS.filter(c => c[0]==='tasks' && c[1]==='insert').slice(-1))")
                 if '"assignees"' not in last: errors.append("owner: task saved without assignees " + last[:200])
+            # photo viewer: opens in-app, X closes it
+            pg.goto("http://127.0.0.1:8799/#rooms"); pg.wait_for_timeout(400)
+            pg.evaluate("""() => { const d=document.createElement('div'); d.className='thumbs'; d.innerHTML='<img data-act="view-photo" data-id="9b2f8c1e-0000-4000-8000-000000000001" src="/icons/jr-icon-512.png"><img data-act="view-photo" data-id="9b2f8c1e-0000-4000-8000-000000000002" src="/icons/jr-icon-192.png">'; document.querySelector('main').prepend(d); }""")
+            pg.click("[data-act=view-photo] >> nth=0"); pg.wait_for_timeout(300); shot("photo-viewer")
+            if not pg.locator("#viewer .vx").is_visible(): errors.append("owner: viewer X missing")
+            if pg.inner_text("#viewer .vcount") != "1 / 2": errors.append("owner: viewer count wrong")
+            pg.click("#viewer .vnext"); pg.wait_for_timeout(100)
+            pg.click("#viewer .vx"); pg.wait_for_timeout(150)
+            if pg.locator("#viewer").count(): errors.append("owner: viewer didn't close")
             print("owner uploads:", UP)
             for need in ["visit", "room", "selection", "punch"]:
                 if need not in UP: errors.append(f"owner: no {need} upload")

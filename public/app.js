@@ -270,6 +270,11 @@
   let softT = null;
   function softRefresh() { clearTimeout(softT); softT = setTimeout(loadAll, 400); }
   setInterval(() => { if (document.visibilityState === "visible" && S.project) loadAll(); }, 45000);
+  // Any photo anywhere opens in the in-app viewer, even ones added after the page was drawn.
+  document.addEventListener("click", (e) => {
+    const ph = e.target.closest && e.target.closest('[data-act="view-photo"]');
+    if (ph && !ph.onclick) { e.preventDefault(); act("view-photo", ph); }
+  });
   // A photo that fails to load is retried once with a freshly refreshed sign-in pass.
   document.addEventListener("error", async (ev) => {
     const el = ev.target;
@@ -946,6 +951,32 @@
 
   /* ------------------------------------------------------------------ pop-ups (X in the top-right corner) */
   let modalDirty = false;
+  // Full-screen photo viewer inside the app. Closes only with the X (top right) or the Back key; arrows or swipe move between photos.
+  function openViewer(el) {
+    const box = el.closest(".thumbs, .bubble, .card, .sheet, main") || document;
+    const list = [...box.querySelectorAll('[data-act="view-photo"]')].map((x) => x.dataset.id).filter((v, i, a) => v && a.indexOf(v) === i);
+    let i = Math.max(0, list.indexOf(el.dataset.id));
+    document.getElementById("viewer")?.remove();
+    const v = document.createElement("div");
+    v.id = "viewer"; v.className = "viewer"; v.setAttribute("role", "dialog"); v.setAttribute("aria-modal", "true"); v.setAttribute("aria-label", L() === "en" ? "Photo" : "Foto");
+    v.innerHTML = `<button class="vx" data-vx aria-label="${esc(t("close"))}">${ic("x", 26, 2.4)}</button>
+      <img class="vimg" alt="">
+      ${list.length > 1 ? `<button class="vnav vprev" aria-label="${L() === "en" ? "Previous photo" : "Foto anterior"}">‹</button><button class="vnav vnext" aria-label="${L() === "en" ? "Next photo" : "Foto siguiente"}">›</button><div class="vcount"></div>` : ""}`;
+    document.body.appendChild(v); document.body.style.overflow = "hidden";
+    const img = v.querySelector(".vimg");
+    const show = () => { img.src = fileUrl(list[i]); const c = v.querySelector(".vcount"); if (c) c.textContent = `${i + 1} / ${list.length}`; };
+    const move = (d) => { if (list.length > 1) { i = (i + d + list.length) % list.length; show(); } };
+    const close = () => { v.remove(); document.body.style.overflow = ""; document.removeEventListener("keydown", key); };
+    const key = (e) => { if (e.key === "Escape") close(); else if (e.key === "ArrowLeft") move(-1); else if (e.key === "ArrowRight") move(1); };
+    document.addEventListener("keydown", key);
+    v.querySelector("[data-vx]").onclick = close;
+    v.querySelector(".vprev")?.addEventListener("click", () => move(-1));
+    v.querySelector(".vnext")?.addEventListener("click", () => move(1));
+    let sx = null;
+    img.addEventListener("touchstart", (e) => { sx = e.touches.length === 1 ? e.touches[0].clientX : null; }, { passive: true });
+    img.addEventListener("touchend", (e) => { if (sx == null) return; const dx = e.changedTouches[0].clientX - sx; if (Math.abs(dx) > 50) move(dx < 0 ? 1 : -1); sx = null; });
+    show(); v.querySelector("[data-vx]").focus();
+  }
   function openModal(title, html, onReady) {
     closeModal(true);
     const m = document.createElement("div");
@@ -957,6 +988,7 @@
     m.querySelector("[data-x]").onclick = () => closeModal();
     document.body.style.overflow = "hidden";
     if (onReady) onReady(m);
+    m.querySelectorAll("[data-act]").forEach((b) => { if (!b.onclick) b.onclick = (e) => { e.preventDefault(); act(b.dataset.act, b); }; }); // photo buttons inside pop-ups
     const f = m.querySelector("input,select,textarea,button:not([data-x])"); if (f) setTimeout(() => f.focus(), 30);
     return m;
   }
@@ -1536,7 +1568,7 @@
       case "add-room": modalRoom(); break;
       case "edit-room": modalRoom(S.D.rooms.find((x) => x.id === id)); break;
       case "room-photo": { const i = document.createElement("input"); i.type = "file"; i.accept = "image/*,video/*"; i.multiple = true; i.onchange = () => pickAndSend([...i.files].slice(0, 10), { room: id }); i.click(); break; }
-      case "view-photo": { try { const { data } = await sb.auth.getSession(); if (data && data.session) S.session = data.session; } catch (e) {} window.open(fileUrl(id), "_blank", "noopener"); break; }
+      case "view-photo": { try { const { data } = await sb.auth.getSession(); if (data && data.session) S.session = data.session; } catch (e) {} openViewer(el); break; }
       case "add-photo": {
         const files = await pickFiles("image/*,video/*", true); if (!files.length) break;
         el.disabled = true; const old = el.textContent; el.textContent = "…";
