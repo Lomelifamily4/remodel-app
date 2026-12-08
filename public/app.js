@@ -1446,16 +1446,41 @@
       case "punch": modalPunch(S.D.punch.find((x) => x.id === id)); break;
       case "add-cost": {
         const en = L() === "en";
-        openModal(en ? "Add receipt" : "Agregar recibo", `<input type="file" id="cF" accept="image/*,application/pdf" capture="environment">
+        openModal(en ? "Add receipt" : "Agregar recibo", `<label class="btn primary" style="position:relative">${ic("cam", 20, 2)} ${en ? "Take or choose receipt photo" : "Tomar o elegir foto del recibo"}<input type="file" id="cF" accept="image/*,application/pdf" style="position:absolute;inset:0;opacity:0;cursor:pointer"></label>
+          <div class="small" id="cMsg">${en ? "The app reads the store, date and total for you. Check them before saving." : "La app lee la tienda, la fecha y el total. Revisa antes de guardar."}</div>
+          <div id="cPrev"></div>
           <div class="grid2"><label class="f">${en ? "Store / vendor" : "Tienda"}<input class="in" id="cV" placeholder="Home Depot"></label><label class="f">${en ? "Total ($)" : "Total ($)"}<input class="in" id="cT" inputmode="decimal"></label></div>
           <div class="grid2"><label class="f">${t("date")}<input class="in" type="date" id="cD" value="${today()}"></label><label class="f">${t("trade")}<select class="in" id="cTr">${TRADES.map((x) => `<option value="${x}">${esc(workLabel(x))}</option>`).join("")}</select></label></div>
           <label class="f">${t("room")}<select class="in" id="cR"><option value="">—</option>${S.D.rooms.map((r) => `<option value="${r.id}">${esc(r.name)}</option>`).join("")}</select></label>
           <label class="f">${en ? "Change order (optional)" : "Cambio (opcional)"}<select class="in" id="cC"><option value="">—</option>${S.D.changes.map((c) => `<option value="${c.id}">#${c.number} ${esc(c.title)}</option>`).join("")}</select></label>
+          <label class="f">${en ? "Items / note" : "Artículos / nota"}<textarea class="in" id="cN" rows="3"></textarea></label>
           <button class="btn primary" id="save">${t("save")}</button><div class="small">${t("private_team")}</div>`, (m) => {
+          let att = null, reading = null;
+          const msg = (h, warn) => { const d = m.querySelector("#cMsg"); d.innerHTML = h; d.style.color = warn ? "var(--warn)" : ""; d.style.fontWeight = warn ? "600" : ""; };
+          m.querySelector("#cF").onchange = () => {
+            const f = m.querySelector("#cF").files[0]; if (!f) return;
+            modalDirty = true; att = null;
+            reading = (async () => {
+              msg(en ? "Saving photo…" : "Guardando foto…");
+              const blob = /pdf/.test(f.type) ? f : await shrink(f);
+              if (!/pdf/.test(f.type)) m.querySelector("#cPrev").innerHTML = `<img src="${URL.createObjectURL(blob)}" alt="" style="max-width:100%;max-height:220px;border-radius:10px">`;
+              att = await uploadBlob(blob, { name: f.name || "receipt.jpg", kind: /pdf/.test(f.type) ? "pdf" : "photo", client_id: uid(), parent_kind: "cost", private_to_team: true });
+              msg(en ? "Reading receipt…" : "Leyendo recibo…");
+              try {
+                const r = await api("receipt", { project_id: S.project.id, attachment_id: att.id });
+                const set = (id, v) => { const el = m.querySelector("#" + id); if (el && v != null && v !== "") el.value = v; };
+                set("cV", r.vendor); set("cT", r.total != null ? r.total.toFixed(2) : null); set("cD", r.date); set("cTr", r.trade);
+                const items = (r.items || []).map((i) => `${i.qty && i.qty !== 1 ? i.qty + "× " : ""}${i.name}${i.amount != null ? " $" + i.amount.toFixed(2) : ""}`).join("\n");
+                set("cN", [items, r.tax != null ? (en ? "Tax $" : "Impuesto $") + r.tax.toFixed(2) : ""].filter(Boolean).join("\n"));
+                if (r.readable) msg("✓ " + (en ? "Filled in from the receipt. Check the total before saving." : "Llenado del recibo. Revisa el total antes de guardar."));
+                else msg("! " + (en ? "Couldn't read everything" : "No se pudo leer todo") + (r.note ? ": " + esc(r.note) : "") + ". " + (en ? "Fill in what's missing." : "Llena lo que falta."), true);
+              } catch (e) { msg("! " + esc(e.message || (en ? "Couldn't read it. Fill in by hand." : "No se pudo leer. Llénalo a mano.")), true); }
+            })().catch((e) => { msg("! " + (en ? "Photo didn't save. Try again." : "La foto no se guardó. Intenta otra vez."), true); att = null; });
+          };
           m.querySelector("#save").onclick = (e) => saving(e.target, async () => {
-            const f = m.querySelector("#cF").files[0]; let att = null;
-            if (f) att = await uploadBlob(/pdf/.test(f.type) ? f : await shrink(f), { name: f.name || "receipt.jpg", kind: /pdf/.test(f.type) ? "pdf" : "photo", client_id: uid(), parent_kind: "cost", private_to_team: true });
-            const r = await sb.from("costs").insert({ project_id: S.project.id, vendor: val(m, "cV") || null, total_cents: toCents(val(m, "cT")), spent_on: val(m, "cD") || null, trade: val(m, "cTr"), room_id: val(m, "cR") || null, change_id: val(m, "cC") || null, attachment_id: att ? att.id : null });
+            if (reading) await reading;
+            if (!(toCents(val(m, "cT")) > 0)) throw new Error(en ? "Enter the total." : "Escribe el total.");
+            const r = await sb.from("costs").insert({ project_id: S.project.id, vendor: val(m, "cV") || null, total_cents: toCents(val(m, "cT")), spent_on: val(m, "cD") || null, trade: val(m, "cTr"), room_id: val(m, "cR") || null, change_id: val(m, "cC") || null, attachment_id: att ? att.id : null, note: val(m, "cN") || null });
             if (r.error) throw r.error;
           });
         });

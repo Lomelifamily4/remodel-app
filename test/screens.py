@@ -29,6 +29,8 @@ with sync_playwright() as p:
                 pk = body.split(b'name="parent_kind"\r\n\r\n')[1].split(b"\r\n")[0].decode() if b'name="parent_kind"' in body else ""
                 UP.append(pk)
                 return r.fulfill(status=200, content_type="application/json", body=json.dumps({"ok": True, "attachment": {"id": "9b2f8c1e-0000-4000-8000-%012d" % len(UP)}}))
+            if "/api/receipt" in r.request.url:
+                return r.fulfill(status=200, content_type="application/json", body=json.dumps({"ok": True, "vendor": "Home Depot", "date": "2026-12-07", "total": 184.37, "tax": 13.12, "trade": "paint", "items": [{"name": "Behr Ultra 5 gal", "qty": 1, "amount": 159.98}], "readable": True}))
             r.fulfill(status=200, content_type="application/json", body='{"ok":true,"id":"abcd1234ef","timestamp":"2026-12-08T06:30:00Z"}')
         ctx.route("**/api/**", api_route)
         ctx.route("https://fonts.googleapis.com/**", lambda r: r.fulfill(status=200, content_type="text/css", body=""))
@@ -100,6 +102,13 @@ with sync_playwright() as p:
             pg.click("[data-act=add-punch]"); pg.wait_for_timeout(200)
             pg.fill("#pT", "Touch up paint"); pg.set_input_files("#pPh", JPG); shot("punch-photo")
             pg.click("#modal #save"); pg.wait_for_timeout(700)
+            pg.click("nav.tabs [data-tab=files]"); pg.wait_for_timeout(300)
+            pg.click("[data-act=add-cost]"); pg.wait_for_timeout(200)
+            pg.set_input_files("#cF", JPG); pg.wait_for_timeout(1200); shot("receipt-read")
+            if pg.input_value("#cT") != "184.37" or pg.input_value("#cV") != "Home Depot": errors.append("owner: receipt not filled in")
+            pg.click("#modal #save"); pg.wait_for_timeout(500)
+            n = pg.evaluate("window.__CALLS.filter(c => c[0]==='costs' && c[1]==='insert').length")
+            if n != 1: errors.append(f"owner: expected 1 cost insert, got {n}")
             print("owner uploads:", UP)
             for need in ["visit", "room", "selection", "punch"]:
                 if need not in UP: errors.append(f"owner: no {need} upload")
