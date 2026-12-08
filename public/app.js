@@ -220,7 +220,7 @@
     const P = S.project.id;
     const q = (tbl, sel, f) => { let x = sb.from(tbl).select(sel || "*").eq("project_id", P); return f ? f(x) : x; };
     const tasks = {
-      members: q("members", "email,name,role,language,phone,status,sees_money,invited_at,invite_expires_at,joined_at", (x) => x.neq("status", "removed")),
+      members: q("members", "*", (x) => x.neq("status", "removed")),
       rooms: q("rooms", "*", (x) => x.is("archived_at", null).order("created_at")),
       activities: q("activities", "*", (x) => x.is("archived_at", null).order("start_date")),
       visits: q("visits", "*", (x) => x.is("archived_at", null)),
@@ -1209,7 +1209,13 @@
     openModal(t("settings"), `<div class="f" style="font-size:13px;font-weight:600">${t("language")}</div>
       <div class="seg" role="group" aria-label="${esc(t("language"))}" style="align-self:flex-start"><button data-l="en" aria-pressed="${L() === "en"}">English</button><button data-l="es-MX-SON" aria-pressed="${L() !== "en"}">Español</button></div>
       <label class="f">${t("phone")}<input class="in" id="sPhone" type="tel" value="${esc(me.phone || "")}"></label>
-      <section class="card" style="padding:4px 14px;gap:0"><label class="check">${t("quiet_hours")}<input type="checkbox" id="sQuiet" ${me.quiet_hours !== false ? "checked" : ""}></label></section>
+      <div class="f" style="font-size:13px;font-weight:600">${L() === "en" ? "Alerts" : "Avisos"}</div>
+      <section class="card" style="padding:4px 14px;gap:0">
+        <label class="check">${L() === "en" ? "Email alerts" : "Avisos por correo"}<input type="checkbox" id="sEmail" ${me.email_alerts !== false ? "checked" : ""}></label>
+        <label class="check">${L() === "en" ? "Phone alerts" : "Avisos en el teléfono"}<input type="checkbox" id="sPush" ${me.push_alerts !== false ? "checked" : ""}></label>
+        <label class="check">${L() === "en" ? "Chat messages" : "Mensajes del chat"}<input type="checkbox" id="sChat" ${me.chat_alerts !== false ? "checked" : ""}></label>
+        <label class="check">${t("quiet_hours")}<input type="checkbox" id="sQuiet" ${me.quiet_hours !== false ? "checked" : ""}></label></section>
+      <div class="small">${L() === "en" ? "Urgent items always reach you: crew problems, payments, changes waiting for approval, and questions asked to you. Everything still shows in the app." : "Lo urgente siempre te llega: problemas del equipo, pagos, cambios por aprobar y preguntas para ti. Todo sigue en la app."}</div>
       <button class="btn primary" id="save">${t("save")}</button>
       ${isOwner() ? `<button class="btn ghost" id="people">${ic("people", 20)} ${t("people")}</button>` : ""}
       <button class="btn ghost" id="push">${L() === "en" ? "Turn on alerts on this phone" : "Activar avisos en este teléfono"}</button>
@@ -1218,6 +1224,9 @@
       m.querySelectorAll("[data-l]").forEach((b) => (b.onclick = () => { lang = b.dataset.l; m.querySelectorAll("[data-l]").forEach((x) => x.setAttribute("aria-pressed", x === b)); modalDirty = true; }));
       m.querySelector("#save").onclick = (e) => saving(e.target, async () => {
         const r = await sb.rpc("update_my_settings", { p: S.project.id, lang, ph: val(m, "sPhone"), cemail: "", quiet: m.querySelector("#sQuiet").checked });
+        const al = await sb.rpc("update_my_alerts", { p: S.project.id, email_on: m.querySelector("#sEmail").checked, push_on: m.querySelector("#sPush").checked, chat_on: m.querySelector("#sChat").checked });
+        if (al.error && !/update_my_alerts|function/i.test(al.error.message || "")) throw al.error;
+        if (al.error) toast(L() === "en" ? "Alert switches need a quick database update (ask Marc)." : "Los avisos necesitan una actualización (pregúntale a Marc).");
         if (r.error) throw r.error;
         S.lang = lang; LS.set("ra-lang", lang); LS.set("ra-lang-set", true); document.documentElement.lang = lang === "en" ? "en" : "es";
       });

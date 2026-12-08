@@ -59,6 +59,8 @@ const T = {
   },
 };
 const URGENT = new Set(["crew_late", "visit_canceled", "conflict_flagged"]);
+// Always delivered, even if someone switched email or phone alerts off.
+const ALWAYS = new Set([...URGENT, "payment_requested", "payment_sent", "payment_received", "change_needs_approval", "needs_answer"]);
 
 function localHour(tz) {
   try { return Number(new Intl.DateTimeFormat("en-US", { timeZone: tz || "America/Los_Angeles", hour: "numeric", hourCycle: "h23" }).format(new Date())); } catch (e) { return new Date().getUTCHours() - 8; }
@@ -118,7 +120,7 @@ export async function onRequestPost({ request, env, waitUntil }) {
 
   const project = (await db(env, "GET", `projects?id=eq.${P}&select=name,settings`))[0];
   const tz = (project.settings || {}).tz || "America/Los_Angeles";
-  const members = (await db(env, "GET", `members?project_id=eq.${P}&status=neq.removed&select=email,name,role,language,sees_money,quiet_hours,contact_email`)) || [];
+  const members = (await db(env, "GET", `members?project_id=eq.${P}&status=neq.removed&select=*`)) || [];
   const me = members.find((m) => m.email === who.email) || { name: who.email };
   const x = Object.assign({ by: (me.name || who.email).split(" ")[0], project: project.name, eta: body.eta || "" }, await details(env, P, event, body.ref));
   const team = members.filter((m) => TEAM.includes(m.role));
@@ -137,6 +139,7 @@ export async function onRequestPost({ request, env, waitUntil }) {
     case "task_clarify": to = members.filter((m) => m.email === x.creator); break;
   }
   to = to.filter((m) => m.email !== who.email && m.role !== "viewer");
+  if (event === "message") to = to.filter((m) => m.chat_alerts !== false); // chat switched off: still in the app, no alert
   const appUrl = (env.APP_URL || new URL(request.url).origin) + "/" + (x.link || "");
   const quietNow = (() => { const h = localHour(tz); return h >= 21 || h < 7; })();
   const bucket = Math.floor(Date.now() / (30 * 60e3));
@@ -150,10 +153,12 @@ export async function onRequestPost({ request, env, waitUntil }) {
     const key = event === "message" ? `msg:${P}:${m.email}:${bucket}` : `${event}:${body.ref}:${m.email}:${x.rawDate || ""}:${Date.now() - (Date.now() % 60000)}`;
     let fresh = false;
     try {
-      await db(env, "POST", "outbox", [{ project_id: P, event, recipient: m.email, channel: "email", payload, dedupe_key: key, send_after: hold ? nextMorningISO(tz) : new Date().toISOString() }], { Prefer: "return=minimal" });
+      const emailOff = m.email_alerts === false && !ALWAYS.has(event);
+      await db(env, "POST", "outbox", [{ project_id: P, event, recipient: m.email, channel: "email", payload, dedupe_key: key, status: emailOff ? "skipped" : "queued", error: emailOff ? "email alerts off" : null, send_after: hold ? nextMorningISO(tz) : new Date().toISOString() }], { Prefer: "return=minimal" });
       queued++; fresh = true;
     } catch (e) { /* duplicate key: already sent in this window */ }
-    if (fresh && !hold && env.FILES) pushes.push({ email: m.email, msg: { title: project.name, body: lines.join(" "), url: "/" + (x.link || "") } });
+    const pushOff = m.push_alerts === false && !ALWAYS.has(event);
+    if (fresh && !hold && !pushOff && env.FILES) pushes.push({ email: m.email, msg: { title: project.name, body: lines.join(" "), url: "/" + (x.link || "") } });
   }
   if (pushes.length) waitUntil((async () => {
     for (const p of pushes) {
