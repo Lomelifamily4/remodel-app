@@ -22,7 +22,7 @@ with sync_playwright() as p:
     for role, me, lang in [("owner","marc@masonpacificconstruction.com","en"),("lead","ramon@x.com","es-MX-SON"),("decision","annabel@x.com","en")]:
         ctx = b.new_context(viewport={"width":390,"height":844}, device_scale_factor=2)
         ctx.add_init_script(f"window.__ROLE='{role}';window.__ME='{me}';window.__LANG='{lang}';localStorage.clear();")
-        ctx.route("**/api/**", lambda r: r.fulfill(status=200, content_type="application/json", body='{"ok":true}'))
+        ctx.route("**/api/**", lambda r: r.fulfill(status=200, content_type="application/json", body='{"ok":true,"id":"abcd1234ef","timestamp":"2026-12-08T06:30:00Z"}'))
         ctx.route("https://fonts.googleapis.com/**", lambda r: r.fulfill(status=200, content_type="text/css", body=""))
         pg = ctx.new_page()
         pg.on("console", lambda m, role=role: errors.append(f"{role} console: {m.text}") if m.type == "error" else None)
@@ -53,6 +53,26 @@ with sync_playwright() as p:
             pg.evaluate("window.RA.render()"); pg.wait_for_timeout(100)
             assert pg.input_value("#pName") == "Ramon Rodriguez" and pg.input_value("#pEmail") == "ram", "typing lost on refresh"
             pg.keyboard.type("on@x.com"); assert pg.input_value("#pEmail") == "ramon@x.com", "focus lost on refresh"
+            # typo check + confirm before sending
+            pg.fill("#pEmail", "rrodriguez28rdz@hotmil.com"); pg.click("[data-act=invite]"); pg.wait_for_timeout(250); shot("invite-confirm")
+            assert pg.locator("#useSug").count() == 1, "typo suggestion missing"
+            pg.click("#useSug"); assert "hotmail.com" in pg.inner_text("#cEmail"), "suggestion not applied"
+            pg.click("#cSend"); pg.wait_for_timeout(400)
+            sent = pg.evaluate("window.__API || []")
+            # version line
+            pg.click("[data-act=settings]"); pg.wait_for_timeout(300); shot("settings-version"); pg.click("#modal [data-x]"); pg.wait_for_timeout(100)
+            # wide arrival window warning on a visit
+            pg.goto("http://127.0.0.1:8799/"); pg.wait_for_timeout(500)
+            pg.click("nav.tabs [data-tab=schedule]"); pg.wait_for_timeout(200); pg.click("main [data-go^='visit/']"); pg.wait_for_timeout(300)
+            ed = pg.locator("[data-act=edit-visit]")
+            if ed.count():
+                ed.first.click(); pg.wait_for_timeout(200)
+                pg.fill("#vFrom", "07:00"); pg.fill("#vTo", "18:00"); pg.fill("#vUntil", "18:00"); pg.click("#modal #save"); pg.wait_for_timeout(250); shot("wide-window")
+                assert "Tap again" in pg.inner_text("body"), "wide window warning missing"
+                pg.click("#modal [data-x]"); pg.wait_for_timeout(150)
+                if pg.locator("#modal [data-d=y]").count(): pg.click("#modal [data-d=y]")
+            else:
+                errors.append("owner: edit-visit button not found")
             pg.goto("http://127.0.0.1:8799/#print/schedule"); pg.wait_for_timeout(500); shot("print-schedule")
             pg.goto("http://127.0.0.1:8799/#log"); pg.wait_for_timeout(500); shot("log")
         pg.click("nav.tabs [data-tab=rooms]"); pg.wait_for_timeout(200); shot("rooms-punch")

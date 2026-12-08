@@ -9,10 +9,11 @@ import * as notify from "../functions/api/notify.js";
 import * as cron from "../functions/api/cron.js";
 import * as pushKey from "../functions/api/push-key.js";
 import * as health from "../functions/api/health.js";
+import * as version from "../functions/api/version.js";
 
 const ROUTES = {
   "/api/upload": upload, "/api/file": file, "/api/translate": translate, "/api/people": people,
-  "/api/notify": notify, "/api/cron": cron, "/api/push-key": pushKey, "/api/health": health,
+  "/api/notify": notify, "/api/cron": cron, "/api/push-key": pushKey, "/api/health": health, "/api/version": version,
 };
 
 export default {

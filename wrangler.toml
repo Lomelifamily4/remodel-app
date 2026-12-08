@@ -21,6 +21,9 @@ bucket_name = "remodel-app-files"
 [ai]
 binding = "AI"
 
+[version_metadata]
+binding = "CF_VERSION"
+
 [triggers]
 crons = ["7 * * * *"]
 

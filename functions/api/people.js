@@ -3,6 +3,7 @@
 //   {action:"resend", project_id, email}
 //   {action:"update", project_id, email, role, sees_money}
 //   {action:"remove", project_id, email}
+//   {action:"change_email", project_id, email, new_email}   fix a typo before they sign in
 // Nothing is deleted: removing sets status "removed", which cuts access at once. Their messages and approvals stay.
 // The owner row can't be changed here, and nobody can be made owner here.
 import { json, bearer, caller, db, sendEmail, emailHtml, isUuid, configured } from "../../lib/server.js";
@@ -79,6 +80,19 @@ export async function onRequestPost({ request, env }) {
       await ensureAuthUser(env, email);
       const sent = await sendInvite(env, project, existing, inviter, appUrl);
       return json({ ok: sent.ok, message: sent.ok ? undefined : sent.error });
+    }
+    if (body.action === "change_email") {
+      // Fix a typo in an invite. Only before they've signed in; the old entry's history stays in the audit log.
+      if (existing.status === "active") return json({ ok: false, code: "active", message: "They've already signed in, so their email can't be changed here." }, 400);
+      const ne = String(body.new_email || "").trim().toLowerCase();
+      if (!okEmail(ne)) return json({ ok: false, code: "bad_email", message: "That email address doesn't look right." }, 400);
+      const clash = (await db(env, "GET", `members?project_id=eq.${P}&email=eq.${encodeURIComponent(ne)}&select=email`))[0];
+      if (clash) return json({ ok: false, code: "exists", message: "That email is already on the list." }, 400);
+      const row = { email: ne, status: "invited", removed_at: null, invited_at: new Date().toISOString(), invite_expires_at: new Date(Date.now() + 7 * 864e5).toISOString() };
+      await db(env, "PATCH", filt, row, { Prefer: "return=minimal" });
+      const account = await ensureAuthUser(env, ne);
+      const sent = await sendInvite(env, project, Object.assign({}, existing, row), inviter, appUrl);
+      return json({ ok: true, account, emailed: sent.ok, message: sent.ok ? undefined : "Saved, but the invite email didn't send: " + sent.error });
     }
     if (body.action === "update") {
       const role = String(body.role || existing.role);

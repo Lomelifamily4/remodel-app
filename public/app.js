@@ -219,7 +219,7 @@
     const P = S.project.id;
     const q = (tbl, sel, f) => { let x = sb.from(tbl).select(sel || "*").eq("project_id", P); return f ? f(x) : x; };
     const tasks = {
-      members: q("members", "email,name,role,language,phone,status,sees_money,invite_expires_at,joined_at", (x) => x.neq("status", "removed")),
+      members: q("members", "email,name,role,language,phone,status,sees_money,invited_at,invite_expires_at,joined_at", (x) => x.neq("status", "removed")),
       rooms: q("rooms", "*", (x) => x.is("archived_at", null).order("created_at")),
       activities: q("activities", "*", (x) => x.is("archived_at", null).order("start_date")),
       visits: q("visits", "*", (x) => x.is("archived_at", null)),
@@ -881,13 +881,34 @@
       (keys.map((d) => `<section class="card"><h2>${esc(fDate(d, { weekday: "long", month: "short", day: "numeric" }))}</h2><div class="list">${days[d].sort((a, b) => a.at.localeCompare(b.at)).map((e) => `<div class="item" style="cursor:default"><span class="small" style="min-width:64px">${esc(new Date(e.at).toLocaleTimeString(locale(), { hour: "numeric", minute: "2-digit" }))}</span><div class="grow">${esc(e.line)}</div></div>`).join("")}</div></section>`).join("") || `<section class="card"><div class="empty">—</div></section>`);
   }
 
+  /* --------------------------- email typo check */
+  const MAIL_DOMAINS = ["gmail.com", "hotmail.com", "yahoo.com", "outlook.com", "icloud.com", "aol.com", "live.com", "msn.com", "comcast.net", "att.net", "sbcglobal.net", "cox.net", "me.com", "ymail.com", "proton.me", "masonpacificconstruction.com"];
+  function editDist(a, b) {
+    const d = Array.from({ length: a.length + 1 }, (_, i) => [i]);
+    for (let j = 1; j <= b.length; j++) d[0][j] = j;
+    for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++)
+      d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    return d[a.length][b.length];
+  }
+  function emailSuggest(email) {
+    const at = email.lastIndexOf("@"); if (at < 1) return null;
+    let dom = email.slice(at + 1);
+    if (MAIL_DOMAINS.includes(dom)) return null;
+    dom = dom.replace(/\.(con|cmo|ocm|vom|comm|co)$/, ".com");
+    let best = null, bd = 3;
+    for (const d of MAIL_DOMAINS) { const x = editDist(dom, d); if (x < bd) { bd = x; best = d; } }
+    if (!best && dom !== email.slice(at + 1)) best = dom;
+    return best ? email.slice(0, at + 1) + best : null;
+  }
+  const fWhen = (iso) => iso ? new Date(iso).toLocaleString(locale(), { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "";
+
   /* --------------------------- People (owner) */
   function pagePeople() {
     if (!isOwner()) return `<section class="card"><div class="empty">${t("owner_only")}</div></section>`;
     const roles = ["decision", "lead", "admin", "viewer"];
     const people = S.D.members.map((m) => {
       const exp = m.status === "invited" && m.invite_expires_at && new Date(m.invite_expires_at) < new Date();
-      return `<div class="item"><div class="grow"><span class="ttl">${esc(m.name || m.email)}</span><span class="small">${esc(t(m.role))} · ${m.language === "en" ? "English" : "Español"} · ${esc(m.email)}${m.sees_money || ["owner", "admin", "lead"].includes(m.role) ? "" : " · no $"}</span></div>
+      return `<div class="item"><div class="grow"><span class="ttl">${esc(m.name || m.email)}</span><span class="small">${esc(t(m.role))} · ${m.language === "en" ? "English" : "Español"} · ${esc(m.email)}${m.sees_money || ["owner", "admin", "lead"].includes(m.role) ? "" : " · no $"}</span>${m.status === "invited" && m.invited_at ? `<span class="small">${L() === "en" ? "Invite emailed" : "Invitación enviada"} ${esc(fWhen(m.invited_at))}</span>` : ""}</div>
         ${m.role === "owner" ? `<span class="chip c-ok">${t("owner")}</span>` : `<span class="chip ${m.status === "active" ? "c-ok" : exp ? "c-err" : "c-warn"}">${exp ? (L() === "en" ? "Expired" : "Vencido") : t(m.status)}</span>
         ${m.status !== "active" ? `<button class="btn small ghost" data-act="resend" data-email="${esc(m.email)}">${t("resend")}</button>` : ""}<button class="btn small ghost" data-act="edit-person" data-email="${esc(m.email)}" aria-label="${esc(m.name)}">…</button>`}</div>`;
     }).join("");
@@ -1028,6 +1049,13 @@
     const a = val(m, "vFrom"), b = val(m, "vTo"), u = val(m, "vUntil"), en = L() === "en";
     if (a && b && b < a) throw new Error(en ? "The arrival window ends before it starts. Check the times." : "La hora de llegada termina antes de empezar.");
     if (a && u && u <= a) throw new Error(en ? "Work ends before the crew arrives. Check 'Work ends at'." : "El trabajo termina antes de llegar. Revisa la hora.");
+    const mins = (x) => { const [h, mm] = x.split(":").map(Number); return h * 60 + (mm || 0); };
+    if (a && b && mins(b) - mins(a) > 120 && m.dataset.wideOk !== a + b) {
+      m.dataset.wideOk = a + b;
+      const hrs = Math.round((mins(b) - mins(a)) / 30) / 2;
+      const box = m.querySelector("#vTo"); if (box) box.style.borderColor = "var(--warn)";
+      throw new Error(en ? `Arrival window is ${hrs} hours. Usually it's 1–2. Tap again to keep it.` : `La ventana de llegada es de ${hrs} horas. Normalmente es 1–2. Toca otra vez para dejarla.`);
+    }
   }
   function modalEditVisit(v) {
     const cur = curVersion(v);
@@ -1132,7 +1160,7 @@
       <button class="btn primary" id="save">${t("save")}</button>
       ${isOwner() ? `<button class="btn ghost" id="people">${ic("people", 20)} ${t("people")}</button>` : ""}
       <button class="btn ghost" id="push">${L() === "en" ? "Turn on alerts on this phone" : "Activar avisos en este teléfono"}</button>
-      <div class="small">${esc(S.email)} · ${esc(t(S.role))}</div><button class="btn ghost" id="out" style="color:var(--err);border-color:var(--err)">${t("sign_out")}</button>`, (m) => {
+      <div class="small">${esc(S.email)} · ${esc(t(S.role))}</div><div class="small" id="appVer">${L() === "en" ? "App version: checking…" : "Versión: revisando…"}</div><button class="btn ghost" id="out" style="color:var(--err);border-color:var(--err)">${t("sign_out")}</button>`, (m) => {
       let lang = L();
       m.querySelectorAll("[data-l]").forEach((b) => (b.onclick = () => { lang = b.dataset.l; m.querySelectorAll("[data-l]").forEach((x) => x.setAttribute("aria-pressed", x === b)); modalDirty = true; }));
       m.querySelector("#save").onclick = (e) => saving(e.target, async () => {
@@ -1142,6 +1170,10 @@
       });
       const pp = m.querySelector("#people"); if (pp) pp.onclick = () => { closeModal(true); go("people"); };
       m.querySelector("#push").onclick = () => enablePush();
+      fetch("/api/version", { cache: "no-store" }).then((r) => r.json()).then((v) => {
+        const el = m.querySelector("#appVer"); if (!el) return;
+        el.textContent = (L() === "en" ? "App updated " : "App actualizada ") + (v.timestamp ? fWhen(v.timestamp) : "—") + (v.id ? " · " + String(v.id).slice(0, 8) : "");
+      }).catch(() => { const el = m.querySelector("#appVer"); if (el) el.textContent = ""; });
       m.querySelector("#out").onclick = async () => { if (OUT.length && !confirm(L() === "en" ? "Some messages haven't sent yet. Sign out anyway?" : "Hay mensajes sin enviar. ¿Salir de todos modos?")) return; await sb.auth.signOut(); localStorage.clear(); location.reload(); };
     });
   }
@@ -1459,22 +1491,46 @@
       }
       case "plang": S.inviteLang = el.dataset.l; el.parentElement.querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", x === el)); break;
       case "invite": {
-        const name = document.getElementById("pName").value.trim(), email = document.getElementById("pEmail").value.trim().toLowerCase();
-        const lang = S.inviteLang || "en";
-        if (!/.+@.+\..+/.test(email)) { toast(L() === "en" ? "Enter a valid email." : "Correo no válido."); break; }
-        el.disabled = true; el.textContent = "…";
-        try { await api("people", { action: "invite", project_id: S.project.id, name, email, role: document.getElementById("pRole").value, language: lang, sees_money: document.getElementById("pMoney").checked }); toast("✓ " + t("invite")); ["pName", "pEmail"].forEach((i) => { const f = document.getElementById(i); if (f) f.value = ""; }); S.inviteLang = "en"; await loadAll(); }
-        catch (e) { toast(e.message || t("not_saved")); el.disabled = false; el.textContent = t("invite"); }
+        const name = document.getElementById("pName").value.trim();
+        let email = document.getElementById("pEmail").value.trim().toLowerCase();
+        const lang = S.inviteLang || "en", role = document.getElementById("pRole").value, money = document.getElementById("pMoney").checked, en = L() === "en";
+        if (!/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(email)) { toast(en ? "Enter a valid email." : "Correo no válido."); break; }
+        if (S.D.members.some((x) => x.email === email)) { toast(en ? "That email is already on the list." : "Ese correo ya está en la lista."); break; }
+        const sug = emailSuggest(email);
+        const body = () => `<div class="card" style="gap:6px"><span class="ttl">${esc(name || email)}</span><span>${esc(t(role))} · ${lang === "en" ? "English" : "Español"}${money ? "" : " · no $"}</span><span style="font-size:17px;font-weight:600;word-break:break-all" id="cEmail">${esc(email)}</span></div>
+          ${sug ? `<div class="card" style="background:var(--warnbg);border-color:var(--warn);gap:8px" id="cSug"><b style="color:var(--warn)">! ${en ? "Did you mean" : "¿Quisiste decir"} ${esc(sug)}?</b><button class="btn ghost" id="useSug">${en ? "Use" : "Usar"} ${esc(sug)}</button></div>` : ""}
+          <div class="small">${en ? "Check the email letter by letter. The invite only reaches a correct address." : "Revisa el correo letra por letra."}</div>
+          <button class="btn primary" id="cSend">${en ? "Send invite" : "Enviar invitación"}</button>`;
+        openModal(en ? "Check before sending" : "Revisa antes de enviar", body(), (m) => {
+          const us = m.querySelector("#useSug");
+          if (us) us.onclick = () => { email = sug; document.getElementById("pEmail").value = sug; m.querySelector("#cEmail").textContent = sug; m.querySelector("#cSug").remove(); };
+          m.querySelector("#cSend").onclick = (e) => saving(e.target, async () => {
+            if (S.D.members.some((x) => x.email === email)) throw new Error(en ? "That email is already on the list." : "Ese correo ya está en la lista.");
+            const r = await api("people", { action: "invite", project_id: S.project.id, name, email, role, language: lang, sees_money: money });
+            if (r.emailed === false) toast(r.message || "Email not sent");
+            ["pName", "pEmail"].forEach((i) => { const f = document.getElementById(i); if (f) f.value = ""; }); S.inviteLang = "en";
+          });
+        });
         break;
       }
       case "resend": try { await api("people", { action: "resend", project_id: S.project.id, email: el.dataset.email }); toast("✓ " + t("resend")); loadAll(); } catch (e) { toast(e.message || t("not_saved")); } break;
       case "edit-person": {
         const p = S.D.members.find((x) => x.email === el.dataset.email); if (!p) break;
-        openModal(p.name || p.email, `<label class="f">${t("role")}<select class="in" id="eRole">${["decision", "lead", "admin", "viewer"].map((r) => `<option value="${r}" ${p.role === r ? "selected" : ""}>${esc(t(r))}</option>`).join("")}</select></label>
+        const canFix = p.status !== "active";
+        openModal(p.name || p.email, `${canFix ? `<label class="f">${t("email")}<input class="in" id="eEmail" type="email" value="${esc(p.email)}" autocomplete="off"></label><div class="small">${L() === "en" ? "Fix a typo here. Saving sends a new invite to the corrected address." : "Corrige el correo aquí. Al guardar se manda otra invitación."}</div>` : ""}<label class="f">${t("role")}<select class="in" id="eRole">${["decision", "lead", "admin", "viewer"].map((r) => `<option value="${r}" ${p.role === r ? "selected" : ""}>${esc(t(r))}</option>`).join("")}</select></label>
           <label class="check">${t("sees_money")}<input type="checkbox" id="eMoney" ${p.sees_money ? "checked" : ""}></label>
           <button class="btn primary" id="save">${t("save")}</button><button class="btn ghost" id="rm" style="color:var(--err);border-color:var(--err)">${t("remove")}</button>
           <div class="small">${L() === "en" ? "Removing ends access right away. Their messages and approvals stay on record." : "Quitar termina el acceso de inmediato. Sus mensajes quedan guardados."}</div>`, (m) => {
-          m.querySelector("#save").onclick = (e) => saving(e.target, () => api("people", { action: "update", project_id: S.project.id, email: p.email, role: val(m, "eRole"), sees_money: m.querySelector("#eMoney").checked }));
+          m.querySelector("#save").onclick = (e) => saving(e.target, async () => {
+            const ne = canFix ? val(m, "eEmail").trim().toLowerCase() : p.email;
+            if (ne !== p.email) {
+              if (!/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(ne)) throw new Error(L() === "en" ? "That email doesn't look right." : "Correo no válido.");
+              const sg = emailSuggest(ne);
+              if (sg && m.dataset.sugOk !== ne) { m.dataset.sugOk = ne; throw new Error((L() === "en" ? "Did you mean " : "¿Quisiste decir ") + sg + "? " + (L() === "en" ? "Tap Save again to keep it." : "Toca Guardar otra vez.")); }
+              await api("people", { action: "change_email", project_id: S.project.id, email: p.email, new_email: ne });
+            }
+            await api("people", { action: "update", project_id: S.project.id, email: ne, role: val(m, "eRole"), sees_money: m.querySelector("#eMoney").checked });
+          });
           m.querySelector("#rm").onclick = (e) => saving(e.target, () => api("people", { action: "remove", project_id: S.project.id, email: p.email }));
         });
         break;
