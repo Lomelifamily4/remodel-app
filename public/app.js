@@ -237,6 +237,7 @@
       selVersions: q("selection_versions", "*", (x) => x.order("version")),
       punch: q("punch_items", "*", (x) => x.is("archived_at", null).order("created_at")),
       roomItems: q("room_items", "*", (x) => x.is("archived_at", null).order("created_at")),
+      recTr: q("record_translations", "kind,record_id,en,es,original"),
     };
     if (["owner", "admin", "lead"].includes(S.role)) tasks.costs = q("costs", "*", (x) => x.is("archived_at", null).order("spent_on", { ascending: false }));
     if (S.seesMoney) Object.assign(tasks, {
@@ -558,7 +559,7 @@
     const acc = accessState(row);
     const prev = S.D.versions.filter((x) => x.visit_id === v.id && x.version < v.current_version).slice(-1)[0];
     const banner = row.cur.version > 1 ? `<section class="card" style="background:var(--warnbg);border-color:var(--warnbg)"><b style="color:var(--warn)">${t("updated_by")} ${esc(first(row.cur.created_by))} · ${esc(fAgo(row.cur.created_at))}${row.cur.agreed_by_phone ? " · " + t("by_phone") : ""}</b>
-      <span style="color:var(--warn);font-size:13px">${esc(row.cur.change_note || "")}${prev ? ` (${L() === "en" ? "was" : "antes"} ${esc(fDate(prev.visit_date))} ${esc(fWin(prev.arrive_from, prev.arrive_to))})` : ""}</span></section>` : "";
+      <span style="color:var(--warn);font-size:13px">${esc(recText("visit_version", row.cur.id, "change_note", row.cur.change_note))}${prev ? ` (${L() === "en" ? "was" : "antes"} ${esc(fDate(prev.visit_date))} ${esc(fWin(prev.arrive_from, prev.arrive_to))})` : ""}</span></section>` : "";
     const crewTxt = { scheduled: t("crew_scheduled"), on_the_way: t("on_the_way"), late: t("running_late") + (v.eta ? " · " + v.eta : ""), arrived: t("arrived"), done: t("done_today"), canceled: L() === "en" ? "Canceled" : "Cancelado" }[v.crew_status];
     const accTxt = acc.state === "na" ? (L() === "en" ? "Not needed" : "No se necesita") : acc.state === "needed" ? "! " + t("access_needed") : acc.state === "confirmed" ? "✓ " + first(acc.by) : "↻ " + first(acc.by) + ": " + (acc.r.suggested_date ? fDate(acc.r.suggested_date) + " " : "") + fWin(acc.r.suggested_from, acc.r.suggested_to);
     const thread = S.D.threads.find((x) => x.kind === "visit" && x.ref_id === v.id);
@@ -571,7 +572,7 @@
         <div class="grid2"><div class="chip ${v.crew_status === "late" ? "c-warn" : v.crew_status === "canceled" ? "c-err" : "c-ok"}" style="flex-direction:column;align-items:flex-start;border-radius:10px;padding:10px;white-space:normal"><span style="font-size:11px">${t("crew")}</span><span style="font-size:14px">${esc(crewTxt)}</span></div>
         <div class="chip ${acc.state === "confirmed" ? "c-ok" : acc.state === "na" ? "c-mute" : "c-warn"}" style="flex-direction:column;align-items:flex-start;border-radius:10px;padding:10px;white-space:normal"><span style="font-size:11px">${t("access")}</span><span style="font-size:14px">${esc(accTxt)}</span></div></div>${history}</section>
       <section class="card"><h2>${t("rooms_affected")}</h2><div class="list">${row.cur.room_ids.map((id) => `<div class="item"><div class="grow">${esc(roomName(id))}</div></div>`).join("") || `<div class="empty">—</div>`}</div>
-        ${row.cur.prep ? `<div class="muted" style="color:var(--ink)"><b>${t("prep")}:</b> ${esc(row.cur.prep)}</div>` : ""}
+        ${row.cur.prep ? `<div class="muted" style="color:var(--ink)"><b>${t("prep")}:</b> ${esc(recText("visit_version", row.cur.id, "prep", row.cur.prep))}</div>${seeOrig([[recText("visit_version", row.cur.id, "prep", row.cur.prep), row.cur.prep], [recText("visit_version", row.cur.id, "change_note", row.cur.change_note), row.cur.change_note]])}` : ""}
         ${row.cur.shutoff ? `<div class="chip c-warn">${row.cur.shutoff === "water" ? t("water") : t("power")} ${L() === "en" ? "off during work hours" : "cortada durante el trabajo"}</div>` : ""}</section>
       ${canDecide() && !isTeam() && acc.state !== "na" && acc.state !== "confirmed" ? `<div style="display:flex;flex-direction:column;gap:8px">
         <button class="btn primary" data-act="confirm" data-id="${v.id}" data-ver="${v.current_version}">${t("confirm_for")} ${esc(fWin(row.cur.arrive_from, row.cur.arrive_to))}</button>
@@ -697,6 +698,16 @@
         const ph = [...(m.querySelector("#pPh").files || [])]; if (ph.length) await uploadPhotos(ph, "punch", r.data.id); });
     });
   }
+  // Ramon's visit notes and change orders in the reader's language (original kept and one tap away).
+  function recText(kind, id, f, orig) {
+    orig = orig || "";
+    const r = (S.D.recTr || []).find((x) => x.kind === kind && x.record_id === id);
+    const mine = r && r[L() === "en" ? "en" : "es"] && r[L() === "en" ? "en" : "es"][f];
+    if (!orig || !mine || !r.original || r.original[f] !== orig || mine.trim().toLowerCase() === orig.trim().toLowerCase()) return orig;
+    return mine;
+  }
+  const seeOrig = (pairs) => { const diff = pairs.filter(([shown, orig]) => orig && shown !== orig); return diff.length ? `<details class="small"><summary>${L() === "en" ? "Translated · see original" : "Traducido · ver original"}</summary><div style="white-space:pre-wrap;margin-top:6px">${esc(diff.map((p) => p[1]).join("\n\n"))}</div></details>` : ""; };
+  async function translateNow(body) { try { await Promise.race([api("translate", body), new Promise((r) => setTimeout(r, 12000))]); } catch (e) {} }
   function itemText(x, f) {
     const orig = x[f] || "", tr = x.translations, mine = tr && tr[L()] && tr[L()][f];
     if (!orig || !mine || !tr.of || tr.of[f] !== orig || mine.trim().toLowerCase() === orig.trim().toLowerCase()) return orig;
@@ -847,9 +858,10 @@
     const cv = S.D.changeVersions.filter((x) => x.change_id === ch.id && x.version === ch.current_version)[0];
     const ap = S.D.approvals.filter((a) => a.record_kind === "change" && a.record_id === ch.id && a.version === ch.current_version).slice(-1)[0];
     return `<div class="card" style="border:2px solid var(--primary);padding:12px;gap:6px;box-shadow:none"><span style="font-size:12px;font-weight:700;color:var(--primary)">${L() === "en" ? "CHANGE" : "CAMBIO"} #${ch.number} · ${ap ? (ap.decision === "approved" ? "✓ " + (L() === "en" ? "APPROVED" : "APROBADO") : "✕") : (L() === "en" ? "NEEDS APPROVAL" : "FALTA APROBAR")}</span>
-      <b>${esc(ch.title)}</b><span class="small">${cv ? changeImpact(cv) : ""}</span>
-      ${cv ? `<span class="small" style="color:var(--ink)">${esc(cv.scope)}</span>` : ""}
-      ${ap ? `<span class="small">${esc(nameOf(ap.email))} · ${esc(fAgo(ap.created_at))}</span>` : canDecide() && !isTeam() && cv && cv.price_cents != null ? `<div class="row"><button class="btn small primary" data-act="approve-change" data-id="${ch.id}" data-ver="${ch.current_version}">${t("approve")}</button><button class="btn small ghost" data-act="reply-to" data-id="${m.id}">${t("ask_question")}</button></div>` : ""}</div>`;
+      <b>${esc(cv ? recText("change_version", cv.id, "title", ch.title) : ch.title)}</b><span class="small">${cv ? changeImpact(cv) : ""}</span>
+      ${cv ? `<span class="small" style="color:var(--ink)">${esc(recText("change_version", cv.id, "scope", cv.scope))}</span>${seeOrig([[recText("change_version", cv.id, "title", ch.title), ch.title], [recText("change_version", cv.id, "scope", cv.scope), cv.scope]])}` : ""}
+      ${!ap && cv && (cv.price_cents == null || cv.days_impact == null) ? `<span class="small" style="color:var(--warn);font-weight:600">${L() === "en" ? "Ramon is still pricing this. You can approve once the price and timing are filled in." : "Falta poner precio y tiempo antes de que lo puedan aprobar."}</span>` : ""}
+      ${ap ? `<span class="small">${esc(nameOf(ap.email))} · ${esc(fAgo(ap.created_at))}</span>` : canDecide() && !isTeam() && cv && cv.price_cents != null && cv.days_impact != null ? `<div class="row"><button class="btn small primary" data-act="approve-change" data-id="${ch.id}" data-ver="${ch.current_version}">${t("approve")}</button><button class="btn small ghost" data-act="reply-to" data-id="${m.id}">${t("ask_question")}</button></div>` : ""}</div>`;
   }
   function composeBar() {
     const draft = LS.get("ra-draft-" + S.chatThread, "");
@@ -950,7 +962,7 @@
           <div style="text-align:right;font-size:12px"><b>${esc(S.project.branding_business || "Ramon Rodriguez")}</b><br>${esc(t("lead"))}</div></div>
         <p class="small" style="margin:8px 0 12px">${en ? "Snapshot generated" : "Generado"} ${esc(stamp)}. ${en ? "Times can change: the live schedule in the app is always current." : "Los horarios pueden cambiar: la agenda en la app siempre está al día."}</p>
         <table class="pt"><thead><tr><th>${t("date")}</th><th>${en ? "Work" : "Trabajo"}</th><th>${en ? "Arrival" : "Llegada"}</th><th>${en ? "Until" : "Hasta"}</th><th>${t("rooms")}</th><th>${t("prep")}</th><th>${t("access")}</th></tr></thead>
-        <tbody>${rows.map((r) => `<tr><td>${esc(fDate(r.cur.visit_date))}</td><td>${esc(actLabel(r.act))}${r.act && r.act.done_by && r.act.done_by !== "crew" ? `<br><span class="small">${esc(r.act.done_by)}</span>` : ""}</td><td>${esc(fWin(r.cur.arrive_from, r.cur.arrive_to))}</td><td>${esc(fTime(r.cur.work_until))}</td><td>${esc(roomsText(r.cur.room_ids))}</td><td>${esc(r.cur.prep || "")}${r.cur.shutoff ? `<br><b>${r.cur.shutoff === "water" ? t("water") : t("power")} ${en ? "off" : "cortada"}</b>` : ""}</td><td>${esc(accTxt(r))}</td></tr>`).join("") || `<tr><td colspan="7">${esc(t("none_scheduled"))}</td></tr>`}</tbody></table>
+        <tbody>${rows.map((r) => `<tr><td>${esc(fDate(r.cur.visit_date))}</td><td>${esc(actLabel(r.act))}${r.act && r.act.done_by && r.act.done_by !== "crew" ? `<br><span class="small">${esc(r.act.done_by)}</span>` : ""}</td><td>${esc(fWin(r.cur.arrive_from, r.cur.arrive_to))}</td><td>${esc(fTime(r.cur.work_until))}</td><td>${esc(roomsText(r.cur.room_ids))}</td><td>${esc(recText("visit_version", r.cur.id, "prep", r.cur.prep))}${r.cur.shutoff ? `<br><b>${r.cur.shutoff === "water" ? t("water") : t("power")} ${en ? "off" : "cortada"}</b>` : ""}</td><td>${esc(accTxt(r))}</td></tr>`).join("") || `<tr><td colspan="7">${esc(t("none_scheduled"))}</td></tr>`}</tbody></table>
         ${S.D.blocks.filter((b) => b.ends_on >= start && b.starts_on <= end).length ? `<h2 style="font-size:14px;margin:14px 0 6px">${en ? "Household unavailable" : "Familia no disponible"}</h2><ul style="margin:0;padding-left:18px;font-size:13px">${S.D.blocks.filter((b) => b.ends_on >= start && b.starts_on <= end).map((b) => `<li>${esc(fDate(b.starts_on))}${b.ends_on !== b.starts_on ? " – " + esc(fDate(b.ends_on)) : ""}: ${esc(b.room_id ? roomName(b.room_id) : t("whole_house"))}${b.reason ? " · " + esc(b.reason) : ""}</li>`).join("")}</ul>` : ""}
       </div></div>`;
   }
@@ -966,7 +978,7 @@
       else if (m.kind === "photo" || m.kind === "video") add(m.created_at, `${first(m.author_email)} ${en ? "posted" : "subió"} ${(m.attachment_ids || []).length} ${m.kind === "video" ? "video" : (en ? "photo(s)" : "foto(s)")}${m.body ? ": " + msgText(m) : ""}`);
       else if (m.kind === "approval") add(m.created_at, `${en ? "Change sent for approval" : "Cambio enviado para aprobar"}: ${m.body || ""}`);
     });
-    S.D.versions.filter((v) => v.version > 1).forEach((v) => { const vis = S.D.visits.find((x) => x.id === v.visit_id); const a = vis && S.D.activities.find((x) => x.id === vis.activity_id); add(v.created_at, `${first(v.created_by)} ${en ? "changed" : "cambió"} ${actLabel(a)} → ${fDate(v.visit_date)} ${fWin(v.arrive_from, v.arrive_to)}${v.change_note ? " (" + v.change_note + ")" : ""}${v.agreed_by_phone ? " · " + t("by_phone") : ""}`); });
+    S.D.versions.filter((v) => v.version > 1).forEach((v) => { const vis = S.D.visits.find((x) => x.id === v.visit_id); const a = vis && S.D.activities.find((x) => x.id === vis.activity_id); add(v.created_at, `${first(v.created_by)} ${en ? "changed" : "cambió"} ${actLabel(a)} → ${fDate(v.visit_date)} ${fWin(v.arrive_from, v.arrive_to)}${v.change_note ? " (" + recText("visit_version", v.id, "change_note", v.change_note) + ")" : ""}${v.agreed_by_phone ? " · " + t("by_phone") : ""}`); });
     S.D.responses.forEach((r) => add(r.created_at, `${first(r.email)} ${r.response === "confirmed" ? (en ? "confirmed access" : "confirmó acceso") : (en ? "suggested another time" : "sugirió otra hora")}`));
     S.D.approvals.forEach((a) => add(a.created_at, `${first(a.email)} ${a.decision === "approved" ? (en ? "approved" : "aprobó") : (en ? "declined" : "rechazó")}: ${a.summary}`));
     S.D.payments.forEach((p) => { if (p.sent_at) add(p.sent_at, `${first(p.sent_by)} ${en ? "marked a payment sent" : "marcó un pago enviado"} (${fMoney(p.sent_amount_cents)})`); if (p.received_at) add(p.received_at, `${first(p.received_by)} ${en ? "marked a payment received" : "marcó un pago recibido"} (${fMoney(p.received_amount_cents)})`); });
@@ -1177,6 +1189,7 @@
           const vr = await sb.from("visits").insert({ project_id: S.project.id, activity_id: r.data.id }).select().single(); if (vr.error) throw vr.error;
           const p = await sb.rpc("publish_visit_version", { p_visit: vr.data.id, p_date: d, p_from: val(m, "vFrom") || null, p_to: val(m, "vTo") || null, p_until: val(m, "vUntil") || null, p_rooms: row.room_ids, p_prep: val(m, "vPrep") || null, p_shutoff: val(m, "vShut") || null, p_needs_access: m.querySelector("#vAccess").checked, p_note: null, p_by_phone: false });
           if (p.error) throw p.error;
+          if (val(m, "vPrep")) await translateNow({ visit_id: vr.data.id, version: p.data });
         }
         notify("schedule_new", r.data.id);
       });
@@ -1217,8 +1230,9 @@
         checkTimes(m);
         const p = await sb.rpc("publish_visit_version", { p_visit: v.id, p_date: val(m, "vDate"), p_from: val(m, "vFrom") || null, p_to: val(m, "vTo") || null, p_until: val(m, "vUntil") || null, p_rooms: pickedRooms(m), p_prep: val(m, "vPrep") || null, p_shutoff: val(m, "vShut") || null, p_needs_access: m.querySelector("#vAccess").checked, p_note: val(m, "vNote") || null, p_by_phone: m.querySelector("#vPhone").checked });
         if (p.error) throw p.error;
+        await translateNow({ visit_id: v.id, version: p.data });
         const th = await threadFor("visit", v.id);
-        if (th) await sb.from("messages").insert({ project_id: S.project.id, thread_id: th.id, kind: "system", body: `${nameOf(S.email)}: ${val(m, "vNote") || (L() === "en" ? "Visit updated" : "Visita actualizada")} → ${fDate(val(m, "vDate"))} ${fWin(val(m, "vFrom"), val(m, "vTo"))}`, lang: L(), client_id: uid() });
+        if (th) { const sm = await sb.from("messages").insert({ project_id: S.project.id, thread_id: th.id, kind: "system", body: `${nameOf(S.email)}: ${val(m, "vNote") || (L() === "en" ? "Visit updated" : "Visita actualizada")} → ${fDate(val(m, "vDate"))} ${fWin(val(m, "vFrom"), val(m, "vTo"))}`, lang: L(), client_id: uid() }).select().single(); if (sm.data && val(m, "vNote")) api("translate", { message_id: sm.data.id }).catch(() => {}); }
         notify("visit_changed", v.id);
       });
       m.querySelector("#cancelVisit").onclick = (e) => saving(e.target, async () => {
@@ -1400,7 +1414,8 @@
         const n = (S.D.changes.reduce((x, c) => Math.max(x, c.number), 0) || 0) + 1;
         const c = await sb.from("changes").insert({ project_id: S.project.id, number: n, title: val(m, "cTitle") || "Change " + n, current_version: 1, status: "sent" }).select().single(); if (c.error) throw c.error;
         const pr = val(m, "cPrice"), dy = val(m, "cDays");
-        const cv = await sb.from("change_versions").insert({ change_id: c.data.id, project_id: S.project.id, version: 1, scope: val(m, "cScope") || val(m, "cTitle"), price_cents: pr === "" ? null : toCents(pr), days_impact: dy === "" ? null : Number(dy), room_ids: pickedRooms(m) }); if (cv.error) throw cv.error;
+        const cv = await sb.from("change_versions").insert({ change_id: c.data.id, project_id: S.project.id, version: 1, scope: val(m, "cScope") || val(m, "cTitle"), price_cents: pr === "" ? null : toCents(pr), days_impact: dy === "" ? null : Number(dy), room_ids: pickedRooms(m) }).select().single(); if (cv.error) throw cv.error;
+        await translateNow({ change_version_id: cv.data.id });
         const th = fromMsg ? S.D.threads.find((x) => x.id === fromMsg.thread_id) : await threadFor("general");
         const mr = await sb.from("messages").insert({ project_id: S.project.id, thread_id: th.id, kind: "approval", body: val(m, "cTitle"), lang: L(), meta: { change_id: c.data.id }, client_id: uid() }).select().single();
         if (mr.error) throw mr.error;
@@ -1411,8 +1426,11 @@
   async function approveChange(id, ver) {
     const ch = S.D.changes.find((c) => c.id === id); const cv = S.D.changeVersions.find((x) => x.change_id === id && x.version === Number(ver));
     if (!ch || !cv) return;
-    const summary = `Change #${ch.number} v${ver}: ${ch.title} · ${cv.price_cents == null ? "price pending" : "+" + fMoney(cv.price_cents)} · ${cv.days_impact == null ? "timing pending" : (cv.days_impact || 0) + " days"} · ${cv.scope}`;
-    openModal(t("approve"), `<div class="card"><b>${esc(ch.title)}</b><span class="muted">${esc(summary)}</span></div><div class="small">${t("decision_note")}</div><button class="btn primary" id="save">${t("approve")}</button>`, (m) => {
+    if (cv.price_cents == null || cv.days_impact == null) { toast(L() === "en" ? "Ramon is still pricing this." : "Falta precio y tiempo."); return; }
+    const tTitle = recText("change_version", cv.id, "title", ch.title), tScope = recText("change_version", cv.id, "scope", cv.scope);
+    const orig = tTitle !== ch.title || tScope !== cv.scope ? ` [Original: ${ch.title} · ${cv.scope}]` : "";
+    const summary = `Change #${ch.number} v${ver}: ${tTitle} · +${fMoney(cv.price_cents)} · ${cv.days_impact || 0} days · ${tScope}${orig}`;
+    openModal(t("approve"), `<div class="card"><b>${esc(tTitle)}</b><span class="muted">${esc(summary)}</span></div><div class="small">${t("decision_note")}</div><button class="btn primary" id="save">${t("approve")}</button>`, (m) => {
       m.querySelector("#save").onclick = (e) => saving(e.target, async () => {
         const r = await sb.rpc("approve_record", { p_kind: "change", p_record: id, p_version: Number(ver), p_decision: "approved", p_summary: summary, p_device: navigator.userAgent.slice(0, 180) });
         if (r.error) throw r.error; notify("change_approved", id);

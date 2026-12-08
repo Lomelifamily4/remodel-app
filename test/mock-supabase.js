@@ -26,7 +26,7 @@
     visits: [{ id: V1, project_id: P, activity_id: A1, current_version: 2, crew_status: "scheduled" }, { id: V2, project_id: P, activity_id: A2, current_version: 1, crew_status: "scheduled" }],
     visit_versions: [
       { id: id(), visit_id: V1, project_id: P, version: 1, visit_date: d(0), arrive_from: "07:00", arrive_to: "08:00", work_until: "18:00", room_ids: [R1], prep: "Clear furniture", needs_access: true, created_by: "ramon@x.com", created_at: new Date().toISOString() },
-      { id: "vv2", visit_id: V1, project_id: P, version: 2, visit_date: d(1), arrive_from: "09:00", arrive_to: "10:00", work_until: "18:00", room_ids: [R1], prep: "Clear furniture", needs_access: true, change_note: "Arrival moved to 9", created_by: "ramon@x.com", created_at: new Date().toISOString() },
+      { id: "vv2", visit_id: V1, project_id: P, version: 2, visit_date: d(1), arrive_from: "09:00", arrive_to: "10:00", work_until: "18:00", room_ids: [R1], prep: "Favor de mover los muebles de la sala", needs_access: true, change_note: "La llegada cambió a las 9", created_by: "ramon@x.com", created_at: new Date().toISOString() },
       { id: "vv3", visit_id: V2, project_id: P, version: 1, visit_date: d(1), arrive_from: "08:00", arrive_to: "09:00", work_until: "14:00", room_ids: [R2], shutoff: "water", needs_access: true, created_by: "ramon@x.com", created_at: new Date().toISOString() },
     ],
     access_responses: [{ id: id(), project_id: P, visit_id: V1, version_id: "vv2", email: "annabel@x.com", response: "confirmed", created_at: new Date().toISOString() }],
@@ -43,8 +43,11 @@
     contract: [{ project_id: P, total_cents: 2500000 }],
     payment_schedule: [{ id: PS1, project_id: P, n: 1, label: "Deposit", amount_cents: 100000, approved_at: new Date().toISOString() }, { id: PS2, project_id: P, n: 2, label: "After painting", amount_cents: 800000, approved_at: new Date().toISOString() }],
     payments: [{ id: PAY, project_id: P, schedule_id: PS1, amount_cents: 100000, status: "requested", created_at: new Date().toISOString() }],
-    approvals: [], changes: [{ id: CH, project_id: P, number: 1, title: "Replace cracked subfloor", current_version: 1, status: "sent" }],
-    change_versions: [{ id: id(), change_id: CH, project_id: P, version: 1, scope: "Replace one 4x8 subfloor sheet", price_cents: 45000, days_impact: 0 }],
+    approvals: [], changes: [{ id: CH, project_id: P, number: 1, title: "Llave y contacto", current_version: 1, status: "sent" }],
+    change_versions: [{ id: "cv1", change_id: CH, project_id: P, version: 1, scope: "Cambiar la llave del lavabo por una Moen y agregar un contacto GFCI", price_cents: 45000, days_impact: null }],
+    record_translations: [
+      { project_id: P, kind: "change_version", record_id: "cv1", en: { title: "Faucet and outlet", scope: "Swap the sink faucet for a Moen and add a GFCI outlet" }, es: { title: "Llave y contacto", scope: "Cambiar la llave del lavabo por una Moen y agregar un contacto GFCI" }, original: { title: "Llave y contacto", scope: "Cambiar la llave del lavabo por una Moen y agregar un contacto GFCI" } },
+      { project_id: P, kind: "visit_version", record_id: "vv2", en: { prep: "Please move the living room furniture", change_note: "Arrival changed to 9" }, es: { prep: "Favor de mover los muebles de la sala", change_note: "La llegada cambió a las 9" }, original: { prep: "Favor de mover los muebles de la sala", change_note: "La llegada cambió a las 9" } }],
     selections: [{ id: "sel1", project_id: P, room_id: R2, title: "Guest bath tile", need_by: d(4), lead_days: 3, current_version: 1, chosen_option: null, buyer: "lead" }],
     selection_versions: [{ id: "sv1", selection_id: "sel1", project_id: P, version: 1, options: [{ key: "a", name: "White subway", price_delta_cents: 0 }, { key: "b", name: "Zellige green", price_delta_cents: 42000, days_delta: 2, link: "https://example.com/tile" }] }],
     room_items: [{ id: "ri1", project_id: P, room_id: R2, title: "Replace the towel bar", notes: "The old one is loose.", translations: { en: { title: "Replace the towel bar", notes: "The old one is loose.", response: "" }, "es-MX-SON": { title: "Cambiar el toallero", notes: "El viejo está flojo.", response: "" }, of: { title: "Replace the towel bar", notes: "The old one is loose.", response: "" } }, status: "open", created_by: "annabel@x.com", created_at: new Date().toISOString() },
