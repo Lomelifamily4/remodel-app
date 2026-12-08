@@ -143,3 +143,17 @@ textarea.in{min-height:80px;resize:vertical}
 .login input{min-height:52px;border-radius:14px;border:2px solid #2E4556;background:#22374A;color:#fff;padding:0 16px;font-size:17px}
 .login .btn{min-height:52px}
 .login .err{color:#FFB4A8;min-height:20px;font-size:14px}
+
+/* schedule PDF */
+.print{background:var(--canvas);min-height:100dvh}
+.sheetp{background:#fff;max-width:900px;margin:0 auto 24px;padding:24px;border-radius:12px}
+table.pt{width:100%;border-collapse:collapse;font-size:12px}
+table.pt th{text-align:left;border-bottom:1px solid var(--ink);padding:6px 6px 6px 0;font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:var(--ink2)}
+table.pt td{border-bottom:1px solid var(--line2);padding:7px 6px 7px 0;vertical-align:top}
+@media print{
+  @page{margin:14mm}
+  body{background:#fff}
+  .noprint,#toast{display:none!important}
+  .print{background:#fff}
+  .sheetp{padding:0;border-radius:0;max-width:none}
+}

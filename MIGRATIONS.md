@@ -22,7 +22,8 @@
 2. Supabase Pro daily backups (7 days).
 3. Every file stored twice (R2 + Supabase).
 4. Approvals are chained with SHA-256 fingerprints (`prev_hash`, `hash`), so any later change would show.
-5. To add: hourly export of approvals, payments, messages and visit versions to R2, and a nightly full export (scheduled Worker). Monthly restore drill.
+5. Hourly backup of the key tables to R2 (`backups/hourly/<day>/<hour>.json`) and a full nightly backup at 2 AM Pacific (`backups/nightly/<day>.json`), run by the timer Worker in `workers/cron` through `/api/cron`. It emails ALERT_TO if approvals, payments, messages or visit versions ever shrink. Monthly restore drill: download last night's file from R2 and spot-check it.
+6. The same job copies any file still missing its Supabase copy.
 
 ## Release checklist
 1. Pull, change, run the local test (`test/run.sh`).

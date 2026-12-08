@@ -49,6 +49,8 @@ with sync_playwright() as p:
             pg.click("#modal [data-x]")
         if role == "owner":
             pg.goto("http://127.0.0.1:8799/#people"); pg.wait_for_timeout(500); shot("people")
+            pg.goto("http://127.0.0.1:8799/#print/schedule"); pg.wait_for_timeout(500); shot("print-schedule")
+            pg.goto("http://127.0.0.1:8799/#log"); pg.wait_for_timeout(500); shot("log")
         if role == "decision":
             pg.click("nav.tabs [data-tab=files]"); pg.wait_for_timeout(200)
             pg.click("[data-act=pay-sent]"); pg.wait_for_timeout(200); shot("pay-sent"); pg.click("#modal [data-x]")

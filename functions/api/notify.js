@@ -5,6 +5,7 @@
 // Quiet hours: non-urgent emails after 9 PM wait until 7 AM. Chat emails are grouped (one per 30 minutes per person).
 // Each call also sends any held emails that are now due.
 import { json, bearer, caller, db, sendEmail, emailHtml, isUuid, configured } from "../../lib/server.js";
+import { sendPush } from "../../lib/push.js";
 
 const TEAM = ["owner", "admin", "lead"];
 const T = {
@@ -127,7 +128,7 @@ export async function onRequestPost({ request, env, waitUntil }) {
   const appUrl = (env.APP_URL || new URL(request.url).origin) + "/" + (x.link || "");
   const quietNow = (() => { const h = localHour(tz); return h >= 21 || h < 7; })();
   const bucket = Math.floor(Date.now() / (30 * 60e3));
-  let queued = 0;
+  let queued = 0; const pushes = [];
   for (const m of to) {
     const lang = m.language === "es-MX-SON" ? "es-MX-SON" : "en";
     const lines = T[lang][event](Object.assign({}, x, { date: fmtDate(x.rawDate, lang), count: 1 }));
@@ -135,11 +136,22 @@ export async function onRequestPost({ request, env, waitUntil }) {
     const payload = { to: m.contact_email || m.email, subject, text: lines.join("\n") + "\n\n" + appUrl, html: emailHtml(lines, { url: appUrl, label: lang === "en" ? "Open in the app" : "Abrir en la app" }) };
     const hold = quietNow && m.quiet_hours !== false && !URGENT.has(event);
     const key = event === "message" ? `msg:${P}:${m.email}:${bucket}` : `${event}:${body.ref}:${m.email}:${x.rawDate || ""}:${Date.now() - (Date.now() % 60000)}`;
+    let fresh = false;
     try {
       await db(env, "POST", "outbox", [{ project_id: P, event, recipient: m.email, channel: "email", payload, dedupe_key: key, send_after: hold ? nextMorningISO(tz) : new Date().toISOString() }], { Prefer: "return=minimal" });
-      queued++;
-    } catch (e) { /* duplicate key: already queued in this window */ }
+      queued++; fresh = true;
+    } catch (e) { /* duplicate key: already sent in this window */ }
+    if (fresh && !hold && env.FILES) pushes.push({ email: m.email, msg: { title: project.name, body: lines.join(" "), url: "/" + (x.link || "") } });
   }
+  if (pushes.length) waitUntil((async () => {
+    for (const p of pushes) {
+      const subs = await db(env, "GET", `push_subscriptions?email=eq.${encodeURIComponent(p.email)}&archived_at=is.null&select=endpoint,keys`).catch(() => []);
+      for (const s of subs || []) {
+        const r = await sendPush(env, s, p.msg, { urgent: URGENT.has(event) });
+        if (r === "gone") await db(env, "PATCH", `push_subscriptions?endpoint=eq.${encodeURIComponent(s.endpoint)}`, { archived_at: new Date().toISOString() }, { Prefer: "return=minimal" }).catch(() => {});
+      }
+    }
+  })());
   waitUntil(flushDue(env, 20));
   return json({ ok: true, queued });
 }

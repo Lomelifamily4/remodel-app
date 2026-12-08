@@ -353,6 +353,8 @@
     else if (a === "room" && b) { S.tab = "rooms"; S.page = { type: "room", id: b }; }
     else if (["project", "schedule", "rooms", "files"].includes(a)) { S.tab = a; S.page = null; }
     else if (a === "people") { S.page = { type: "people" }; }
+    else if (a === "print" && b === "schedule") { S.page = { type: "print-schedule" }; }
+    else if (a === "log") { S.page = { type: "log" }; }
   }
   window.addEventListener("hashchange", () => { routeFromHash(); render(); window.scrollTo(0, 0); });
   const go = (hash) => { if (location.hash === "#" + hash) { routeFromHash(); render(); } else location.hash = hash; };
@@ -360,6 +362,7 @@
   /* ------------------------------------------------------------------ render */
   function render() {
     if (!S.project) return;
+    if (S.page && S.page.type === "print-schedule") { $app.innerHTML = printSchedule(); bind(); return; }
     const tabs = [["project", "home"], ["schedule", "cal"], ["rooms", "grid"], ["chat", "chat"], ["files", "file"]];
     const unread = unreadCount();
     let body = "";
@@ -367,6 +370,7 @@
       if (S.page && S.page.type === "visit") body = pageVisit();
       else if (S.page && S.page.type === "room") body = pageRoom();
       else if (S.page && S.page.type === "people") body = pagePeople();
+      else if (S.page && S.page.type === "log") body = pageLog();
       else body = ({ project: viewProject, schedule: viewSchedule, rooms: viewRooms, chat: viewChat, files: viewFiles }[S.tab] || viewProject)();
     } catch (e) { console.error(e); body = `<div class="card"><b>Something went wrong showing this screen.</b><span class="muted">${esc(e.message)}</span></div>`; }
     const sub = S.page ? "" : `<div class="sub">${esc(S.project.branding_business || "Ramon Rodriguez")} · ${esc(t("lead"))}</div>`;
@@ -386,6 +390,7 @@
     if (S.page.type === "visit") { const v = S.D.visits.find((x) => x.id === S.page.id); const a = v && S.D.activities.find((x) => x.id === v.activity_id); return actLabel(a); }
     if (S.page.type === "room") return roomName(S.page.id) || t("room");
     if (S.page.type === "people") return t("people");
+    if (S.page.type === "log") return L() === "en" ? "Daily log" : "Bitácora diaria";
     return "";
   }
 
@@ -497,7 +502,8 @@
           ${r.v.crew_status === "canceled" ? `<span class="chip c-err">✕</span>` : acc.state === "needed" ? `<span class="chip c-warn">! ${t("access")}</span>` : acc.state === "confirmed" ? `<span class="chip c-ok">✓</span>` : acc.state === "suggested" ? `<span class="chip c-warn">↻</span>` : ""}</button>`;
       }).join("")}</div></section>`).join("") : `<section class="card"><div class="empty">${t("none_scheduled")}</div></section>`;
     }
-    return toggle + nav + flagsCard(3) + content + (canDecide() ? `<button class="btn ghost" data-act="block">${t("add_unavailable")}</button>` : "");
+    return toggle + nav + flagsCard(3) + content + (canDecide() ? `<button class="btn ghost" data-act="block">${t("add_unavailable")}</button>` : "") +
+      `<button class="btn ghost" data-go="print/schedule">${L() === "en" ? "Export PDF (2-week schedule)" : "Exportar PDF (2 semanas)"}</button>`;
   }
 
   /* --------------------------- Visit page */
@@ -705,7 +711,8 @@
       if (aps.length) money += `<section class="card"><h2>${t("approvals")}</h2><div class="list">${aps.slice().reverse().map((a) => `<div class="item"><div class="grow"><span class="ttl">${esc(a.summary)}</span><span class="small">${a.decision === "approved" ? "✓" : "✕"} ${esc(nameOf(a.email))} · ${esc(fAgo(a.created_at))} · v${a.version ?? ""} · #${esc((a.hash || "").slice(0, 8))}</span></div></div>`).join("")}</div></section>`;
     }
     const docs = S.D.documents.map((d) => `<a class="item" href="${fileUrl(d.attachment_id)}" target="_blank" rel="noopener" style="text-decoration:none;color:inherit">${ic("file", 22)}<div class="grow"><span class="ttl">${esc(d.title)}</span><span class="small">${esc(d.kind)}${!d.published ? " · " + t("private_team") : ""}</span></div></a>`).join("");
-    return money + `<section class="card"><div class="rowh"><h2>${t("documents")}</h2>${isTeam() ? `<button class="btn small ghost" data-act="add-doc">${t("upload_doc")}</button>` : ""}</div><div class="list">${docs || `<div class="empty">—</div>`}</div></section>`;
+    const logBtn = isTeam() ? `<button class="btn ghost" data-go="log">${L() === "en" ? "Daily log" : "Bitácora diaria"}</button>` : "";
+    return money + logBtn + `<section class="card"><div class="rowh"><h2>${t("documents")}</h2>${isTeam() ? `<button class="btn small ghost" data-act="add-doc">${t("upload_doc")}</button>` : ""}</div><div class="list">${docs || `<div class="empty">—</div>`}</div></section>`;
   }
   function paymentCard(p) {
     const sch = S.D.schedule.find((x) => x.id === p.schedule_id) || {};
@@ -715,6 +722,46 @@
     return `<section class="card" style="border:2px solid ${p.status === "mismatch" ? "var(--err)" : "var(--warn)"}"><div class="rowh"><h2>${esc(sch.label || t("payments"))}</h2><span class="chip ${p.status === "mismatch" ? "c-err" : "c-warn"}">${esc(p.status === "mismatch" ? t("mismatch") : t(p.status))}</span></div>
       <div class="muted">${fMoney(p.amount_cents)} · ${L() === "en" ? "Pay" : "Pagar a"} ${esc(S.project.branding_business || "Ramon Rodriguez")} ${L() === "en" ? "by Zelle" : "por Zelle"}${p.sent_ref ? " · #" + esc(p.sent_ref) : ""}</div>
       <div class="chips">${steps.map(([k, on]) => `<span class="chip ${on ? "c-ok" : "c-mute"}">${on ? "✓ " : ""}${t(k)}</span>`).join("")}</div>${action}</section>`;
+  }
+
+  /* --------------------------- Schedule PDF: a dated snapshot of the next two weeks */
+  function printSchedule() {
+    const start = today(), end = addDays(start, 13);
+    const rows = visitRows().filter((r) => r.cur.visit_date >= start && r.cur.visit_date <= end).sort((a, b) => (a.cur.visit_date + (a.cur.arrive_from || "")).localeCompare(b.cur.visit_date + (b.cur.arrive_from || "")));
+    const stamp = new Date().toLocaleString(locale(), { dateStyle: "medium", timeStyle: "short" });
+    const en = L() === "en";
+    const accTxt = (r) => { const a = accessState(r); return r.v.crew_status === "canceled" ? (en ? "Canceled" : "Cancelado") : a.state === "na" ? "—" : a.state === "confirmed" ? "✓ " + first(a.by) : a.state === "suggested" ? "↻ " + first(a.by) : (en ? "! Needed" : "! Falta"); };
+    return `<div class="print">
+      <div class="noprint" style="display:flex;gap:8px;padding:12px;position:sticky;top:0;background:var(--canvas)"><button class="btn ghost small" data-act="back">${ic("back", 18, 2)} ${en ? "Back" : "Atrás"}</button><button class="btn primary small" data-act="print">${en ? "Save as PDF / Print" : "Guardar PDF / Imprimir"}</button></div>
+      <div class="sheetp">
+        <div style="display:flex;justify-content:space-between;align-items:flex-end;border-bottom:2px solid var(--ink);padding-bottom:10px">
+          <div><div style="width:28px;height:3px;background:var(--accent);margin-bottom:8px"></div><h1 style="font-size:22px">${esc(S.project.name)}</h1><div class="muted">${en ? "Two-week schedule" : "Agenda de dos semanas"} · ${esc(fDate(start, { month: "short", day: "numeric" }))} – ${esc(fDate(end, { month: "short", day: "numeric", year: "numeric" }))}</div></div>
+          <div style="text-align:right;font-size:12px"><b>${esc(S.project.branding_business || "Ramon Rodriguez")}</b><br>${esc(t("lead"))}</div></div>
+        <p class="small" style="margin:8px 0 12px">${en ? "Snapshot generated" : "Generado"} ${esc(stamp)}. ${en ? "Times can change: the live schedule in the app is always current." : "Los horarios pueden cambiar: la agenda en la app siempre está al día."}</p>
+        <table class="pt"><thead><tr><th>${t("date")}</th><th>${en ? "Work" : "Trabajo"}</th><th>${en ? "Arrival" : "Llegada"}</th><th>${en ? "Until" : "Hasta"}</th><th>${t("rooms")}</th><th>${t("prep")}</th><th>${t("access")}</th></tr></thead>
+        <tbody>${rows.map((r) => `<tr><td>${esc(fDate(r.cur.visit_date))}</td><td>${esc(actLabel(r.act))}${r.act && r.act.done_by && r.act.done_by !== "crew" ? `<br><span class="small">${esc(r.act.done_by)}</span>` : ""}</td><td>${esc(fWin(r.cur.arrive_from, r.cur.arrive_to))}</td><td>${esc(fTime(r.cur.work_until))}</td><td>${esc(roomsText(r.cur.room_ids))}</td><td>${esc(r.cur.prep || "")}${r.cur.shutoff ? `<br><b>${r.cur.shutoff === "water" ? t("water") : t("power")} ${en ? "off" : "cortada"}</b>` : ""}</td><td>${esc(accTxt(r))}</td></tr>`).join("") || `<tr><td colspan="7">${esc(t("none_scheduled"))}</td></tr>`}</tbody></table>
+        ${S.D.blocks.filter((b) => b.ends_on >= start && b.starts_on <= end).length ? `<h2 style="font-size:14px;margin:14px 0 6px">${en ? "Household unavailable" : "Familia no disponible"}</h2><ul style="margin:0;padding-left:18px;font-size:13px">${S.D.blocks.filter((b) => b.ends_on >= start && b.starts_on <= end).map((b) => `<li>${esc(fDate(b.starts_on))}${b.ends_on !== b.starts_on ? " – " + esc(fDate(b.ends_on)) : ""}: ${esc(b.room_id ? roomName(b.room_id) : t("whole_house"))}${b.reason ? " · " + esc(b.reason) : ""}</li>`).join("")}</ul>` : ""}
+      </div></div>`;
+  }
+
+  /* --------------------------- Daily log (project team): built from what already happened */
+  function pageLog() {
+    const en = L() === "en";
+    const days = {};
+    const add = (iso, line) => { const d = ymd(new Date(iso)); (days[d] = days[d] || []).push({ at: iso, line }); };
+    S.D.messages.forEach((m) => {
+      if (m.kind === "quick") add(m.created_at, `${first(m.author_email)}: ${msgText(m)}`);
+      else if (m.kind === "system") add(m.created_at, msgText(m));
+      else if (m.kind === "photo" || m.kind === "video") add(m.created_at, `${first(m.author_email)} ${en ? "posted" : "subió"} ${(m.attachment_ids || []).length} ${m.kind === "video" ? "video" : (en ? "photo(s)" : "foto(s)")}${m.body ? ": " + msgText(m) : ""}`);
+      else if (m.kind === "approval") add(m.created_at, `${en ? "Change sent for approval" : "Cambio enviado para aprobar"}: ${m.body || ""}`);
+    });
+    S.D.versions.filter((v) => v.version > 1).forEach((v) => { const vis = S.D.visits.find((x) => x.id === v.visit_id); const a = vis && S.D.activities.find((x) => x.id === vis.activity_id); add(v.created_at, `${first(v.created_by)} ${en ? "changed" : "cambió"} ${actLabel(a)} → ${fDate(v.visit_date)} ${fWin(v.arrive_from, v.arrive_to)}${v.change_note ? " (" + v.change_note + ")" : ""}${v.agreed_by_phone ? " · " + t("by_phone") : ""}`); });
+    S.D.responses.forEach((r) => add(r.created_at, `${first(r.email)} ${r.response === "confirmed" ? (en ? "confirmed access" : "confirmó acceso") : (en ? "suggested another time" : "sugirió otra hora")}`));
+    S.D.approvals.forEach((a) => add(a.created_at, `${first(a.email)} ${a.decision === "approved" ? (en ? "approved" : "aprobó") : (en ? "declined" : "rechazó")}: ${a.summary}`));
+    S.D.payments.forEach((p) => { if (p.sent_at) add(p.sent_at, `${first(p.sent_by)} ${en ? "marked a payment sent" : "marcó un pago enviado"} (${fMoney(p.sent_amount_cents)})`); if (p.received_at) add(p.received_at, `${first(p.received_by)} ${en ? "marked a payment received" : "marcó un pago recibido"} (${fMoney(p.received_amount_cents)})`); });
+    const keys = Object.keys(days).sort().reverse().slice(0, 30);
+    return `<div class="small">${en ? "Built automatically from the quick buttons, photos, schedule changes, confirmations, approvals and payments. Project team only." : "Se arma solo con los botones, fotos, cambios, confirmaciones, aprobaciones y pagos. Solo el equipo."}</div>` +
+      (keys.map((d) => `<section class="card"><h2>${esc(fDate(d, { weekday: "long", month: "short", day: "numeric" }))}</h2><div class="list">${days[d].sort((a, b) => a.at.localeCompare(b.at)).map((e) => `<div class="item" style="cursor:default"><span class="small" style="min-width:64px">${esc(new Date(e.at).toLocaleTimeString(locale(), { hour: "numeric", minute: "2-digit" }))}</span><div class="grow">${esc(e.line)}</div></div>`).join("")}</div></section>`).join("") || `<section class="card"><div class="empty">—</div></section>`);
   }
 
   /* --------------------------- People (owner) */
@@ -1180,7 +1227,9 @@
       if (!("serviceWorker" in navigator) || !("PushManager" in window)) { toast(/iPhone|iPad/.test(navigator.userAgent) ? (L() === "en" ? "On iPhone, add the app to your Home Screen first (Share → Add to Home Screen), then open it from there." : "En iPhone, primero agrégala a la pantalla de inicio.") : "Alerts aren't supported on this browser."); return; }
       const perm = await Notification.requestPermission(); if (perm !== "granted") { toast(L() === "en" ? "Alerts are off for this phone." : "Avisos apagados."); return; }
       const reg = await navigator.serviceWorker.ready;
-      const key = CFG.vapidPublicKey; if (!key) { toast(L() === "en" ? "Alerts will be available shortly. Email alerts are on." : "Pronto. Los avisos por correo están activos."); return; }
+      let key = CFG.vapidPublicKey;
+      if (!key) { const r = await fetch("/api/push-key", { headers: { Authorization: "Bearer " + (await token()) } }); const j = await r.json().catch(() => ({})); key = j.publicKey; }
+      if (!key) { toast(L() === "en" ? "Alerts will be available shortly. Email alerts are on." : "Pronto. Los avisos por correo están activos."); return; }
       const raw = atob(key.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((key.length + 3) % 4));
       const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: Uint8Array.from(raw, (c) => c.charCodeAt(0)) });
       const j = sub.toJSON();
@@ -1203,6 +1252,7 @@
     switch (a) {
       case "back": history.length > 1 ? history.back() : go(S.tab); break;
       case "settings": modalSettings(); break;
+      case "print": window.print(); break;
       case "confirm": confirmAccess(id, el.dataset.ver); break;
       case "suggest": modalSuggest(id, el.dataset.ver); break;
       case "quick": quick(el.dataset.k, id); break;

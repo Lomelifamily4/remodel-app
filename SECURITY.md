@@ -8,7 +8,7 @@
 
 ## Keys
 - In the browser: only the Supabase URL and publishable key (`public/config.js`), safe by design.
-- In Cloudflare only: `SUPABASE_SERVICE_KEY`, `RESEND_API_KEY`, `ANTHROPIC_API_KEY`. Never in code, chat or email.
+- In Cloudflare only: `SUPABASE_SERVICE_KEY`, `RESEND_API_KEY`, `ANTHROPIC_API_KEY`, `CRON_TOKEN` (shared with the timer Worker). Never in code, chat or email.
 
 ## Accounts (turn on two-step sign-in on all of these)
 Email accounts used to sign in (the code goes there), GitHub, Cloudflare, Supabase, GoDaddy, Resend, Anthropic Console.
@@ -18,5 +18,4 @@ Every message, photo and voice note is untrusted. The app escapes all text; file
 
 ## To do
 - Supabase Auth: turn off public sign-ups (invites create accounts through `/api/people`).
-- Web push (VAPID keys) after both phone types are tested.
-- Scheduled Worker for hourly exports and held-email sending.
+- Test push alerts on both phone types (iPhone needs the app on the Home Screen). Push signing keys are created by the server and kept privately in R2 (`config/vapid.json`).
