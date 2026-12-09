@@ -10,6 +10,7 @@
       { project_id: P, email: "marc@masonpacificconstruction.com", name: "Marc Lomeli", role: "owner", language: "en", status: "active", sees_money: true },
       { project_id: P, email: "ramon@x.com", name: "Ramon Rodriguez", role: "lead", language: "es-MX-SON", status: "active", sees_money: true, phone: "+16195550100" },
       { project_id: P, email: "annabel@x.com", name: "Annabel Jamison", role: "decision", language: "en", status: "active", sees_money: true, phone: "+16195550101" },
+      { project_id: P, email: "omar@x.com", name: "Omar Painting", role: "sub", language: "es-MX-SON", status: "active", sees_money: false },
       { project_id: P, email: "josh@x.com", name: "Josh Jamison", role: "decision", language: "en", status: "invited", sees_money: true, invite_expires_at: d(6) },
     ],
     rooms: [
@@ -18,7 +19,7 @@
       { id: R3, project_id: P, name: "Kids' room", type: "bedroom", work_types: ["paint"], daily_use: true, sleepers: true },
     ],
     activities: [
-      { id: A1, project_id: P, title: "Downstairs painting", trade: "paint", done_by: "crew", room_ids: [R1], start_date: d(0), end_date: d(4), status: "in_progress", progress: 20, cure_hours: 24 },
+      { id: A1, project_id: P, title: "Downstairs painting", trade: "paint", done_by: "crew", room_ids: [R1], start_date: d(0), end_date: d(4), status: "in_progress", progress: 20, cure_hours: 24, sub_emails: ["omar@x.com"] },
       { id: A2, project_id: P, title: "Toilet install", trade: "plumbing", done_by: "Pacific Plumbing", room_ids: [R2], start_date: d(1), end_date: d(1), status: "confirmed", shutoff: "water" },
       { id: A3, project_id: P, title: "Lighting", trade: "lighting", done_by: "Bright Electric", room_ids: [R1], start_date: d(2), end_date: d(3), status: "tentative", scope_items: { lights: 6, switches: 4, outlets: 2, fans: 1 } },
       { id: A4, project_id: P, title: "Flooring", trade: "flooring", done_by: "crew", room_ids: [R1], start_date: d(3), end_date: d(5), status: "tentative", material_status: "ordered" },

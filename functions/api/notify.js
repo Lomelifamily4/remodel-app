@@ -84,11 +84,11 @@ async function details(env, P, event, ref) {
     const v = (await db(env, "GET", `visits?id=eq.${ref}&project_id=eq.${P}&select=id,activity_id,current_version`))[0];
     if (v) {
       const vv = (await db(env, "GET", `visit_versions?visit_id=eq.${v.id}&version=eq.${v.current_version}&select=visit_date`))[0];
-      const a = v.activity_id ? (await db(env, "GET", `activities?id=eq.${v.activity_id}&select=title`))[0] : null;
-      x.what = (a && a.title) || "work"; x.rawDate = vv && vv.visit_date; x.link = `#visit/${v.id}`;
+      const a = v.activity_id ? (await db(env, "GET", `activities?id=eq.${v.activity_id}&select=title,sub_emails`))[0] : null;
+      x.what = (a && a.title) || "work"; x.subs = (a && a.sub_emails) || []; x.rawDate = vv && vv.visit_date; x.link = `#visit/${v.id}`;
     }
   } else if (event === "schedule_new") {
-    const a = (await db(env, "GET", `activities?id=eq.${ref}&project_id=eq.${P}&select=title`))[0]; x.what = a && a.title; x.link = "#schedule";
+    const a = (await db(env, "GET", `activities?id=eq.${ref}&project_id=eq.${P}&select=title,sub_emails`))[0]; x.what = a && a.title; x.subs = (a && a.sub_emails) || []; x.link = "#schedule";
   } else if (event === "conflict_flagged") {
     x.link = "#schedule";
   } else if (/^task/.test(event)) {
@@ -100,6 +100,8 @@ async function details(env, P, event, ref) {
     const s = p && p.schedule_id ? (await db(env, "GET", `payment_schedule?id=eq.${p.schedule_id}&select=n`))[0] : null; x.n = s ? s.n : ""; x.link = "#files";
   } else if (event === "message" || event === "needs_answer") {
     const m = (await db(env, "GET", `messages?id=eq.${ref}&project_id=eq.${P}&select=thread_id,needs_answer_from`))[0]; x.link = m ? `#chat/${m.thread_id}` : "#chat"; x.target = m && m.needs_answer_from;
+    const th = m && (await db(env, "GET", `threads?id=eq.${m.thread_id}&select=kind,ref_id`))[0];
+    if (th && th.kind === "crew") { const a = (await db(env, "GET", `activities?id=eq.${th.ref_id}&select=sub_emails`))[0]; x.crew = true; x.subs = (a && a.sub_emails) || []; }
   } else if (/^selection/.test(event)) {
     const s = (await db(env, "GET", `selections?id=eq.${ref}&project_id=eq.${P}&select=title,room_id`))[0]; if (s) { x.what = s.title; x.link = s.room_id ? `#room/${s.room_id}` : "#rooms"; }
   } else if (event === "update_posted") {
@@ -154,6 +156,12 @@ export async function onRequestPost({ request, env, waitUntil }) {
     case "task_assigned": to = members.filter((m) => (x.owners || [x.owner]).includes(m.email)); break;
     case "task_done": to = members.filter((m) => m.email === x.creator || (x.owners || []).includes(m.email)); break; // others on it learn it's handled
     case "task_clarify": to = members.filter((m) => m.email === x.creator); break;
+  }
+  // Subcontractors only hear about their own work and their crew chat; the family never sees crew chat.
+  if (x.crew) to = members.filter((m) => TEAM.includes(m.role) || (m.role === "sub" && (x.subs || []).includes(m.email)));
+  else {
+    to = to.filter((m) => m.role !== "sub");
+    if (["visit_changed", "visit_canceled", "schedule_new"].includes(event)) to = to.concat(members.filter((m) => m.role === "sub" && (x.subs || []).includes(m.email)));
   }
   to = to.filter((m) => m.email !== who.email && m.role !== "viewer");
   if (event === "message") to = to.filter((m) => m.chat_alerts !== false); // chat switched off: still in the app, no alert

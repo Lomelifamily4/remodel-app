@@ -8,7 +8,7 @@
 // The owner row can't be changed here, and nobody can be made owner here.
 import { json, bearer, caller, db, sendEmail, emailHtml, isUuid, configured } from "../../lib/server.js";
 
-const ROLES = ["admin", "lead", "decision", "viewer"];
+const ROLES = ["admin", "lead", "decision", "sub", "viewer"];
 const okEmail = (e) => /^[^@\s<>"(),;:]+@[^@\s<>"(),;:]+\.[a-z]{2,}$/i.test(e || "");
 
 function svc(env) { const k = env.SUPABASE_SERVICE_KEY; const h = { apikey: k, "content-type": "application/json" }; if (/^eyJ/.test(k)) h.Authorization = `Bearer ${k}`; return h; }
@@ -65,7 +65,7 @@ export async function onRequestPost({ request, env }) {
       const role = String(body.role || "decision");
       if (!ROLES.includes(role)) return json({ ok: false, code: "bad_role", message: "Pick a role." }, 400);
       const language = body.language === "es-MX-SON" ? "es-MX-SON" : "en";
-      const row = { name: String(body.name || "").trim().slice(0, 80), role, language, sees_money: body.sees_money !== false, status: "invited", invited_by: who.email,
+      const row = { name: String(body.name || "").trim().slice(0, 80), role, language, sees_money: role !== "sub" && body.sees_money !== false, status: "invited", invited_by: who.email,
         invited_at: new Date().toISOString(), invite_expires_at: new Date(Date.now() + 7 * 864e5).toISOString(), removed_at: null };
       if (existing) await db(env, "PATCH", filt, row, { Prefer: "return=minimal" });
       else await db(env, "POST", "members", [Object.assign({ project_id: P, email }, row)], { Prefer: "return=minimal" });
@@ -97,7 +97,7 @@ export async function onRequestPost({ request, env }) {
     if (body.action === "update") {
       const role = String(body.role || existing.role);
       if (!ROLES.includes(role)) return json({ ok: false, code: "bad_role" }, 400);
-      await db(env, "PATCH", filt, { role, sees_money: body.sees_money !== false }, { Prefer: "return=minimal" });
+      await db(env, "PATCH", filt, { role, sees_money: role !== "sub" && body.sees_money !== false }, { Prefer: "return=minimal" });
       return json({ ok: true });
     }
     if (body.action === "remove") {

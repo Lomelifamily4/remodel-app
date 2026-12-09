@@ -27,6 +27,7 @@
   }
   const isTeam = () => ["owner", "admin", "lead"].includes(S.role);
   const canDecide = () => ["owner", "admin", "lead", "decision"].includes(S.role);
+  const isSub = () => S.role === "sub";
   const isOwner = () => S.role === "owner";
   const L = () => (S.lang === "es-MX-SON" ? "es-MX-SON" : "en");
   const t = (k) => (I18N[L()] && I18N[L()][k]) || I18N.en[k] || k;
@@ -393,7 +394,7 @@
   function render() {
     if (!S.project) return;
     if (S.page && S.page.type === "print-schedule") { $app.innerHTML = printSchedule(); bind(); return; }
-    const tabs = [["project", "home"], ["schedule", "cal"], ["rooms", "grid"], ["chat", "chat"], ["files", "file"]];
+    const tabs = isSub() ? [["project", "home"], ["schedule", "cal"], ["rooms", "grid"], ["chat", "chat"]] : [["project", "home"], ["schedule", "cal"], ["rooms", "grid"], ["chat", "chat"], ["files", "file"]];
     const unread = unreadCount();
     let body = "";
     try {
@@ -454,15 +455,22 @@
         <div class="muted" style="color:#DCE7EE">${t("crew_arrives")} ${esc(fWin(row.cur.arrive_from, row.cur.arrive_to))}${row.cur.work_until ? " · " + t("work_until") + " " + esc(fTime(row.cur.work_until)) : ""}</div></button>
       <div class="chips">${crew}${accChip}</div>${btns}</section>`;
   }
+  // Subcontractor home: their work, with a button to chat with the team about it.
+  function subWorkCard() {
+    const en = L() === "en";
+    return `<section class="card"><h2>${en ? "Your work on this job" : "Tu trabajo en esta obra"}</h2><div class="list">${S.D.activities.map((a) => `<div class="item" style="flex-wrap:wrap;gap:8px"><div class="grow"><span class="ttl">${esc(a.title)}</span><span class="small">${esc(fDate(a.start_date))} – ${esc(fDate(a.end_date))} · ${esc(roomsText(a.room_ids))}</span>${scopeText(a) ? `<span class="small" style="color:var(--ink)">${esc(scopeText(a))}</span>` : ""}</div>
+      <button class="btn small ghost" data-act="open-thread" data-kind="crew" data-ref="${a.id}">${en ? "Chat with the team" : "Chat con el equipo"}</button></div>`).join("") || `<div class="empty">${en ? "Nothing assigned to you yet." : "Todavía no tienes trabajo asignado."}</div>`}</div>
+      <div class="small">${en ? "Tap On the way, Arrived and Done for today so the family knows. Questions go to the team chat." : "Toca En camino, Llegamos y Terminamos hoy para que la familia sepa. Las preguntas van al chat con el equipo."}</div></section>`;
+  }
   function quickButtons() {
     const row = nextVisit();
-    if (!isTeam() || !row) return "";
+    if (!(isTeam() || isSub()) || !row) return "";
     return `<section class="grid2">
       <button class="btn primary quick" data-act="quick" data-k="on_the_way" data-id="${row.v.id}">${t("on_the_way")}</button>
       <button class="btn amber quick" data-act="quick" data-k="late" data-id="${row.v.id}">${t("running_late")}</button>
       <button class="btn primary quick" data-act="quick" data-k="arrived" data-id="${row.v.id}">${t("arrived")}</button>
       <button class="btn green quick" data-act="quick" data-k="done" data-id="${row.v.id}">${t("done_today")}</button></section>
-      <div class="small" style="margin-top:-4px">${L() === "en" ? "The family sees it here and you get a text ready to send." : "La familia lo ve aquí y se abre un texto listo para enviar."}</div>`;
+      <div class="small" style="margin-top:-4px">${isSub() ? (L() === "en" ? "The family and Ramon see it in the app." : "La familia y Ramon lo ven en la app.") : L() === "en" ? "The family sees it here and you get a text ready to send." : "La familia lo ve aquí y se abre un texto listo para enviar."}</div>`;
   }
   function flagsCard(limit) {
     const fl = computeFlags(); if (!fl.length) return "";
@@ -493,6 +501,7 @@
       <div style="height:8px;border-radius:999px;background:var(--line2)" role="img" aria-label="${p}%"><div style="width:${Math.max(p, 2)}%;height:8px;border-radius:999px;background:var(--ok)"></div></div></section>`;
   }
   function viewProject() {
+    if (isSub()) return heroCard() + quickButtons() + subWorkCard() + weekMini();
     return heroCard() + quickButtons() + updatesCard(null) + flagsCard(3) + myTasksCard() + weekMini() + progressCard();
   }
 
@@ -583,9 +592,9 @@
       ${canDecide() && !isTeam() && acc.state === "confirmed" ? `<button class="btn ghost" data-act="suggest" data-id="${v.id}" data-ver="${v.current_version}">${t("suggest_time")}</button>` : ""}
       ${isTeam() ? `<div class="row"><button class="btn primary" data-act="edit-visit" data-id="${v.id}">${L() === "en" ? "Change visit" : "Cambiar visita"}</button><button class="btn ghost" data-act="activity" data-id="${row.act ? row.act.id : ""}">${L() === "en" ? "Work item" : "Trabajo"}</button></div>` : ""}
       ${photoCard("visit", v.id, L() === "en" ? "Photos from this visit" : "Fotos de esta visita")}
-      <section class="card"><div class="rowh"><h2>${L() === "en" ? "Visit thread" : "Chat de la visita"}</h2><span class="small">${tmsgs.length}</span></div>
+      ${isSub() ? `<button class="btn ghost" data-act="open-thread" data-kind="crew" data-ref="${row.act ? row.act.id : ""}">${L() === "en" ? "Chat with the team" : "Chat con el equipo"}</button>` : `<section class="card"><div class="rowh"><h2>${L() === "en" ? "Visit thread" : "Chat de la visita"}</h2><span class="small">${tmsgs.length}</span></div>
         ${tmsgs.slice(-2).map((m) => `<div style="font-size:14px"><b>${esc(first(m.author_email))}:</b> ${esc(msgText(m).slice(0, 140))}</div>`).join("")}
-        <button class="btn small ghost" data-act="open-thread" data-kind="visit" data-ref="${v.id}">${L() === "en" ? "Open thread" : "Abrir chat"}</button></section>`;
+        <button class="btn small ghost" data-act="open-thread" data-kind="visit" data-ref="${v.id}">${L() === "en" ? "Open thread" : "Abrir chat"}</button></section>`}`;
   }
 
   /* --------------------------- Rooms */
@@ -828,14 +837,14 @@
     const flags = [r.daily_use && t("used_daily"), r.must_empty && t("must_empty"), r.only_bathroom && t("only_bath"), r.sleepers && t("sleepers")].filter(Boolean);
     return `<section class="card"><div class="rowh" style="align-items:center">${roomIcon(r.type, 34)}<div class="grow" style="flex:1;margin-left:10px"><h2 style="font-size:18px">${esc(r.name)}</h2><span class="small">${esc((r.work_types || []).map(workLabel).join(" · "))}</span></div>${canDecide() ? `<button class="btn small ghost" data-act="edit-room" data-id="${r.id}">${L() === "en" ? "Edit" : "Editar"}</button>` : ""}</div>
       ${flags.length ? `<div class="chips">${flags.map((f) => `<span class="chip c-mute">${esc(f)}</span>`).join("")}</div>` : ""}</section>
-      ${updatesCard(r)}
-      ${roomItemsCard(r)}
+      ${isSub() ? "" : updatesCard(r)}
+      ${isSub() ? "" : roomItemsCard(r)}
       <section class="card"><h2>${L() === "en" ? "Scheduled work" : "Trabajo agendado"}</h2><div class="list">${acts.map((a) => `<button class="item" data-act="activity" data-id="${a.id}"><div class="grow"><span class="ttl">${esc(a.title)}</span><span class="small">${esc(fDate(a.start_date))} – ${esc(fDate(a.end_date))}</span>${scopeText(a) ? `<span class="small" style="color:var(--ink)">${esc(scopeText(a))}</span>` : ""}</div><span class="chip ${statusChip(a.status)}">${esc(t(a.status))}</span></button>`).join("") || `<div class="empty">—</div>`}</div></section>
       ${selectionsCard(r.id)}
       <section class="card"><div class="rowh"><h2>${L() === "en" ? "Photos" : "Fotos"}</h2><button class="btn small ghost" data-act="room-photo" data-id="${r.id}">+ ${t("photo")}</button></div>
         ${thumbs(photos, r.name)}
         <div class="small">${L() === "en" ? "Adding a photo never marks work complete." : "Subir una foto no marca el trabajo como terminado."}</div></section>
-      <button class="btn ghost" data-act="open-thread" data-kind="room" data-ref="${r.id}">${L() === "en" ? "Room thread" : "Chat del cuarto"}</button>`;
+      ${isSub() ? "" : `<button class="btn ghost" data-act="open-thread" data-kind="room" data-ref="${r.id}">${L() === "en" ? "Room thread" : "Chat del cuarto"}</button>`}`;
   }
 
   /* --------------------------- Chat */
@@ -863,6 +872,7 @@
     if (th.kind === "general") return L() === "en" ? "Project chat" : "Chat del proyecto";
     if (th.kind === "visit") { const v = S.D.visits.find((x) => x.id === th.ref_id); const c = v && curVersion(v); const a = v && S.D.activities.find((x) => x.id === v.activity_id); return `${actLabel(a)}${c ? " · " + fDate(c.visit_date) : ""}`; }
     if (th.kind === "room") return roomName(th.ref_id);
+    if (th.kind === "crew") { const a = S.D.activities.find((x) => x.id === th.ref_id); return (L() === "en" ? "Crew · " : "Equipo · ") + (a ? a.title : ""); }
     return th.title || th.kind;
   }
   function viewChat() {
@@ -941,7 +951,7 @@
   async function sendText(extra) {
     const inp = document.getElementById("msg"); const body = (inp && inp.value.trim()) || "";
     if (!body && !(extra && extra.files && extra.files.length)) return;
-    const th = S.chatThread === "all" ? await threadFor("general") : S.D.threads.find((x) => x.id === S.chatThread);
+    const th = S.chatThread === "all" ? (isSub() ? (S.D.threads.find((x) => x.kind === "crew") || (S.D.activities[0] ? await threadFor("crew", S.D.activities[0].id) : null)) : await threadFor("general")) : S.D.threads.find((x) => x.id === S.chatThread);
     if (!th) { toast(t("not_saved")); return; }
     LS.set("ra-draft-" + S.chatThread, "");
     await queueMessage(Object.assign({ thread_id: th.id, kind: "text", body }, extra || {}, { needs_answer_from: S.askFrom || (extra && extra.needs_answer_from) || null }));
@@ -1060,7 +1070,7 @@
   /* --------------------------- People (owner) */
   function pagePeople() {
     if (!isOwner()) return `<section class="card"><div class="empty">${t("owner_only")}</div></section>`;
-    const roles = ["decision", "lead", "admin", "viewer"];
+    const roles = ["decision", "lead", "admin", "sub", "viewer"];
     const people = S.D.members.map((m) => {
       const exp = m.status === "invited" && m.invite_expires_at && new Date(m.invite_expires_at) < new Date();
       return `<div class="item"><div class="grow"><span class="ttl">${esc(m.name || m.email)}</span><span class="small">${esc(t(m.role))} · ${m.language === "en" ? "English" : "Español"} · ${esc(m.email)}${m.sees_money || ["owner", "admin", "lead"].includes(m.role) ? "" : " · no $"}</span>${m.status === "invited" && m.invited_at ? `<span class="small">${L() === "en" ? "Invite emailed" : "Invitación enviada"} ${esc(fWhen(m.invited_at))}</span>` : ""}</div>
@@ -1215,6 +1225,9 @@
       <div class="grid2"><label class="f">${t("trade")}<select class="in" id="aTrade">${TRADES.map((x) => `<option value="${x}" ${a.trade === x ? "selected" : ""}>${esc(workLabel(x))}</option>`).join("")}</select></label>
       <label class="f">${t("done_by")}<input class="in" id="aBy" value="${esc(a.done_by && a.done_by !== "crew" ? a.done_by : "")}" placeholder="${L() === "en" ? "Ramon's crew" : "Equipo de Ramon"}"></label></div>
       <div class="f" style="font-size:13px;font-weight:600">${t("rooms")}</div>${roomPicker(a.room_ids)}
+      ${S.D.members.some((p) => p.role === "sub" && p.status !== "removed") ? `<div class="f" style="font-size:13px;font-weight:600">${L() === "en" ? "Subcontractor logins (they see only this work)" : "Subcontratistas (solo ven este trabajo)"}</div>
+        <section class="card" style="padding:4px 14px;gap:0">${S.D.members.filter((p) => p.role === "sub" && p.status !== "removed").map((p) => `<label class="check">${esc(p.name || p.email)}<input type="checkbox" class="aSub" value="${esc(p.email)}" ${(a.sub_emails || []).includes(p.email) ? "checked" : ""}></label>`).join("")}</section>
+        ${editing && (a.sub_emails || []).length ? `<button class="btn ghost small" data-act="open-thread" data-kind="crew" data-ref="${a.id}" style="align-self:flex-start">${L() === "en" ? "Crew chat with the sub" : "Chat con el subcontratista"}</button>` : ""}` : ""}
       <div class="grid2"><label class="f">${t("start")}<input class="in" type="date" id="aStart" value="${esc(a.start_date || today())}"></label><label class="f">${t("end")}<input class="in" type="date" id="aEnd" value="${esc(a.end_date || today())}"></label></div>
       <label class="f">${t("status")}<select class="in" id="aStatus">${["tentative", "confirmed", "in_progress", "waiting", "complete"].map((s) => `<option value="${s}" ${(a.status || "tentative") === s ? "selected" : ""}>${esc(t(s))}</option>`).join("")}</select></label>
       ${editing ? `<label class="f">${L() === "en" ? "Progress" : "Avance"} (%)<input class="in" type="number" min="0" max="100" step="10" id="aProg" value="${a.progress || 0}"></label>` : ""}
@@ -1250,8 +1263,9 @@
           start_date: val(m, "aStart"), end_date: val(m, "aEnd") < val(m, "aStart") ? val(m, "aStart") : val(m, "aEnd"), status: val(m, "aStatus"),
           dust: m.querySelector("#aDust").checked, fumes: m.querySelector("#aFumes").checked, needs_inspection: m.querySelector("#aInsp").checked,
           cure_hours: Number(val(m, "aCure")) || 0, material_status: val(m, "aMat") || null };
+        if (m.querySelector(".aSub")) row.sub_emails = [...m.querySelectorAll(".aSub:checked")].map((c) => c.value);
         if (SCOPE[row.trade]) { const si = {}; m.querySelectorAll(".sc").forEach((el) => { const n = parseInt(el.value, 10); if (n > 0) si[el.dataset.k] = n; }); if (val(m, "aScOther")) si.other = val(m, "aScOther"); row.scope_items = si; }
-        const save = async (fn) => { let r = await fn(row); if (r.error && /scope_items/.test(r.error.message || "")) { delete row.scope_items; r = await fn(row); } return r; }; // before the database update
+        const save = async (fn) => { let r = await fn(row); if (r.error && /scope_items|sub_emails/.test(r.error.message || "")) { delete row.scope_items; delete row.sub_emails; r = await fn(row); } return r; }; // before the database update
         if (editing) {
           row.progress = Math.max(0, Math.min(100, Number(val(m, "aProg")) || 0));
           if (row.status === "complete") row.progress = 100;
@@ -1537,6 +1551,12 @@
       if (eta === null) return;
     }
     const status = { on_the_way: "on_the_way", late: "late", arrived: "arrived", done: "done" }[key];
+    if (isSub()) {
+      const meta = { key, who: (S.myName || nameOf(S.email)).split(" ")[0], eta: eta || "" };
+      const r = await sb.rpc("crew_status", { p_visit: visitId, p_status: status, p_eta: eta || "", p_body: QUICK[key].en(meta), p_meta: meta });
+      if (r.error || r.data !== "ok") { toast(t("not_saved")); return; }
+      notify("crew_" + key, visitId, { eta }); toast("✓ " + t("saved")); loadAll(); return;
+    }
     const u = await sb.from("visits").update({ crew_status: status, eta: eta || null }).eq("id", visitId);
     if (u.error) { toast(t("not_saved")); return; }
     const th = await threadFor("visit", visitId);
@@ -1745,7 +1765,7 @@
         catch (e) { toast(e.message && e.message.length < 120 ? e.message : t("not_saved")); el.disabled = false; el.textContent = old; }
         break;
       }
-      case "open-thread": { const th = await threadFor(el.dataset.kind, el.dataset.ref); if (th) go("chat/" + th.id); break; }
+      case "open-thread": { const th = await threadFor(el.dataset.kind, el.dataset.ref); if (th) { if (document.getElementById("modal")) closeModal(true); go("chat/" + th.id); } else toast(t("not_saved")); break; }
       case "thread": S.chatThread = id; go(id === "all" ? "chat" : "chat/" + id); break;
       case "attach": document.getElementById("pick").click(); break;
       case "send": sendText(); break;

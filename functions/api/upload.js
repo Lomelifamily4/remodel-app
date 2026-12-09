@@ -2,7 +2,7 @@
 //   fields: file, project_id, client_id, kind (photo|video|voice|pdf), parent_kind?, parent_id?, caption?, markup?, private_to_team?
 // Saves the file twice (Cloudflare R2 and Supabase storage) under the same key, then records it.
 // A retry with the same client_id returns the first upload instead of making a duplicate.
-import { json, bearer, caller, db, sniff, isUuid, isTeamRole, configured, heicToJpeg, isHeic } from "../../lib/server.js";
+import { json, bearer, caller, db, asUser, sniff, isUuid, isTeamRole, configured, heicToJpeg, isHeic } from "../../lib/server.js";
 
 const MAX = { photo: 15, pdf: 25, voice: 25, video: 120 }; // MB
 const PARENTS = ["message", "visit", "room", "activity", "task", "payment", "document", "cost", "punch", "selection", "room_item"];
@@ -41,6 +41,12 @@ export async function onRequestPost({ request, env }) {
   if (privateToTeam && !isTeamRole(who.role)) privateToTeam = false;
   if (parentKind === "cost" && !isTeamRole(who.role)) return json({ ok: false, code: "not_allowed" }, 403);
   if (parentKind === "cost") privateToTeam = true;
+  // Subcontractors: only photos on their own visits, crew chat and punch items.
+  if (who.role === "sub") {
+    const table = { visit: "visits", message: "messages", punch: "punch_items" }[parentKind || "message"];
+    if (!table) return json({ ok: false, code: "not_allowed" }, 403);
+    if (parentId) { const seen = await asUser(env, bearer(request), "GET", `${table}?id=eq.${parentId}&select=id`); if (!seen || !seen[0]) return json({ ok: false, code: "not_allowed" }, 403); }
+  }
   let markup = null; try { markup = form.get("markup") ? JSON.parse(String(form.get("markup"))) : null; } catch (e) {}
   if (markup && JSON.stringify(markup).length > 50000) markup = null;
 
