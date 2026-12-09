@@ -76,7 +76,7 @@
   async function api(path, body, opts) {
     const r = await fetch("/api/" + path, { method: "POST", headers: Object.assign({ Authorization: "Bearer " + (await token()) }, body instanceof FormData ? {} : { "content-type": "application/json" }), body: body instanceof FormData ? body : JSON.stringify(body || {}) });
     const j = await r.json().catch(() => ({}));
-    if (!r.ok || j.ok === false) { const e = new Error(j.message || "Request failed"); e.code = j.code; throw e; }
+    if (!r.ok || j.ok === false) { const e = new Error(j.message || "Request failed"); e.code = j.code; e.detail = j.detail || (r.ok ? "" : "HTTP " + r.status); throw e; }
     return j;
   }
   const notify = (event, ref, extra) => api("notify", Object.assign({ project_id: S.project.id, event, ref }, extra || {})).catch(() => {});
@@ -2062,7 +2062,7 @@
                 set("cN", [items, r.tax != null ? (en ? "Tax $" : "Impuesto $") + r.tax.toFixed(2) : ""].filter(Boolean).join("\n"));
                 if (r.readable) msg("✓ " + (en ? "Filled in from the receipt. Check the total before saving." : "Llenado del recibo. Revisa el total antes de guardar."));
                 else msg("! " + (en ? "Couldn't read everything" : "No se pudo leer todo") + (r.note ? ": " + esc(r.note) : "") + ". " + (en ? "Fill in what's missing." : "Llena lo que falta."), true);
-              } catch (e) { msg("! " + esc(e.message || (en ? "Couldn't read it. Fill in by hand." : "No se pudo leer. Llénalo a mano.")), true); }
+              } catch (e) { msg("! " + esc(e.message || (en ? "Couldn't read it. Fill in by hand." : "No se pudo leer. Llénalo a mano.")) + (e.detail ? `<br><span class="small" style="font-weight:400">${en ? "Reason" : "Motivo"}: ${esc(e.detail)}</span>` : ""), true); }
             })().catch((e) => { msg("! " + (en ? "Photo didn't save. Try again." : "La foto no se guardó. Intenta otra vez."), true); att = null; });
           };
           m.querySelector("#save").onclick = (e) => saving(e.target, async () => {
