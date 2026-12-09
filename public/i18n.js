@@ -1,7 +1,7 @@
 /* Words on screen, in English and Sonoran Mexican Spanish. Message text is translated by the server; these are the app's own labels. */
 window.I18N = {
   en: {
-    project: "Project", schedule: "Schedule", rooms: "Rooms", chat: "Chat", files: "Files", people: "People", settings: "Settings",
+    project: "Project", schedule: "Schedule", rooms: "Rooms", chat: "Chat", files: "Agreements", people: "People", settings: "Settings",
     next_visit: "NEXT VISIT", today_visit: "TODAY'S VISIT", none_scheduled: "No visit is scheduled yet.",
     crew_arrives: "Crew arrives", work_until: "work until", crew_scheduled: "Crew scheduled", access_needed: "Access needed",
     access_confirmed: "Access confirmed", confirm_access: "Confirm access", suggest_time: "Suggest a time",
@@ -39,7 +39,7 @@ window.I18N = {
     deposit: "Deposit", label: "Label", contract_total: "Contract total ($)", upload_doc: "Add document", private_team: "Project team only"
   },
   "es-MX-SON": {
-    project: "Proyecto", schedule: "Agenda", rooms: "Cuartos", chat: "Chat", files: "Archivos", people: "Personas", settings: "Ajustes",
+    project: "Proyecto", schedule: "Agenda", rooms: "Cuartos", chat: "Chat", files: "Acuerdos", people: "Personas", settings: "Ajustes",
     next_visit: "PRÓXIMA VISITA", today_visit: "VISITA DE HOY", none_scheduled: "Todavía no hay visitas.",
     crew_arrives: "Llegada", work_until: "trabajo hasta", crew_scheduled: "Equipo programado", access_needed: "Falta acceso",
     access_confirmed: "Acceso confirmado", confirm_access: "Confirmar acceso", suggest_time: "Sugerir otra hora",

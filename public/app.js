@@ -258,6 +258,7 @@
       costLines: q("cost_lines", "*", (x) => x.is("archived_at", null).order("n")),
     });
     if (["owner", "admin"].includes(S.role) || leadFull()) optional.crewRates = q("crew_rates");
+    if (S.role !== "sub") Object.assign(optional, { agreements: q("agreements", "*", (x) => x.is("archived_at", null).order("number")), agreementSigs: q("agreement_signatures", "*", (x) => x.order("created_at")), consents: q("esign_consents", "email,created_at") });
     const oKeys = Object.keys(optional); const oRes = Promise.all(oKeys.map((k) => optional[k]));
     const keys = Object.keys(tasks);
     const res = await Promise.all(keys.map((k) => tasks[k]));
@@ -950,7 +951,9 @@
       ${cv && cv.valid_until ? `<span class="small">${L() === "en" ? "Price good until" : "Precio válido hasta"} ${esc(fDate(cv.valid_until))}${cv.valid_until < today() ? (L() === "en" ? " · expired" : " · vencido") : ""}</span>` : ""}
       ${cv ? `<span class="small" style="color:var(--ink)">${esc(recText("change_version", cv.id, "scope", cv.scope))}</span>${seeOrig([[recText("change_version", cv.id, "title", ch.title), ch.title], [recText("change_version", cv.id, "scope", cv.scope), cv.scope]])}` : ""}
       ${!ap && cv && (cv.price_cents == null || cv.days_impact == null) ? `<span class="small" style="color:var(--warn);font-weight:600">${L() === "en" ? "Ramon is still pricing this. You can approve once the price and timing are filled in." : "Falta poner precio y tiempo antes de que lo puedan aprobar."}</span>` : ""}
-      ${ap ? `<span class="small">${esc(nameOf(ap.email))} · ${esc(fAgo(ap.created_at))}</span>` : canDecide() && !isTeam() && cv && cv.price_cents != null && cv.days_impact != null ? `<div class="row"><button class="btn small primary" data-act="approve-change" data-id="${ch.id}" data-ver="${ch.current_version}">${t("approve")}</button><button class="btn small ghost" data-act="reply-to" data-id="${m.id}">${t("ask_question")}</button></div>` : ""}</div>`;
+      ${cv && agrForVersion(cv.id) ? (() => { const ag = agrForVersion(cv.id); return `<div class="row" style="align-items:center;flex-wrap:wrap">${agrChip(ag)}<button class="btn small ${waitingOnMe(ag) ? "primary" : "ghost"}" data-act="${ag.status === "draft" && isTeam() ? "agreement-send" : "agreement"}" data-id="${ag.id}">${waitingOnMe(ag) ? (L() === "en" ? "Review and sign" : "Revisar y firmar") : ag.status === "draft" ? (L() === "en" ? "Sign and send" : "Firmar y mandar") : (L() === "en" ? "Open agreement" : "Ver acuerdo")} A-${ag.number}</button></div>`; })()
+      : !ap && isTeam() && agrReady() && cv && cv.price_cents != null && cv.days_impact != null ? `<button class="btn small primary" data-act="agree-make" data-id="${ch.id}">${L() === "en" ? "Make the agreement to sign" : "Hacer el acuerdo para firmar"}</button>`
+      : ap ? `<span class="small">${esc(nameOf(ap.email))} · ${esc(fAgo(ap.created_at))}</span>` : agrReady() && !isTeam() && cv && cv.price_cents != null ? `<span class="small">${L() === "en" ? "Ramon will send this for your signature." : "Ramon lo mandará para firmar."}</span>` : canDecide() && !isTeam() && cv && cv.price_cents != null && cv.days_impact != null ? `<div class="row"><button class="btn small primary" data-act="approve-change" data-id="${ch.id}" data-ver="${ch.current_version}">${t("approve")}</button><button class="btn small ghost" data-act="reply-to" data-id="${m.id}">${t("ask_question")}</button></div>` : ""}</div>`;
   }
   function composeBar() {
     const draft = LS.get("ra-draft-" + S.chatThread, "");
@@ -1550,7 +1553,7 @@
       ${moneyReady() ? `<label class="f">🔒 ${en ? "Your cost ($, team only)" : "Tu costo ($, solo el equipo)"}<input class="in" id="kC" inputmode="decimal"></label>` : ""}
       <button class="btn primary" id="save">${en ? "Send for approval" : "Mandar para aprobar"}</button>
       <div class="small">${en ? "The family sees it in English and approves it like any change. Work starts only after they approve." : "La familia lo ve en inglés y lo aprueba como cualquier cambio. No se empieza hasta que lo aprueben."}</div>`, (m) => {
-      const extra = [];
+      const extra = []; let made = null;
       m.querySelector("#kAddB").onclick = () => { const v = val(m, "kAdd"); if (!v) return; extra.push(v); const l = document.createElement("label"); l.className = "check"; l.innerHTML = `${esc(v)}<input type="checkbox" data-x="${extra.length - 1}" checked>`; m.querySelector("#kInc").appendChild(l); m.querySelector("#kAdd").value = ""; };
       m.querySelector("#save").onclick = (e) => saving(e.target, async () => {
         const pr = val(m, "kP"), dy = val(m, "kD");
@@ -1569,8 +1572,143 @@
         const mr = await sb.from("messages").insert({ project_id: S.project.id, thread_id: th.id, kind: "approval", body: val(m, "kT"), lang: L(), meta: { change_id: c.data.id }, client_id: uid() }).select().single(); if (mr.error) throw mr.error;
         const u = await sb.from("room_items").update({ status: "priced", change_id: c.data.id }).eq("id", x.id); if (u.error) throw u.error;
         notify("change_needs_approval", c.data.id);
+        made = { id: c.data.id, cv: cv.data, extra: { number: n, title: val(m, "kT"), links: x.links || [] } };
+      }).then((ok) => { if (ok && made) afterChangeCreated(made.id, made.cv, made.extra); });
+    });
+  }
+
+  /* --------------------------- Agreements: Signed (both sides sign), Confirmed (one tap, locked), Saved (files) */
+  const agrReady = () => Array.isArray(S.D.agreements);
+  const AGR_ST = { sent: ["c-warn", "Waiting for signature", "Esperando firma"], partly_signed: ["c-warn", "Partly signed", "Firmado en parte"], complete: ["c-ok", "✓ Signed", "✓ Firmado"], declined: ["c-mute", "Not agreed", "No aceptado"], void: ["c-mute", "Replaced", "Reemplazado"], expired: ["c-mute", "Expired", "Vencido"], draft: ["c-mute", "Draft", "Borrador"] };
+  function agrChip(a) {
+    const en = L() === "en";
+    if (a.status === "complete") return a.level === 2 ? `<span class="chip c-ok">✓ ${en ? "Signed" : "Firmado"}</span>` : `<span class="chip c-info">✓ ${en ? "Confirmed" : "Confirmado"}</span>`;
+    if (a.status === "sent" || a.status === "partly_signed") return `<span class="chip c-warn">${a.level === 2 ? (en ? "Needs signature" : "Falta firma") : (en ? "Needs confirming" : "Falta confirmar")}</span>`;
+    const s = AGR_ST[a.status] || AGR_ST.draft; return `<span class="chip ${s[0]}">${esc(en ? s[1] : s[2])}</span>`;
+  }
+  const agrSigs = (a) => (S.D.agreementSigs || []).filter((s) => s.agreement_id === a.id);
+  const mySig = (a) => agrSigs(a).find((s) => s.email === S.email);
+  const waitingOnMe = (a) => S.role === "decision" && (a.status === "sent" || a.status === "partly_signed") && !mySig(a) && !(a.valid_until && a.valid_until < today());
+  const agrForVersion = (cvId) => (S.D.agreements || []).find((a) => a.source_kind === "change_version" && a.source_id === cvId && a.status !== "void");
+  const SIGN_LIMIT = 500000; // both Josh and Annabel sign at $5,000 and up
+
+  // Signature pad: finger or mouse. Returns a PNG on save.
+  function sigPad(m, holderId) {
+    const box = m.querySelector("#" + holderId); const c = document.createElement("canvas");
+    const w = box.clientWidth || 320, h = 120, r = window.devicePixelRatio || 1; c.width = w * r; c.height = h * r; c.style.cssText = `width:${w}px;height:${h}px;touch-action:none;display:block`;
+    box.appendChild(c); const g = c.getContext("2d"); g.scale(r, r); g.lineWidth = 2.5; g.lineCap = "round"; g.strokeStyle = "#192B38";
+    let down = false, marks = 0, last = null;
+    const pt = (e) => { const b = c.getBoundingClientRect(); return [e.clientX - b.left, e.clientY - b.top]; };
+    c.onpointerdown = (e) => { down = true; last = pt(e); c.setPointerCapture(e.pointerId); };
+    c.onpointermove = (e) => { if (!down) return; const p = pt(e); g.beginPath(); g.moveTo(last[0], last[1]); g.lineTo(p[0], p[1]); g.stroke(); last = p; marks++; modalDirty = true; };
+    c.onpointerup = () => (down = false);
+    return { clear: () => { g.clearRect(0, 0, w, h); marks = 0; }, empty: () => marks < 8, blob: () => new Promise((res) => c.toBlob(res, "image/png")) };
+  }
+  async function uploadSig(pad) { const b = await pad.blob(); const att = await uploadBlob(b, { name: "signature.png", kind: "photo", client_id: uid() }); return att.id; }
+  const padHtml = (id) => `<div class="f" style="font-size:13px;font-weight:600">${L() === "en" ? "Sign with your finger" : "Firma con el dedo"}</div><div style="position:relative;border:1.5px dashed var(--field);border-radius:12px;background:#fff"><div id="${id}"></div><button type="button" class="btn small ghost" data-clear="${id}" style="position:absolute;right:8px;top:8px;min-height:32px">${L() === "en" ? "Clear" : "Borrar"}</button></div>`;
+
+  function agrRows(a) {
+    const en = L() === "en", b = a.body || {}, rows = [];
+    if (a.amount_cents) rows.push([en ? "This change" : "Este cambio", (a.amount_cents > 0 ? "+" : "−") + fMoney(Math.abs(a.amount_cents))]);
+    if (b.new_total_cents) rows.push([en ? "New project total" : "Nuevo total", fMoney(b.new_total_cents)]);
+    if (a.days_impact) rows.push([en ? "Schedule" : "Días", (a.days_impact > 0 ? "+" : "") + a.days_impact + (en ? " days" : " días")]);
+    if (b.payment_effect) rows.push([en ? "Payments" : "Pagos", b.payment_effect]);
+    if (a.valid_until) rows.push([en ? "Price good until" : "Válido hasta", fDate(a.valid_until)]);
+    return rows;
+  }
+  function agrBody(a) {
+    const en = L() === "en", b = a.body || {};
+    return `<section class="card" style="gap:6px"><span class="small">${a.level === 2 ? (en ? "Signed agreement" : "Acuerdo firmado") : (en ? "Recorded agreement" : "Acuerdo registrado")} A-${a.number}${b.change_number ? ` · ${en ? "Change" : "Cambio"} #${b.change_number}` : ""}</span><h2 style="font-size:18px">${esc(a.title)}</h2><span style="white-space:pre-wrap">${esc(a.summary)}</span>
+      ${(b.links || []).map((u) => safeLink(u) ? `<a class="small" href="${esc(u)}" target="_blank" rel="noopener noreferrer">${en ? "Product link" : "Link del producto"} ↗</a>` : "").join("")}</section>
+      ${(b.includes || []).length || (b.excludes || []).length ? `<section class="card" style="gap:4px">${(b.includes || []).length ? `<b>${en ? "Included" : "Incluye"}</b>${b.includes.map((x) => `<span class="small" style="color:var(--ink)">✓ ${esc(x)}</span>`).join("")}` : ""}${(b.excludes || []).length ? `<b style="margin-top:6px">${en ? "Not included" : "No incluye"}</b>${b.excludes.map((x) => `<span class="small" style="color:var(--ink)">— ${esc(x)}</span>`).join("")}` : ""}</section>` : ""}
+      ${agrRows(a).length ? `<section class="card" style="gap:6px">${qTable(agrRows(a).map(([k, v]) => [k, String(v)]))}</section>` : ""}`;
+  }
+  function modalAgreementView(a) {
+    const en = L() === "en", sigs = agrSigs(a);
+    openModal(`A-${a.number} · ${a.title}`, `${agrChip(a)}${agrBody(a)}
+      <section class="card" style="gap:4px"><b>${en ? "Signatures" : "Firmas"}</b>${sigs.map((s) => `<div class="rowh small"><span>${esc(s.name)} · ${s.party === "contractor" ? (en ? "contractor" : "contratista") : (en ? "owner" : "dueño")}</span><span>${s.method === "paper" ? (en ? "signed on paper" : "firmado en papel") : s.method === "signature" ? (en ? "signed" : "firmó") : (en ? "confirmed" : "confirmó")} · ${esc(fWhen(s.created_at))}</span></div>`).join("") || `<span class="small">—</span>`}
+        ${a.status === "partly_signed" ? `<span class="small">${en ? "Waiting for the second signature." : "Falta la segunda firma."}</span>` : ""}</section>
+      ${a.status === "complete" ? `<span class="small">${a.level === 2 ? (en ? "Locked. It can't be edited. A change is always a new agreement." : "Bloqueado. Un cambio siempre es un acuerdo nuevo.") : (en ? "Recorded agreement, not a contract change. Locked." : "Acuerdo registrado, no cambia el contrato. Bloqueado.")}</span>` : ""}
+      ${waitingOnMe(a) ? `<button class="btn primary" id="aSign">${a.level === 2 ? (en ? "Sign" : "Firmar") : (en ? "Confirm" : "Confirmar")}</button>` : a.valid_until && a.valid_until < today() && a.status !== "complete" ? `<div class="small" style="color:var(--warn);font-weight:600">${en ? "This price expired. Ask Ramon for an updated price." : "Este precio venció."}</div>` : ""}`, (m) => {
+      const s = m.querySelector("#aSign"); if (s) s.onclick = () => { closeModal(true); modalSign(a); };
+    });
+  }
+  function modalSign(a) {
+    const en = L() === "en", consent = (S.D.consents || []).some((c) => c.email === S.email);
+    openModal(a.level === 2 ? (en ? "Sign" : "Firmar") + ` A-${a.number}` : (en ? "Confirm" : "Confirmar") + ` A-${a.number}`, `<div class="small">${esc(a.title)}${a.amount_cents ? " · " + (a.amount_cents > 0 ? "+" : "−") + fMoney(Math.abs(a.amount_cents)) : ""}${(a.body || {}).new_total_cents ? ` · ${en ? "new total" : "nuevo total"} ${fMoney(a.body.new_total_cents)}` : ""}</div>
+      ${consent ? "" : `<label class="check" style="align-items:flex-start;gap:12px"><span>${en ? "I agree to sign and receive agreements electronically. I can download a copy any time." : "Acepto firmar y recibir acuerdos de forma electrónica."}</span><input type="checkbox" id="sCon"></label>`}
+      ${a.level === 2 ? `<label class="f">${en ? "Type your full name" : "Escribe tu nombre completo"}<input class="in" id="sName" value="${esc(S.myName || "")}"></label>${padHtml("sPad")}` : `<span class="muted">${en ? "Confirming saves this so nobody has to remember it. It doesn't change the contract." : "Confirmar lo guarda para que nadie tenga que recordarlo."}</span>`}
+      <button class="btn primary" id="save">${a.level === 2 ? (en ? "Sign" : "Firmar") : (en ? "Confirm" : "Confirmar")}</button>
+      <div class="small">${a.level === 2 ? (en ? "Ramon signed when he sent it. Work starts only after it's signed." : "Ramon firmó al mandarlo.") : ""}</div>`, (m) => {
+      const pad = a.level === 2 ? sigPad(m, "sPad") : null;
+      const cl = m.querySelector("[data-clear]"); if (cl) cl.onclick = () => pad.clear();
+      m.querySelector("#save").onclick = (e) => saving(e.target, async () => {
+        if (!consent) { if (!m.querySelector("#sCon").checked) throw new Error(en ? "Check the box to sign electronically." : "Marca la casilla para firmar."); const c = await sb.from("esign_consents").insert({ project_id: S.project.id, statement: "I agree to sign and receive agreements electronically. I can download a copy any time.", device: navigator.userAgent.slice(0, 180) }); if (c.error && !/duplicate/.test(c.error.message || "")) throw c.error; }
+        let sig = null;
+        if (a.level === 2) { if (val(m, "sName").length < 3) throw new Error(en ? "Type your full name." : "Escribe tu nombre completo."); if (pad.empty()) throw new Error(en ? "Sign in the box." : "Firma en el cuadro."); sig = await uploadSig(pad); }
+        const r = await sb.rpc("sign_agreement", { p_id: a.id, p_name: a.level === 2 ? val(m, "sName") : S.myName || S.email, p_signature: sig, p_hash: a.content_hash, p_device: navigator.userAgent.slice(0, 180) });
+        if (r.error) throw r.error;
+        const res = r.data || {};
+        if (!res.ok) throw new Error({ changed: en ? "This changed since it was sent. Reopen it." : "Cambió. Ábrelo otra vez.", expired: en ? "This price expired. Ask Ramon for an updated price." : "Este precio venció.", already_signed: en ? "You already signed this." : "Ya firmaste.", not_allowed: en ? "Only Josh or Annabel can sign." : "Solo la familia firma." }[res.code] || t("not_saved"));
+        if (res.complete && a.kind === "change_order" && (a.body || {}).change_id) {
+          const summary = `Change #${a.body.change_number} signed as agreement A-${a.number}: ${a.title} · ${(a.amount_cents >= 0 ? "+" : "−") + fMoney(Math.abs(a.amount_cents))} · ${a.days_impact || 0} days · ${a.summary}`;
+          const ap = await sb.rpc("approve_record", { p_kind: "change", p_record: a.body.change_id, p_version: a.source_version || 1, p_decision: "approved", p_summary: summary, p_device: navigator.userAgent.slice(0, 180) });
+          if (ap.error) console.warn(ap.error); notify("change_approved", a.body.change_id);
+        } else notify("agreement_signed", a.id);
       });
     });
+  }
+  // Ramon (or the owner) makes the agreement for a change order and signs it when sending.
+  async function makeChangeAgreement(changeId, cv, extra) {
+    const en = L() === "en";
+    const tr = await sb.from("record_translations").select("en").eq("kind", "change_version").eq("record_id", cv.id).maybeSingle();
+    const ch = (S.D.changes || []).find((c) => c.id === changeId) || {};
+    const enT = (tr.data && tr.data.en) || {};
+    const rp = moneyReady() || S.seesMoney ? revenueParts() : { revenue: 0 };
+    const nextN = ((S.D.agreements || []).reduce((mx, a) => Math.max(mx, a.number), 0) || 0) + 1;
+    const amount = Number(cv.price_cents || 0);
+    const row = { project_id: S.project.id, number: nextN, level: 2, kind: "change_order", audience: "money", title: enT.title || (extra && extra.title) || ch.title || "Change", summary: enT.scope || cv.scope || "",
+      body: { change_id: changeId, change_number: (extra && extra.number) || ch.number, includes: cv.includes || [], excludes: cv.excludes || [], links: (extra && extra.links) || [], new_total_cents: rp.revenue + amount, payment_effect: en ? "Added to the last payment, due on completion" : "Added to the last payment, due on completion" },
+      amount_cents: amount, days_impact: Number(cv.days_impact || 0), valid_until: cv.valid_until || null, source_kind: "change_version", source_id: cv.id, source_version: cv.version || 1,
+      owner_signers: Math.abs(amount) >= SIGN_LIMIT ? 2 : 1, rules: ((S.project.settings || {}).agreement_rules) || "california" };
+    const r = await sb.from("agreements").insert(row).select().single(); if (r.error) throw r.error;
+    return r.data;
+  }
+  function modalSendAgreement(a) {
+    const en = L() === "en";
+    openModal(en ? `Sign and send A-${a.number}` : `Firmar y mandar A-${a.number}`, `${agrBody(a)}
+      <div class="small">${en ? "The family sees it in English." : "La familia lo ve en inglés."} ${a.owner_signers === 2 ? (en ? "Josh and Annabel both sign (over $5,000)." : "Firman Josh y Annabel (más de $5,000).") : ""}</div>
+      <label class="f">${en ? "Your full name" : "Tu nombre completo"}<input class="in" id="sName" value="${esc(S.myName || "")}"></label>${padHtml("sPad")}
+      <label class="check" style="align-items:flex-start;gap:12px"><span>${en ? "I sign for the contractor. We don't start this work until the family signs." : "Firmo como contratista. No empezamos este trabajo hasta que la familia firme."}</span><input type="checkbox" id="sOk"></label>
+      <button class="btn primary" id="save">${en ? "Sign and send" : "Firmar y mandar"}</button>`, (m) => {
+      const pad = sigPad(m, "sPad"); m.querySelector("[data-clear]").onclick = () => pad.clear();
+      m.querySelector("#save").onclick = (e) => saving(e.target, async () => {
+        if (!m.querySelector("#sOk").checked) throw new Error(en ? "Check the box first." : "Marca la casilla.");
+        if (val(m, "sName").length < 3 || pad.empty()) throw new Error(en ? "Type your name and sign." : "Escribe tu nombre y firma.");
+        const sig = await uploadSig(pad);
+        const r = await sb.rpc("send_agreement", { p_id: a.id, p_name: val(m, "sName"), p_signature: sig, p_device: navigator.userAgent.slice(0, 180) });
+        if (r.error) throw r.error; if (!(r.data || {}).ok) throw new Error(t("not_saved"));
+        notify("agreement_sent", a.id);
+      });
+    });
+  }
+  // After a change order is created: make its agreement and open Sign and send. Falls back to the old approve if agreements aren't set up yet.
+  async function afterChangeCreated(changeId, cv, extra) {
+    if (!agrReady() || !isTeam()) return;
+    try { const a = await makeChangeAgreement(changeId, cv, extra); await loadAll(); modalSendAgreement(a); }
+    catch (e) { console.warn(e); toast(L() === "en" ? "Saved. The agreement couldn't be made; open the change to try again." : "Guardado. No se pudo hacer el acuerdo."); }
+  }
+  function agreementsSection() {
+    if (!agrReady()) return "";
+    const en = L() === "en", list = (S.D.agreements || []).filter((a) => a.status !== "draft" || isTeam()).slice().sort((x, y) => y.number - x.number);
+    const wait = list.filter(waitingOnMe), f = S.agrFilter || "all";
+    const shown = list.filter((a) => a.status !== "draft" && (f === "all" || (f === "signed" && a.level === 2) || (f === "confirmed" && a.level === 1)));
+    const drafts = isTeam() ? list.filter((a) => a.status === "draft") : [];
+    const item = (a) => `<button class="item" data-act="agreement" data-id="${a.id}"><div class="grow"><span class="ttl">A-${a.number} · ${esc(a.title)}</span><span class="small">${a.amount_cents ? (a.amount_cents > 0 ? "+" : "−") + fMoney(Math.abs(a.amount_cents)) + " · " : ""}${esc(fDate((a.completed_at || a.sent_at || a.created_at).slice(0, 10)))}</span></div>${agrChip(a)}</button>`;
+    return `${wait.length ? `<section class="card" style="border:2px solid var(--primary)"><div class="rowh"><h2>${en ? "Waiting for you" : "Pendiente"}</h2><span class="chip c-warn">${wait.length}</span></div><div class="list">${wait.map(item).join("")}</div></section>` : ""}
+      ${drafts.length ? `<section class="card"><h2>${en ? "Not sent yet" : "Sin mandar"}</h2><div class="list">${drafts.map((a) => item(a).replace('data-act="agreement"', 'data-act="agreement-send"')).join("")}</div></section>` : ""}
+      ${list.length ? `<section class="card"><div class="rowh"><h2>${en ? "Agreements" : "Acuerdos"}</h2></div><div class="chips">${[["all", "All", "Todos"], ["signed", "Signed", "Firmados"], ["confirmed", "Confirmed", "Confirmados"]].map(([k, e2, s2]) => `<button class="pill" data-act="agr-filter" data-k="${k}" aria-pressed="${f === k}">${en ? e2 : s2}</button>`).join("")}</div><div class="list">${shown.map(item).join("") || `<span class="muted">${en ? "None yet." : "Ninguno."}</span>`}</div>
+        <details class="small"><summary>${en ? "What do Signed and Confirmed mean?" : "¿Qué significa Firmado y Confirmado?"}</summary><div style="margin-top:6px;color:var(--ink)">${en ? "<b>Signed</b>: changes the price, the schedule or the work in the contract. Both sides sign, as California requires.<br><b>Confirmed</b>: something agreed that doesn't change the contract, saved so nobody has to remember it.<br>Plans, permits and receipts are saved in Documents below." : "<b>Firmado</b>: cambia precio, días o trabajo. Firman los dos.<br><b>Confirmado</b>: algo acordado que no cambia el contrato."}</div></details></section>` : ""}`;
   }
 
   /* --------------------------- Files and money */
@@ -1609,7 +1747,7 @@
         <div class="small">${L() === "en" ? "Only Marc, Mario and Ramon can see this. Never shown to the family." : "Solo el equipo lo ve."}</div></section>`;
     }
     const logBtn = (isTeam() ? `<button class="btn primary" data-go="money">${L() === "en" ? "Job money: budget, materials, labor" : "Dinero de la obra: presupuesto, materiales, mano de obra"}</button>` : "") + (isTeam() ? `<button class="btn ghost" data-go="log">${L() === "en" ? "Daily log" : "Bitácora diaria"}</button>` : "");
-    return money + costs + logBtn + `<section class="card"><div class="rowh"><h2>${t("documents")}</h2>${isTeam() ? `<button class="btn small ghost" data-act="add-doc">${t("upload_doc")}</button>` : ""}</div><div class="list">${docs || `<div class="empty">—</div>`}</div></section>`;
+    return agreementsSection() + money + costs + logBtn + `<section class="card"><div class="rowh"><h2>${t("documents")}</h2>${isTeam() ? `<button class="btn small ghost" data-act="add-doc">${t("upload_doc")}</button>` : ""}</div><div class="list">${docs || `<div class="empty">—</div>`}</div></section>`;
   }
   function paymentCard(p) {
     const sch = S.D.schedule.find((x) => x.id === p.schedule_id) || {};
@@ -2148,6 +2286,7 @@
       <div class="small">${L() === "en" ? "This posts an approval card in the chat. Nothing changes until a decision-maker approves it." : "Se publica en el chat para aprobación."}</div>
       <button class="btn primary" id="save">${L() === "en" ? "Send for approval" : "Enviar para aprobar"}</button>`, (m) => {
       bindPills(m);
+      let made = null;
       m.querySelector("#save").onclick = (e) => saving(e.target, async () => {
         const n = (S.D.changes.reduce((x, c) => Math.max(x, c.number), 0) || 0) + 1;
         const c = await sb.from("changes").insert({ project_id: S.project.id, number: n, title: val(m, "cTitle") || "Change " + n, current_version: 1, status: "sent" }).select().single(); if (c.error) throw c.error;
@@ -2159,7 +2298,8 @@
         const mr = await sb.from("messages").insert({ project_id: S.project.id, thread_id: th.id, kind: "approval", body: val(m, "cTitle"), lang: L(), meta: { change_id: c.data.id }, client_id: uid() }).select().single();
         if (mr.error) throw mr.error;
         notify("change_needs_approval", c.data.id);
-      });
+        if (cv.data.price_cents != null && cv.data.days_impact != null) made = { id: c.data.id, cv: cv.data, extra: { number: n, title: val(m, "cTitle") } };
+      }).then((ok) => { if (ok && made) afterChangeCreated(made.id, made.cv, made.extra); });
     });
   }
   async function approveChange(id, ver) {
@@ -2473,6 +2613,10 @@
       case "add-room": modalRoom(); break;
       case "add-room-item": modalRoomItem(id); break;
       case "quote-request": modalQuoteRequest(id); break;
+      case "agreement": { const a = (S.D.agreements || []).find((x) => x.id === id); if (a) modalAgreementView(a); break; }
+      case "agreement-send": { const a = (S.D.agreements || []).find((x) => x.id === id); if (a) modalSendAgreement(a); break; }
+      case "agr-filter": S.agrFilter = el.dataset.k; render(); break;
+      case "agree-make": { const ch = S.D.changes.find((c) => c.id === id); const cv = ch && S.D.changeVersions.find((v) => v.change_id === id && v.version === ch.current_version); if (cv) afterChangeCreated(id, cv, { number: ch.number, title: ch.title }); break; }
       case "post-update": modalUpdate(id || null); break;
       case "room-item": modalRoomItem(null, (S.D.roomItems || []).find((x) => x.id === id)); break;
       case "edit-room": modalRoom(S.D.rooms.find((x) => x.id === id)); break;

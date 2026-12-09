@@ -24,6 +24,8 @@ const T = {
     task_clarify: (x) => [`${x.by} needs clarification on: ${x.what}.`],
     change_needs_approval: (x) => [`Change #${x.n} is ready for your approval.`],
     change_approved: (x) => [`${x.by} approved change #${x.n}.`],
+    agreement_sent: (x) => [`Agreement A-${x.n} is ready for you: ${x.what}.`],
+    agreement_signed: (x) => [`${x.by} signed agreement A-${x.n}: ${x.what}.`],
     payment_requested: (x) => [`Payment ${x.n} has been requested. Details are in the app.`],
     payment_sent: (x) => [`${x.by} marked payment ${x.n} as sent.`],
     payment_received: (x) => [`Ramon marked payment ${x.n} as received.`],
@@ -51,6 +53,8 @@ const T = {
     task_clarify: (x) => [`${x.by} necesita aclaración: ${x.what}.`],
     change_needs_approval: (x) => [`El cambio #${x.n} está listo para aprobar.`],
     change_approved: (x) => [`${x.by} aprobó el cambio #${x.n}.`],
+    agreement_sent: (x) => [`El acuerdo A-${x.n} está listo: ${x.what}.`],
+    agreement_signed: (x) => [`${x.by} firmó el acuerdo A-${x.n}: ${x.what}.`],
     payment_requested: (x) => [`Se pidió el pago ${x.n}.`],
     payment_sent: (x) => [`${x.by} marcó el pago ${x.n} como enviado.`],
     payment_received: (x) => [`Se marcó el pago ${x.n} como recibido.`],
@@ -66,7 +70,7 @@ const T = {
 };
 const URGENT = new Set(["crew_late", "visit_canceled", "conflict_flagged"]);
 // Always delivered, even if someone switched email or phone alerts off.
-const ALWAYS = new Set([...URGENT, "payment_requested", "payment_sent", "payment_received", "change_needs_approval", "needs_answer"]);
+const ALWAYS = new Set([...URGENT, "payment_requested", "payment_sent", "payment_received", "change_needs_approval", "needs_answer", "agreement_sent", "agreement_signed"]);
 
 function localHour(tz) {
   try { return Number(new Intl.DateTimeFormat("en-US", { timeZone: tz || "America/Los_Angeles", hour: "numeric", hourCycle: "h23" }).format(new Date())); } catch (e) { return new Date().getUTCHours() - 8; }
@@ -87,6 +91,8 @@ async function details(env, P, event, ref) {
       const a = v.activity_id ? (await db(env, "GET", `activities?id=eq.${v.activity_id}&select=title,sub_emails`))[0] : null;
       x.what = (a && a.title) || "work"; x.subs = (a && a.sub_emails) || []; x.rawDate = vv && vv.visit_date; x.link = `#visit/${v.id}`;
     }
+  } else if (/^agreement/.test(event)) {
+    const a = (await db(env, "GET", `agreements?id=eq.${ref}&project_id=eq.${P}&select=number,title`))[0]; x.n = a && a.number; x.what = (a && a.title) || ""; x.link = "#files";
   } else if (event === "schedule_new") {
     const a = (await db(env, "GET", `activities?id=eq.${ref}&project_id=eq.${P}&select=title,sub_emails`))[0]; x.what = a && a.title; x.subs = (a && a.sub_emails) || []; x.link = "#schedule";
   } else if (event === "conflict_flagged") {
@@ -150,7 +156,8 @@ export async function onRequestPost({ request, env, waitUntil }) {
     case "update_posted": to = members; break;
     case "room_item_answered": to = members.filter((m) => m.email === x.creator || m.role === "decision"); break;
     case "access_confirmed": case "access_suggested": case "conflict_flagged": case "change_approved": case "payment_sent": case "schedule_approved": to = team; break;
-    case "change_needs_approval": case "payment_requested": case "payment_received": to = money(deciders); break;
+    case "change_needs_approval": case "payment_requested": case "payment_received": case "agreement_sent": to = money(deciders); break;
+    case "agreement_signed": to = team.concat(money(deciders)); break;
     case "message": to = members; break;
     case "needs_answer": to = members.filter((m) => m.email === x.target); break;
     case "task_assigned": to = members.filter((m) => (x.owners || [x.owner]).includes(m.email)); break;
