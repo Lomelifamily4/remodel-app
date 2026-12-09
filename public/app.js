@@ -254,6 +254,7 @@
       workBudgets: q("work_budgets"), materials: q("materials", "*", (x) => x.is("archived_at", null).order("created_at")),
       changeCosts: q("change_costs"), optionCosts: q("option_costs"), subAgreements: q("sub_agreements", "*", (x) => x.is("archived_at", null)),
       crew: q("crew", "*", (x) => x.order("name")), crewLogs: q("crew_logs", "*", (x) => x.order("work_day")),
+      costLines: q("cost_lines", "*", (x) => x.is("archived_at", null).order("n")),
     });
     if (["owner", "admin"].includes(S.role)) optional.crewRates = q("crew_rates");
     const oKeys = Object.keys(optional); const oRes = Promise.all(oKeys.map((k) => optional[k]));
@@ -406,6 +407,7 @@
     if (S.page && S.page.type === "print-schedule") { $app.innerHTML = printSchedule(); bind(); return; }
     const tabs = isSub() ? [["project", "home"], ["schedule", "cal"], ["rooms", "grid"], ["chat", "chat"]] : [["project", "home"], ["schedule", "cal"], ["rooms", "grid"], ["chat", "chat"], ["files", "file"]];
     const unread = unreadCount();
+    setBadge(unread);
     let body = "";
     try {
       if (S.page && S.page.type === "visit") body = pageVisit();
@@ -878,6 +880,13 @@
     if (!mine && tr[L()]) return tr[L()];
     return m.body || m.transcript || "";
   }
+  // Red number on the Home Screen icon = unread messages and updates. Needs alerts turned on (iPhone: iOS 16.4+, app added to Home Screen).
+  let lastBadge = -1;
+  function setBadge(n) {
+    if (n === lastBadge) return; lastBadge = n;
+    try { if ("setAppBadge" in navigator) (n > 0 ? navigator.setAppBadge(n) : navigator.clearAppBadge()).catch(() => {}); } catch (e) {}
+    try { if (window.caches) caches.open("ra-badge").then((c) => c.put("/__badge", new Response(String(n)))).catch(() => {}); } catch (e) {}
+  }
   function unreadCount() {
     const readSet = new Set(S.D.reads.filter((r) => r.email === S.email).map((r) => r.message_id));
     return S.D.messages.filter((m) => m.author_email !== S.email && !readSet.has(m.id) && m.kind !== "system").length;
@@ -985,6 +994,18 @@
   const CAT = { materials: ["Materials", "Materiales"], labor: ["Labor", "Mano de obra"], subs: ["Subcontractors", "Subcontratistas"], other: ["Other", "Otro"] };
   const catName = (k) => (CAT[k] || CAT.other)[L() === "en" ? 0 : 1];
   const costAmt = (c) => (c.is_return ? -1 : 1) * Number(c.total_cents || 0);
+  const linesReady = () => Array.isArray(S.D.costLines);
+  // Every cost split into its parts: one per receipt line when the receipt is itemized, otherwise the whole receipt.
+  // A line with no trade or work of its own follows the receipt.
+  function costParts() {
+    const lines = S.D.costLines || []; const out = [];
+    (S.D.costs || []).forEach((c) => {
+      const ls = lines.filter((l) => l.cost_id === c.id); const sign = c.is_return ? -1 : 1;
+      if (!ls.length) out.push({ cost: c, activity_id: c.activity_id, trade: c.trade || "other", category: c.category === "subs" ? "subs" : "materials", cents: costAmt(c) });
+      else ls.forEach((l) => out.push({ cost: c, line: l, activity_id: l.activity_id || c.activity_id, trade: l.trade || c.trade || "other", category: c.category === "subs" ? "subs" : "materials", cents: sign * Number(l.share_cents || 0) }));
+    });
+    return out;
+  }
   function revenueParts() {
     const total = (S.D.contract && S.D.contract.total_cents) || 0;
     const approved = (S.D.changes || []).filter((c) => c.status === "approved");
@@ -1002,9 +1023,8 @@
   function workMoney(a) {
     const x = MX(); const b = x.budgets.find((r) => r.activity_id === a.id) || {};
     const budget = { materials: Number(b.materials_cents || 0), labor: Number(b.labor_cents || 0), subs: Number(b.subs_cents || 0) };
-    const costs = x.costs.filter((c) => c.activity_id === a.id);
     const actual = { materials: 0, labor: 0, subs: 0 };
-    costs.forEach((c) => { const k = c.category === "subs" ? "subs" : "materials"; actual[k] += costAmt(c); });
+    costParts().filter((p) => p.activity_id === a.id).forEach((p) => (actual[p.category] += p.cents));
     x.logs.filter((l) => l.activity_id === a.id).forEach((l) => (actual.labor += Number(l.cost_cents || 0)));
     const mats = x.mats.filter((m) => m.activity_id === a.id && !m.archived_at);
     const agrees = x.agrees.filter((g) => g.activity_id === a.id && !g.archived_at);
@@ -1017,17 +1037,19 @@
   function jobTotals() {
     const x = MX(); const rev = revenueParts();
     const works = S.D.activities.map((a) => ({ a, w: workMoney(a) }));
-    const unlinked = x.costs.filter((c) => !c.activity_id);
-    const unlinkedCents = unlinked.reduce((s, c) => s + costAmt(c), 0);
+    const parts = costParts(); const loose = parts.filter((p) => !p.activity_id);
+    const unlinked = [...new Set(loose.map((p) => p.cost))];
+    const unlinkedCents = loose.reduce((s, p) => s + p.cents, 0);
+    const byTrade = {}; parts.forEach((p) => (byTrade[p.trade] = (byTrade[p.trade] || 0) + p.cents));
     const chg = rev.approved.reduce((s, c) => s + chgCostCents(changeCostOf(c)), 0);
     const opt = (S.D.selections || []).reduce((s, sel) => { const o = x.optCosts.find((r) => r.selection_id === sel.id && r.option_key === sel.chosen_option); return s + (o ? Number(o.cost_cents || 0) : 0); }, 0);
     const projected = works.reduce((s, r) => s + r.w.projected, 0) + unlinkedCents + chg + opt;
     const budget = works.reduce((s, r) => s + r.w.B, 0) + chg + opt;
     const spent = x.costs.reduce((s, c) => s + costAmt(c), 0) + x.logs.reduce((s, l) => s + Number(l.cost_cents || 0), 0);
     const byCat = { materials: 0, labor: 0, subs: 0 };
-    x.costs.forEach((c) => (byCat[c.category === "subs" ? "subs" : "materials"] += costAmt(c)));
+    parts.forEach((p) => (byCat[p.category] += p.cents));
     x.logs.forEach((l) => (byCat.labor += Number(l.cost_cents || 0)));
-    return { rev, works, unlinked, unlinkedCents, chg, opt, projected, budget, spent, byCat, profit: rev.revenue - projected, cash: rev.received - spent };
+    return { rev, works, unlinked, unlinkedCents, byTrade, chg, opt, projected, budget, spent, byCat, profit: rev.revenue - projected, cash: rev.received - spent };
   }
   function missingLaborDays() {
     const x = MX(); const td = today(); const from = addDays(td, -14); const out = [];
@@ -1072,6 +1094,7 @@
       ${att.length ? `<section class="card"><h2>${en ? "Needs attention" : "Pendientes"}</h2><div class="list">${att.join("")}</div></section>` : `<section class="card"><b>✓ ${en ? "Nothing needs attention." : "Todo en orden."}</b></section>`}
       <div class="row" style="flex-wrap:wrap;gap:8px"><button class="btn ghost" data-go="compras">${en ? "Shopping list" : "Lista de compras"}</button><button class="btn ghost" data-act="add-cost">+ ${en ? "Receipt" : "Recibo"}</button>${canRates() ? `<button class="btn ghost" data-act="crew-rates">${en ? "Crew & rates" : "Equipo y tarifas"}</button>` : `<button class="btn ghost" data-act="crew-rates">${en ? "Crew" : "Equipo"}</button>`}</div>
       <section class="card"><h2>${en ? "By category" : "Por categoría"}</h2>${["materials", "labor", "subs"].map((k) => `<div class="rowh"><span>${catName(k)}</span><b>${fM(J.byCat[k])}</b></div>`).join("")}
+        <details><summary class="small">${en ? "By trade" : "Por oficio"}</summary>${Object.entries(J.byTrade).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<div class="rowh small"><span>${esc(workLabel(k))}</span><b>${fM(v)}</b></div>`).join("")}</details>
         <details><summary class="small">${en ? "Budget: original and with changes" : "Presupuesto: original y con cambios"}</summary><div class="rowh"><span>${en ? "Work budgets" : "Presupuestos de trabajo"}</span><b>${fM(J.budget - J.chg - J.opt)}</b></div><div class="rowh"><span>+ ${en ? "Change orders (your cost)" : "Cambios (tu costo)"}</span><b>${fM(J.chg)}</b></div><div class="rowh"><span>+ ${en ? "Finish upgrades (your cost)" : "Acabados extra (tu costo)"}</span><b>${fM(J.opt)}</b></div><div class="rowh"><span>${en ? "Revised budget" : "Presupuesto revisado"}</span><b>${fM(J.budget)}</b></div></details></section>
       <section class="card"><h2>${en ? "By piece of work" : "Por trabajo"}</h2><div class="list">${workRows || `<span class="muted">${en ? "No budgets or costs yet. Tap a piece of work below to set its budget." : "Aún no hay presupuestos."}</span>`}</div>
         ${others.length ? `<details><summary class="small">${en ? "Work without money yet" : "Trabajos sin dinero aún"} (${others.length})</summary><div class="list">${others.map((r) => `<button class="item" data-act="work-money" data-id="${r.a.id}"><div class="grow"><span class="ttl">${esc(r.a.title)}</span></div></button>`).join("")}</div></details>` : ""}</section>
@@ -1232,7 +1255,7 @@
     await translateNow({ message_id: r.data.id }); notify("update_posted", r.data.id);
   }
   function modalLinkCosts() {
-    const en = L() === "en"; const list = MX().costs.filter((c) => !c.activity_id);
+    const en = L() === "en"; const list = [...new Set(costParts().filter((p) => !p.activity_id).map((p) => p.cost))];
     openModal(en ? "Link receipts to work" : "Ligar recibos", `<div class="list">${list.map((c) => `<div class="item" style="cursor:default;flex-wrap:wrap"><div class="grow"><span class="ttl">${esc(c.vendor || "—")} · ${fMoney(c.total_cents)}</span><span class="small">${esc(c.spent_on ? fDate(c.spent_on) : "")} ${esc((c.note || "").slice(0, 60))}</span></div><select class="in lk" data-id="${c.id}" style="max-width:180px">${workOptions("")}</select></div>`).join("")}</div>
       <button class="btn primary" id="save">${t("save")}</button>`, (m) => (m.querySelector("#save").onclick = (e) => saving(e.target, async () => {
       for (const el of m.querySelectorAll(".lk")) if (el.value) { const r = await sb.from("costs").update({ activity_id: el.value }).eq("id", el.dataset.id); if (r.error) throw r.error; }
@@ -1243,8 +1266,9 @@
     const q = (v) => `"${String(v == null ? "" : v).replace(/"/g, '""')}"`;
     const work = (id) => (S.D.activities.find((a) => a.id === id) || {}).title || "";
     const rows = [["date", "type", "work", "vendor_or_crew", "category", "amount", "reference", "note", "receipt_photo", "sent_before"]];
-    x.costs.forEach((c) => rows.push([c.spent_on, c.is_return ? "return" : c.category === "subs" ? "sub payment" : "receipt", work(c.activity_id), c.vendor, c.category || "materials", (costAmt(c) / 100).toFixed(2), c.ref || "", c.note || "", c.attachment_id ? "in app" : "", c.exported_at ? "yes" : ""]));
-    x.logs.forEach((l) => rows.push([l.work_day, "crew day", work(l.activity_id), (l.entries || []).map((e) => `${e.name} ${e.hours}h`).join("; "), "labor", (Number(l.cost_cents || 0) / 100).toFixed(2), "", `${l.total_hours} hours`, "", l.exported_at ? "yes" : ""]));
+    rows[0].splice(5, 0, "trade", "item");
+    costParts().forEach((p) => { const c = p.cost; rows.push([c.spent_on, c.is_return ? "return" : c.category === "subs" ? "sub payment" : "receipt", work(p.activity_id), c.vendor, c.category || "materials", workLabel(p.trade), p.line ? p.line.name : "", (p.cents / 100).toFixed(2), c.ref || "", c.note || "", c.attachment_id ? "in app" : "", c.exported_at ? "yes" : ""]); });
+    x.logs.forEach((l) => rows.push([l.work_day, "crew day", work(l.activity_id), (l.entries || []).map((e) => `${e.name} ${e.hours}h`).join("; "), "labor", "", "", (Number(l.cost_cents || 0) / 100).toFixed(2), "", `${l.total_hours} hours`, "", l.exported_at ? "yes" : ""]));
     const csv = rows.map((r) => r.map(q).join(",")).join("\n");
     const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" })); a.download = `jamison-job-costs-${today()}.csv`; document.body.appendChild(a); a.click(); a.remove();
     const now = new Date().toISOString();
@@ -1282,7 +1306,7 @@
     let costs = "";
     if (isTeam()) {
       const total = S.D.costs.reduce((a, c) => a + Number(c.total_cents || 0), 0);
-      const byTrade = {}; S.D.costs.forEach((c) => (byTrade[c.trade || "other"] = (byTrade[c.trade || "other"] || 0) + Number(c.total_cents || 0)));
+      const byTrade = {}; costParts().forEach((p) => (byTrade[p.trade] = (byTrade[p.trade] || 0) + p.cents));
       costs = `<section class="card"><div class="rowh"><h2>${L() === "en" ? "Job costs" : "Costos"} · ${t("private_team")}</h2><button class="btn small ghost" data-act="add-cost">+ ${L() === "en" ? "Receipt" : "Recibo"}</button></div>
         <div class="rowh"><span class="muted">${L() === "en" ? "Total spent" : "Total gastado"}</span><b>${fMoney(total)}</b></div>
         <div class="chips">${Object.entries(byTrade).map(([k, v]) => `<span class="chip c-mute">${esc(workLabel(k))} ${fMoney(v)}</span>`).join("")}</div>
@@ -2037,13 +2061,49 @@
           ${moneyReady() ? `<label class="f">${en ? "For which work" : "Para qué trabajo"}<select class="in" id="cW">${workOptions(el.dataset.work || "")}</select></label>
           <div class="grid2"><label class="f">${en ? "Kind" : "Tipo"}<select class="in" id="cK"><option value="materials">${catName("materials")}</option><option value="other">${catName("other")}</option></select></label><label class="check" style="border:0">${en ? "This is a return (money back)" : "Es devolución (reembolso)"}<input type="checkbox" id="cRet"></label></div>
           <div id="cMats"></div>` : ""}
-          <label class="f">${en ? "Items / note" : "Artículos / nota"}<textarea class="in" id="cN" rows="3"></textarea></label>
+          ${linesReady() ? `<div id="cLines"></div>` : ""}
+          <label class="f">${linesReady() ? (en ? "Note (optional)" : "Nota (opcional)") : (en ? "Items / note" : "Artículos / nota")}<textarea class="in" id="cN" rows="${linesReady() ? 2 : 3}"></textarea></label>
           <button class="btn primary" id="save">${t("save")}</button><div class="small">${t("private_team")}</div>`, (m) => {
           let att = null, reading = null;
           const showMats = () => { const box = m.querySelector("#cMats"); if (!box) return; const w = val(m, "cW");
             const list = MX().mats.filter((x) => !x.archived_at && x.status !== "picked_up" && (!w || x.activity_id === w));
             box.innerHTML = list.length ? `<div class="f" style="font-size:13px;font-weight:600">${en ? "Which listed items did you buy?" : "¿Qué compraste de la lista?"}</div>` + list.slice(0, 20).map((x) => `<label class="check">${x.qty ? esc(String(x.qty)) + " × " : ""}${esc(x.name)}${x.est_cents ? " · " + fMoney(x.est_cents) : ""}<input type="checkbox" class="cMat" value="${x.id}"></label>`).join("") : ""; };
-          const cw = m.querySelector("#cW"); if (cw) { cw.onchange = showMats; showMats(); }
+          // Receipt lines: each starts as "same as the receipt"; change trade or work only where it differs.
+          let rows = [], tax = null;
+          const lineAmounts = () => { const T = toCents(val(m, "cT")); const items = rows.filter((r) => r.name.trim() && r.amount > 0); const sum = items.reduce((a, r) => a + r.amount, 0);
+            const rest = tax != null && T - sum - tax > 50 ? T - sum - tax : 0;
+            const all = items.concat(rest ? [{ name: en ? "Rest of receipt (couldn't read)" : "Resto del recibo (no se leyó)", amount: rest, trade: "", work: "", is_rest: true }] : []);
+            const base = all.reduce((a, r) => a + r.amount, 0); let left = T;
+            all.forEach((r, i) => { r.share = i === all.length - 1 ? left : Math.round((T * r.amount) / (base || 1)); left -= r.share; });
+            return { all, T, base }; };
+          const tradeOf = (r) => r.trade || val(m, "cTr") || "other";
+          const showLines = () => { const box = m.querySelector("#cLines"); if (!box) return;
+            const recTr = workLabel(val(m, "cTr") || "other"); const recW = (S.D.activities.find((a) => a.id === val(m, "cW")) || {}).title || (en ? "no work" : "sin trabajo");
+            const { all, T, base } = lineAmounts(); const sums = {}; all.forEach((r) => (sums[tradeOf(r)] = (sums[tradeOf(r)] || 0) + r.share));
+            box.innerHTML = `<div class="rowh"><b>${en ? "Items" : "Artículos"}</b><span class="small">${en ? `Each follows the receipt (${esc(recTr)} · ${esc(recW)}) unless you change it` : `Cada uno sigue el recibo (${esc(recTr)} · ${esc(recW)}) si no lo cambias`}</span></div>
+              ${rows.map((r, i) => `<div class="card" style="padding:10px;gap:6px"><div class="grid2" style="grid-template-columns:minmax(0,1fr) 96px"><input class="in lnN" data-i="${i}" value="${esc(r.name)}" placeholder="${en ? "Item" : "Artículo"}"><input class="in lnA" data-i="${i}" inputmode="decimal" value="${r.amount ? (r.amount / 100).toFixed(2) : ""}" placeholder="$"></div>
+                <div class="grid2"><select class="in lnT" data-i="${i}"><option value="">${en ? "Same trade" : "Mismo oficio"} (${esc(recTr)})</option>${TRADES.map((x) => `<option value="${x}" ${r.trade === x ? "selected" : ""}>${esc(workLabel(x))}</option>`).join("")}</select>
+                ${moneyReady() ? `<select class="in lnW" data-i="${i}"><option value="">${en ? "Same work" : "Mismo trabajo"}</option>${S.D.activities.map((a) => `<option value="${a.id}" ${r.work === a.id ? "selected" : ""}>${esc(a.title)}</option>`).join("")}</select>` : ""}</div>
+                ${r.material ? `<span class="small">✓ ${en ? "On the shopping list" : "En la lista de compras"}: ${esc((MX().mats.find((x) => x.id === r.material) || {}).name || "")}</span>` : ""}</div>`).join("")}
+              <button type="button" class="btn small ghost" id="lnAdd">+ ${en ? "Add item" : "Agregar artículo"}</button>
+              ${all.length ? `<div class="card" style="gap:4px">${all.filter((r) => r.is_rest).map((r) => `<div class="rowh small"><span>${esc(r.name)}</span><span>${fMoney(r.share)}</span></div>`).join("")}
+                ${Object.entries(sums).map(([k, v]) => `<div class="rowh small"><span>${esc(workLabel(k))}</span><b>${fMoney(v)}</b></div>`).join("")}
+                <div class="rowh"><b>${en ? "Total" : "Total"}${tax != null ? ` <span class="small" style="font-weight:400">(${en ? "includes tax" : "incluye impuesto"} ${fMoney(tax)}, ${en ? "shared by price" : "repartido por precio"})</span>` : ""}</b><b>${T ? fMoney(T) + " ✓" : "—"}</b></div></div>` : ""}`;
+            box.querySelectorAll(".lnN").forEach((el) => (el.oninput = () => { rows[el.dataset.i].name = el.value; }));
+            box.querySelectorAll(".lnA").forEach((el) => (el.onchange = () => { rows[el.dataset.i].amount = toCents(el.value); showLines(); }));
+            box.querySelectorAll(".lnT").forEach((el) => (el.onchange = () => { rows[el.dataset.i].trade = el.value; modalDirty = true; showLines(); }));
+            box.querySelectorAll(".lnW").forEach((el) => (el.onchange = () => { rows[el.dataset.i].work = el.value; modalDirty = true; showLines(); }));
+            box.querySelector("#lnAdd").onclick = () => { rows.push({ name: "", amount: 0, trade: "", work: "" }); showLines(); const ns = box.querySelectorAll(".lnN"); ns[ns.length - 1].focus(); };
+          };
+          // Match a receipt line to an open shopping-list item by shared words ("Exterior paint 5 gal" ~ "BEHR exterior paint 5gal").
+          const words = (x) => new Set(String(x || "").toLowerCase().replace(/[^a-z0-9áéíóúñ ]/g, " ").split(/\s+/).filter((w) => w.length >= 3 && !["gal", "the", "and", "for", "con", "pkg", "each"].includes(w)));
+          const matchMat = (name) => { const a = words(name); let best = null, bestN = 0;
+            MX().mats.filter((x) => !x.archived_at && x.status !== "picked_up").forEach((x) => { const b = words(x.name); const n = [...b].filter((w) => a.has(w)).length; if (n > bestN && (n >= 2 || (b.size === 1 && n === 1))) { best = x; bestN = n; } });
+            return best; };
+          const cw = m.querySelector("#cW"); if (cw) { cw.onchange = () => { showMats(); showLines(); }; showMats(); }
+          const ctr = m.querySelector("#cTr"); if (ctr) ctr.addEventListener("change", showLines);
+          const ct = m.querySelector("#cT"); if (ct) ct.addEventListener("change", showLines);
+          showLines();
           const msg = (h, warn) => { const d = m.querySelector("#cMsg"); d.innerHTML = h; d.style.color = warn ? "var(--warn)" : ""; d.style.fontWeight = warn ? "600" : ""; };
           m.querySelector("#cF").onchange = () => {
             const f = m.querySelector("#cF").files[0]; if (!f) return;
@@ -2058,8 +2118,15 @@
                 const r = await api("receipt", { project_id: S.project.id, attachment_id: att.id });
                 const set = (id, v) => { const el = m.querySelector("#" + id); if (el && v != null && v !== "") el.value = v; };
                 set("cV", r.vendor); set("cT", r.total != null ? r.total.toFixed(2) : null); set("cD", r.date); set("cTr", r.trade);
-                const items = (r.items || []).map((i) => `${i.qty && i.qty !== 1 ? i.qty + "× " : ""}${i.name}${i.amount != null ? " $" + i.amount.toFixed(2) : ""}`).join("\n");
-                set("cN", [items, r.tax != null ? (en ? "Tax $" : "Impuesto $") + r.tax.toFixed(2) : ""].filter(Boolean).join("\n"));
+                if (linesReady()) {
+                  tax = r.tax != null ? Math.round(r.tax * 100) : null;
+                  rows = (r.items || []).filter((i) => i.amount != null).map((i) => ({ name: `${i.qty && i.qty !== 1 ? i.qty + "× " : ""}${i.name}`, qty: i.qty, amount: Math.round(i.amount * 100), trade: "", work: "", material: (matchMat(i.name) || {}).id || "" }));
+                  showLines();
+                  rows.forEach((x) => { if (x.material) { const cb = m.querySelector(`.cMat[value="${x.material}"]`); if (cb) cb.checked = true; } });
+                } else {
+                  const items = (r.items || []).map((i) => `${i.qty && i.qty !== 1 ? i.qty + "× " : ""}${i.name}${i.amount != null ? " $" + i.amount.toFixed(2) : ""}`).join("\n");
+                  set("cN", [items, r.tax != null ? (en ? "Tax $" : "Impuesto $") + r.tax.toFixed(2) : ""].filter(Boolean).join("\n"));
+                }
                 if (r.readable) msg("✓ " + (en ? "Filled in from the receipt. Check the total before saving." : "Llenado del recibo. Revisa el total antes de guardar."));
                 else msg("! " + (en ? "Couldn't read everything" : "No se pudo leer todo") + (r.note ? ": " + esc(r.note) : "") + ". " + (en ? "Fill in what's missing." : "Llena lo que falta."), true);
               } catch (e) { msg("! " + esc(e.message || (en ? "Couldn't read it. Fill in by hand." : "No se pudo leer. Llénalo a mano.")) + (e.detail ? `<br><span class="small" style="font-weight:400">${en ? "Reason" : "Motivo"}: ${esc(e.detail)}</span>` : ""), true); }
@@ -2071,6 +2138,11 @@
             const r = await sb.from("costs").insert({ project_id: S.project.id, vendor: val(m, "cV") || null, total_cents: toCents(val(m, "cT")), spent_on: val(m, "cD") || null, trade: val(m, "cTr"), room_id: val(m, "cR") || null, change_id: val(m, "cC") || null, attachment_id: att ? att.id : null, note: val(m, "cN") || null,
               ...(moneyReady() ? { activity_id: val(m, "cW") || null, category: val(m, "cK") || "materials", is_return: !!(m.querySelector("#cRet") || {}).checked } : {}) }).select().single();
             if (r.error) throw r.error;
+            if (linesReady()) {
+              const { all } = lineAmounts(); const recW = val(m, "cW") || null;
+              if (all.length) { const lr = await sb.from("cost_lines").insert(all.map((x, i) => ({ project_id: S.project.id, cost_id: r.data.id, n: i, name: x.name.trim(), qty: x.qty == null ? null : Number(x.qty) || null, amount_cents: x.amount, share_cents: x.share,
+                trade: x.trade || null, activity_id: x.work && x.work !== recW ? x.work : null, material_id: x.material || null, is_rest: !!x.is_rest }))); if (lr.error) throw lr.error; }
+            }
             const bought = [...m.querySelectorAll(".cMat:checked")].map((c) => c.value);
             if (bought.length) { const u = await sb.from("materials").update({ status: "picked_up", cost_id: r.data.id, updated_at: new Date().toISOString() }).in("id", bought); if (u.error) throw u.error; }
             if (r.error) throw r.error;

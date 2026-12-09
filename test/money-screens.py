@@ -57,7 +57,18 @@ with sync_playwright() as p:
             pg.click("main [data-act=add-cost]"); pg.wait_for_timeout(200)
             pg.select_option("#cW", index=1); pg.wait_for_timeout(100); pg.set_input_files("#cF", JPG); pg.wait_for_timeout(1200)
             if pg.locator(".cMat").count(): pg.locator(".cMat").first.check()
+            nl = pg.locator("#modal .lnN").count()
+            if nl < 1: errors.append(f"{role}: receipt items not listed")
+            else:
+                pg.select_option("#modal .lnT >> nth=0", "electrical"); pg.wait_for_timeout(150)
             shot("receipt-work"); pg.click("#modal #save"); pg.wait_for_timeout(400)
+            lines = pg.evaluate("window.__CALLS.filter(c => c[0]==='cost_lines' && c[1]==='insert').map(c => c[2]).flat()")
+            if not lines: errors.append(f"{role}: no receipt lines saved")
+            else:
+                if sum(l["share_cents"] for l in lines) != 18437: errors.append(f"{role}: lines don't add up to the total: {[l['share_cents'] for l in lines]}")
+                if lines[0]["trade"] != "electrical": errors.append(f"{role}: changed trade not saved")
+                if not any(l.get("is_rest") for l in lines): errors.append(f"{role}: no 'rest of receipt' line for the unread part")
+                if lines[-1]["trade"] is not None: errors.append(f"{role}: untouched line should follow the receipt")
             ins = pg.evaluate("window.__CALLS.filter(c => c[0]==='costs' && c[1]==='insert').map(c => c[2])")
             if not ins or not ins[-1].get("activity_id"): errors.append(f"{role}: receipt not linked to work: {ins}")
             pg.goto("http://127.0.0.1:8799/#money"); pg.wait_for_timeout(400)

@@ -61,7 +61,7 @@
     ...(TEAM_ONLY() ? {
       work_budgets: [{ activity_id: A1, project_id: P, materials_cents: 160000, labor_cents: 240000, subs_cents: 0 }, { activity_id: A4, project_id: P, materials_cents: 50000, labor_cents: 30000, subs_cents: 0 }],
       materials: [{ id: "m1", project_id: P, activity_id: A1, name: "Exterior paint 5 gal", qty: 4, store: "Home Depot", est_cents: 59900, status: "to_buy" }, { id: "m2", project_id: P, activity_id: A4, name: "LVP flooring", qty: 22, store: "Floor & Decor", est_cents: null, status: "ordered", order_ref: "FD-1182", eta: d(2) }],
-      sub_agreements: [], change_costs: [], option_costs: [],
+      sub_agreements: [], change_costs: [], option_costs: [], cost_lines: [{ id: "ln1", project_id: P, cost_id: "c2", n: 0, name: "Wire nuts", amount_cents: 1000, share_cents: 1078, trade: "electrical", activity_id: null }, { id: "ln2", project_id: P, cost_id: "c2", n: 1, name: "Tape", amount_cents: 2905, share_cents: 3132, trade: null, activity_id: A4 }],
       crew: [{ id: "cw1", project_id: P, name: "Luis", active: true }, { id: "cw2", project_id: P, name: "Beto", active: true }],
       crew_logs: [{ id: "cl1", project_id: P, activity_id: A1, work_day: d(-1), entries: [{ crew_id: "cw1", name: "Luis", hours: 8 }, { crew_id: "cw2", name: "Beto", hours: 8 }], total_hours: 16, cost_cents: 43200 }],
       crew_rates: ROLE === "lead" ? [] : [{ crew_id: "cw1", project_id: P, rate_cents: 2800 }],
