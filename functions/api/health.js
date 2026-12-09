@@ -16,6 +16,15 @@ export async function onRequestGet({ env }) {
       out.sign_in_admin = r.ok ? "ok" : `FAILED ${r.status}: ${(await r.text()).slice(0, 200)}`;
     } catch (e) { out.sign_in_admin = "FAILED: " + String(e.message || e).slice(0, 200); }
   }
+  if (env.ANTHROPIC_API_KEY) {
+    try {
+      const r = await fetch("https://api.anthropic.com/v1/messages", { method: "POST",
+        headers: { "x-api-key": env.ANTHROPIC_API_KEY, "anthropic-version": "2023-06-01", "content-type": "application/json" },
+        body: JSON.stringify({ model: env.TRANSLATE_MODEL || "claude-haiku-5-5", max_tokens: 20, messages: [{ role: "user", content: "Translate to English, reply with only the translation: Hoy pintamos la pared." }] }) });
+      const t = await r.text();
+      out.translation = r.ok ? "ok: " + ((JSON.parse(t).content || [])[0] || {}).text : `FAILED ${r.status}: ${t.slice(0, 200)}`;
+    } catch (e) { out.translation = "FAILED: " + String(e.message || e).slice(0, 200); }
+  }
   out.files_bucket = env.FILES ? "connected" : "MISSING";
   out.voice_ai = env.AI ? "connected" : "MISSING";
   out.photo_converter = env.IMAGES ? "connected" : "MISSING";

@@ -252,6 +252,7 @@
     const res = await Promise.all(keys.map((k) => tasks[k]));
     let failed = false;
     keys.forEach((k, i) => { if (res[i].error) { failed = true; console.warn(k, res[i].error.message); } else S.D[k] = res[i].data; });
+    setTimeout(retryMissingTranslations, 1500);
     S.D.messages = (S.D.messages || []).slice().reverse();
     const ids = S.D.messages.map((m) => m.id);
     if (ids.length) { const r = await sb.from("message_reads").select("message_id,email,read_at").in("message_id", ids.slice(-200)); if (!r.error) S.D.reads = r.data; }
@@ -717,6 +718,13 @@
   const trItem = (id) => api("translate", { room_item_id: id }).then(() => loadAll()).catch(() => {});
   const ITEM_ST = { open: ["c-warn", "Waiting for Ramon", "Esperando a Ramon"], scheduled: ["c-info", "On the schedule", "En la agenda"], done: ["c-ok", "✓ Done", "✓ Hecho"], not_doing: ["c-mute", "Not doing", "No se hará"] };
   // Updates: Ramon explains in plain words what the crew is doing. Saved in the room's chat (one record), translated, shown up top.
+  // Self-repair: any message still missing its translation after a minute gets translated again (once per message per session).
+  const trRetried = new Set();
+  function retryMissingTranslations() {
+    const now = Date.now();
+    (S.D.messages || []).filter((m) => m.body && m.kind !== "quick" && m.kind !== "approval" && (!m.translations || !m.translations.en || !m.translations["es-MX-SON"]) && now - new Date(m.created_at).getTime() > 60000 && now - new Date(m.created_at).getTime() < 14 * 864e5 && !trRetried.has(m.id))
+      .slice(0, 5).forEach((m) => { trRetried.add(m.id); api("translate", { message_id: m.id }).then((r) => { if (r && r.ok && !r.skipped) loadAll(); }).catch(() => {}); });
+  }
   function updatesFor(roomId) {
     const ths = S.D.threads.filter((x) => roomId ? x.kind === "room" && x.ref_id === roomId : x.kind === "room" || x.kind === "general");
     const ids = new Set(ths.map((x) => x.id));
