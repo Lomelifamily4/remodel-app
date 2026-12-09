@@ -157,6 +157,7 @@ create table if not exists public.activities (
   inspection_passed_at timestamptz,
   material_status text,                          -- null | ordered | received
   material_note text,
+  scope_items jsonb,                             -- what's included, e.g. {"lights":6,"switches":4}
   depends_on uuid[] not null default '{}',
   notes text,
   created_by text default public.jwt_email(),
@@ -1069,3 +1070,5 @@ alter table public.record_translations enable row level security;
 select public._pol('record_translations','record_translations_read','select','public.is_member(project_id)');
 grant select on public.record_translations to authenticated;
 grant select, insert on public.record_translations to service_role;
+
+alter table public.activities add column if not exists scope_items jsonb;   -- 2026-12-08

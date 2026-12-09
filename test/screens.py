@@ -148,6 +148,18 @@ with sync_playwright() as p:
             pg.click("#modal #save"); pg.wait_for_timeout(700)
             last = pg.evaluate("JSON.stringify(window.__CALLS.filter(c => c[0]==='messages' && c[1]==='insert').slice(-1))")
             if '"update":true' not in last.replace(" ", ""): errors.append("owner: update not saved as update " + last[:160])
+            # trade-specific work form: electrical shows "What's included", hides dust/drying
+            pg.goto("http://127.0.0.1:8799/#rooms"); pg.wait_for_timeout(400)
+            pg.click("main [data-go^='room/']:has-text('Living room')"); pg.wait_for_timeout(300)
+            pg.locator("[data-act=activity]", has_text="Lighting").first.click(); pg.wait_for_timeout(300); shot("work-electrical")
+            if not pg.locator("#aScope").is_visible(): errors.append("owner: no What's included for lighting")
+            if pg.locator("[data-imp=dust]").is_visible(): errors.append("owner: dust shown for lighting")
+            if pg.input_value(".sc[data-k=lights]") != "6": errors.append("owner: light count not loaded")
+            pg.select_option("#aTrade", "paint"); pg.wait_for_timeout(100)
+            if pg.locator("#aScope").is_visible() or not pg.locator("[data-imp=cure]").is_visible(): errors.append("owner: paint form wrong")
+            pg.select_option("#aTrade", "lighting"); pg.fill(".sc[data-k=fans]", "2"); pg.click("#modal #save"); pg.wait_for_timeout(500)
+            last = pg.evaluate("JSON.stringify(window.__CALLS.filter(c => c[0]==='activities' && c[1]==='update').slice(-1))")
+            if '"fans":2' not in last.replace(" ", ""): errors.append("owner: scope not saved " + last[:200])
             print("owner uploads:", UP)
             for need in ["visit", "room", "selection", "punch"]:
                 if need not in UP: errors.append(f"owner: no {need} upload")

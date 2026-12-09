@@ -570,6 +570,7 @@
       <section class="card"><div class="big" style="font-family:var(--head);font-size:22px;font-weight:700">${esc(fDate(row.cur.visit_date, { weekday: "long", month: "short", day: "numeric" }))}</div>
         <div>${t("crew_arrives")} ${esc(fWin(row.cur.arrive_from, row.cur.arrive_to))}</div>
         <div class="muted">${row.cur.work_until ? t("work_until") + " " + esc(fTime(row.cur.work_until)) : ""}${row.act && row.act.done_by ? " · " + t("done_by") + ": " + esc(row.act.done_by === "crew" ? (L() === "en" ? "Ramon's crew" : "Equipo de Ramon") : row.act.done_by) : ""}</div>
+        ${scopeText(row.act) ? `<div class="small" style="color:var(--ink)"><b>${L() === "en" ? "Includes:" : "Incluye:"}</b> ${esc(scopeText(row.act))}</div>` : ""}
         <div class="grid2"><div class="chip ${v.crew_status === "late" ? "c-warn" : v.crew_status === "canceled" ? "c-err" : "c-ok"}" style="flex-direction:column;align-items:flex-start;border-radius:10px;padding:10px;white-space:normal"><span style="font-size:11px">${t("crew")}</span><span style="font-size:14px">${esc(crewTxt)}</span></div>
         <div class="chip ${acc.state === "confirmed" ? "c-ok" : acc.state === "na" ? "c-mute" : "c-warn"}" style="flex-direction:column;align-items:flex-start;border-radius:10px;padding:10px;white-space:normal"><span style="font-size:11px">${t("access")}</span><span style="font-size:14px">${esc(accTxt)}</span></div></div>${history}</section>
       <section class="card"><h2>${t("rooms_affected")}</h2><div class="list">${row.cur.room_ids.map((id) => `<div class="item"><div class="grow">${esc(roomName(id))}</div></div>`).join("") || `<div class="empty">—</div>`}</div>
@@ -829,7 +830,7 @@
       ${flags.length ? `<div class="chips">${flags.map((f) => `<span class="chip c-mute">${esc(f)}</span>`).join("")}</div>` : ""}</section>
       ${updatesCard(r)}
       ${roomItemsCard(r)}
-      <section class="card"><h2>${L() === "en" ? "Scheduled work" : "Trabajo agendado"}</h2><div class="list">${acts.map((a) => `<button class="item" data-act="activity" data-id="${a.id}"><div class="grow"><span class="ttl">${esc(a.title)}</span><span class="small">${esc(fDate(a.start_date))} – ${esc(fDate(a.end_date))}</span></div><span class="chip ${statusChip(a.status)}">${esc(t(a.status))}</span></button>`).join("") || `<div class="empty">—</div>`}</div></section>
+      <section class="card"><h2>${L() === "en" ? "Scheduled work" : "Trabajo agendado"}</h2><div class="list">${acts.map((a) => `<button class="item" data-act="activity" data-id="${a.id}"><div class="grow"><span class="ttl">${esc(a.title)}</span><span class="small">${esc(fDate(a.start_date))} – ${esc(fDate(a.end_date))}</span>${scopeText(a) ? `<span class="small" style="color:var(--ink)">${esc(scopeText(a))}</span>` : ""}</div><span class="chip ${statusChip(a.status)}">${esc(t(a.status))}</span></button>`).join("") || `<div class="empty">—</div>`}</div></section>
       ${selectionsCard(r.id)}
       <section class="card"><div class="rowh"><h2>${L() === "en" ? "Photos" : "Fotos"}</h2><button class="btn small ghost" data-act="room-photo" data-id="${r.id}">+ ${t("photo")}</button></div>
         ${thumbs(photos, r.name)}
@@ -1186,6 +1187,25 @@
   }
 
   const TRADES = ["paint", "flooring", "lighting", "fixtures", "tile", "drywall", "plumbing", "electrical", "demo", "other"];
+  // Which household-impact questions make sense for each trade (the rest stay hidden, their saved values untouched).
+  const IMPACT = {
+    dust: ["paint", "flooring", "tile", "drywall", "demo", "other"],
+    fumes: ["paint", "flooring", "tile", "other"],
+    insp: ["electrical", "lighting", "plumbing", "demo", "other"],
+    cure: ["paint", "flooring", "tile", "drywall", "other"],
+  };
+  // "What's included" counts, so the family sees exactly what they're getting.
+  const SCOPE = {
+    electrical: [["lights", "Lights", "Luces"], ["switches", "Switches", "Apagadores"], ["outlets", "Outlets", "Contactos"], ["fans", "Ceiling fans", "Abanicos de techo"]],
+  };
+  SCOPE.lighting = SCOPE.electrical;
+  function scopeText(a) {
+    const list = SCOPE[a && a.trade], it = (a && a.scope_items) || {}, en = L() === "en";
+    if (!list) return "";
+    const parts = list.filter(([k]) => Number(it[k]) > 0).map(([k, e, sp]) => `${Number(it[k])} ${(en ? e : sp).toLowerCase()}`);
+    if (it.other) parts.push(String(it.other));
+    return parts.join(" · ");
+  }
   function modalActivity(a, onCreated) {
     a = a || {};
     const editing = !!a.id;
@@ -1198,12 +1218,16 @@
       <div class="grid2"><label class="f">${t("start")}<input class="in" type="date" id="aStart" value="${esc(a.start_date || today())}"></label><label class="f">${t("end")}<input class="in" type="date" id="aEnd" value="${esc(a.end_date || today())}"></label></div>
       <label class="f">${t("status")}<select class="in" id="aStatus">${["tentative", "confirmed", "in_progress", "waiting", "complete"].map((s) => `<option value="${s}" ${(a.status || "tentative") === s ? "selected" : ""}>${esc(t(s))}</option>`).join("")}</select></label>
       ${editing ? `<label class="f">${L() === "en" ? "Progress" : "Avance"} (%)<input class="in" type="number" min="0" max="100" step="10" id="aProg" value="${a.progress || 0}"></label>` : ""}
-      <section class="card" style="padding:4px 14px;gap:0">
-        <label class="check">${L() === "en" ? "Dusty (sanding, drywall, tile cutting)" : "Hace polvo"}<input type="checkbox" id="aDust" ${a.dust ? "checked" : ""}></label>
-        <label class="check">${L() === "en" ? "Strong smell" : "Olor fuerte"}<input type="checkbox" id="aFumes" ${a.fumes ? "checked" : ""}></label>
-        <label class="check">${L() === "en" ? "Needs inspection" : "Necesita inspección"}<input type="checkbox" id="aInsp" ${a.needs_inspection ? "checked" : ""}></label>
-        ${a.needs_inspection ? `<label class="check">${L() === "en" ? "Inspection passed" : "Pasó la inspección"}<input type="checkbox" id="aPassed" ${a.inspection_passed_at ? "checked" : ""}></label>` : ""}</section>
-      <div class="grid2"><label class="f">${L() === "en" ? "Cure time (hours)" : "Secado (horas)"}<input class="in" type="number" min="0" id="aCure" value="${a.cure_hours || 0}"></label>
+      <section class="card" id="aScope" style="gap:8px"><h2>${L() === "en" ? "What's included" : "Qué incluye"}</h2>
+        <div class="grid2">${(SCOPE.electrical).map(([k, e, sp]) => `<label class="f">${L() === "en" ? e : sp}<input class="in sc" type="number" min="0" inputmode="numeric" data-k="${k}" value="${esc(String(((a.scope_items || {})[k]) || ""))}" placeholder="0"></label>`).join("")}</div>
+        <label class="f">${L() === "en" ? "Other (optional)" : "Otro (opcional)"}<input class="in" id="aScOther" value="${esc((a.scope_items || {}).other || "")}" placeholder="${L() === "en" ? "1 dimmer, new breaker" : "1 dimmer, breaker nuevo"}"></label>
+        <div class="small">${L() === "en" ? "The family sees this list so they know exactly what's being done." : "La familia ve esta lista para que sepan exactamente qué se hace."}</div></section>
+      <section class="card" style="padding:4px 14px;gap:0" id="aImpact">
+        <label class="check" data-imp="dust">${L() === "en" ? "Dusty (sanding, drywall, tile cutting)" : "Hace polvo"}<input type="checkbox" id="aDust" ${a.dust ? "checked" : ""}></label>
+        <label class="check" data-imp="fumes">${L() === "en" ? "Strong smell" : "Olor fuerte"}<input type="checkbox" id="aFumes" ${a.fumes ? "checked" : ""}></label>
+        <label class="check" data-imp="insp">${L() === "en" ? "Needs inspection" : "Necesita inspección"}<input type="checkbox" id="aInsp" ${a.needs_inspection ? "checked" : ""}></label>
+        ${a.needs_inspection ? `<label class="check" data-imp="insp">${L() === "en" ? "Inspection passed" : "Pasó la inspección"}<input type="checkbox" id="aPassed" ${a.inspection_passed_at ? "checked" : ""}></label>` : ""}</section>
+      <div class="grid2"><label class="f" data-imp="cure">${L() === "en" ? "Cure time (hours)" : "Secado (horas)"}<input class="in" type="number" min="0" id="aCure" value="${a.cure_hours || 0}"></label>
         <label class="f">${L() === "en" ? "Material" : "Material"}<select class="in" id="aMat"><option value="">${t("none")}</option><option value="ordered" ${a.material_status === "ordered" ? "selected" : ""}>${L() === "en" ? "Ordered" : "Pedido"}</option><option value="received" ${a.material_status === "received" ? "selected" : ""}>${L() === "en" ? "Received" : "Llegó"}</option></select></label></div>
       ${!editing ? `<section class="card"><h2>${L() === "en" ? "First crew visit" : "Primera visita"}</h2>
         <div class="grid2"><label class="f">${t("date")}<input class="in" type="date" id="vDate" value="${today()}"></label><label class="f">${L() === "en" ? "Work ends at" : "Terminan a las"}<input class="in" type="time" id="vUntil" value="18:00"></label></div>
@@ -1215,22 +1239,29 @@
       <button class="btn primary" id="save">${t("save")}</button>`;
     openModal(editing ? a.title : t("add_activity").replace("+ ", ""), html, (m) => {
       bindPills(m);
+      const fit = () => { const tr = val(m, "aTrade");
+        m.querySelectorAll("[data-imp]").forEach((el) => { el.style.display = IMPACT[el.dataset.imp].includes(tr) ? "" : "none"; });
+        m.querySelector("#aScope").style.display = SCOPE[tr] ? "" : "none";
+        const box = m.querySelector("#aImpact"); box.style.display = [...box.querySelectorAll("[data-imp]")].some((el) => el.style.display !== "none") ? "" : "none"; };
+      m.querySelector("#aTrade").addEventListener("change", fit); fit();
       const gv = m.querySelector("[data-go-visit]"); if (gv) gv.onclick = () => { closeModal(true); go("visit/" + gv.dataset.goVisit); };
       m.querySelector("#save").onclick = (e) => saving(e.target, async () => {
         const row = { project_id: S.project.id, title: val(m, "aTitle") || workLabel(val(m, "aTrade")), trade: val(m, "aTrade"), done_by: val(m, "aBy") || "crew", room_ids: pickedRooms(m),
           start_date: val(m, "aStart"), end_date: val(m, "aEnd") < val(m, "aStart") ? val(m, "aStart") : val(m, "aEnd"), status: val(m, "aStatus"),
           dust: m.querySelector("#aDust").checked, fumes: m.querySelector("#aFumes").checked, needs_inspection: m.querySelector("#aInsp").checked,
           cure_hours: Number(val(m, "aCure")) || 0, material_status: val(m, "aMat") || null };
+        if (SCOPE[row.trade]) { const si = {}; m.querySelectorAll(".sc").forEach((el) => { const n = parseInt(el.value, 10); if (n > 0) si[el.dataset.k] = n; }); if (val(m, "aScOther")) si.other = val(m, "aScOther"); row.scope_items = si; }
+        const save = async (fn) => { let r = await fn(row); if (r.error && /scope_items/.test(r.error.message || "")) { delete row.scope_items; r = await fn(row); } return r; }; // before the database update
         if (editing) {
           row.progress = Math.max(0, Math.min(100, Number(val(m, "aProg")) || 0));
           if (row.status === "complete") row.progress = 100;
           const passed = m.querySelector("#aPassed");
           if (passed) row.inspection_passed_at = passed.checked ? (a.inspection_passed_at || new Date().toISOString()) : null;
-          const r = await sb.from("activities").update(row).eq("id", a.id); if (r.error) throw r.error;
+          const r = await save((x) => sb.from("activities").update(x).eq("id", a.id)); if (r.error) throw r.error;
           return;
         }
         checkTimes(m);
-        const r = await sb.from("activities").insert(row).select().single(); if (r.error) throw r.error;
+        const r = await save((x) => sb.from("activities").insert(x).select().single()); if (r.error) throw r.error;
         if (onCreated) await onCreated(r.data.id);
         const dates = m.querySelector("#vRepeat").checked ? (() => { const out = []; for (let d = val(m, "vDate"); d <= row.end_date; d = addDays(d, 1)) out.push(d); return out.slice(0, 31); })() : [val(m, "vDate")];
         for (const d of dates) {
@@ -1245,6 +1276,7 @@
   }
   function modalActivityView(a) {
     openModal(a.title, `<div class="muted" style="color:var(--ink)">${esc(fDate(a.start_date))} – ${esc(fDate(a.end_date))}</div><div>${esc(roomsText(a.room_ids))}</div><div class="chips"><span class="chip ${statusChip(a.status)}">${esc(t(a.status))}</span><span class="chip c-mute">${a.progress || 0}%</span></div>
+      ${scopeText(a) ? `<div class="card" style="gap:4px"><b>${L() === "en" ? "What's included" : "Qué incluye"}</b><span>${esc(scopeText(a))}</span></div>` : ""}
       ${a.done_by && a.done_by !== "crew" ? `<div class="small">${t("done_by")}: ${esc(a.done_by)}</div>` : ""}`);
   }
 

@@ -20,7 +20,7 @@
     activities: [
       { id: A1, project_id: P, title: "Downstairs painting", trade: "paint", done_by: "crew", room_ids: [R1], start_date: d(0), end_date: d(4), status: "in_progress", progress: 20, cure_hours: 24 },
       { id: A2, project_id: P, title: "Toilet install", trade: "plumbing", done_by: "Pacific Plumbing", room_ids: [R2], start_date: d(1), end_date: d(1), status: "confirmed", shutoff: "water" },
-      { id: A3, project_id: P, title: "Lighting", trade: "lighting", done_by: "Bright Electric", room_ids: [R1], start_date: d(2), end_date: d(3), status: "tentative" },
+      { id: A3, project_id: P, title: "Lighting", trade: "lighting", done_by: "Bright Electric", room_ids: [R1], start_date: d(2), end_date: d(3), status: "tentative", scope_items: { lights: 6, switches: 4, outlets: 2, fans: 1 } },
       { id: A4, project_id: P, title: "Flooring", trade: "flooring", done_by: "crew", room_ids: [R1], start_date: d(3), end_date: d(5), status: "tentative", material_status: "ordered" },
     ],
     visits: [{ id: V1, project_id: P, activity_id: A1, current_version: 2, crew_status: "scheduled" }, { id: V2, project_id: P, activity_id: A2, current_version: 1, crew_status: "scheduled" }],
