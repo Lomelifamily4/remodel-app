@@ -59,6 +59,7 @@
   function toast(msg) { const el = document.getElementById("toast"); el.textContent = msg; el.classList.add("on"); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove("on"), 2600); }
   const ICON = {
     home: '<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
+    link: '<path d="M10 14a4 4 0 0 0 6 0l3-3a4 4 0 0 0-6-6l-1 1"/><path d="M14 10a4 4 0 0 0-6 0l-3 3a4 4 0 0 0 6 6l1-1"/>',
     cal: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',
     grid: '<rect x="3" y="3" width="8" height="8" rx="1"/><rect x="13" y="3" width="8" height="8" rx="1"/><rect x="3" y="13" width="8" height="8" rx="1"/><rect x="13" y="13" width="8" height="8" rx="1"/>',
     chat: '<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/>',
@@ -1111,7 +1112,7 @@
     const byStore = {}; open.forEach((m) => (byStore[m.store || (en ? "Any store" : "Cualquier tienda")] = byStore[m.store || (en ? "Any store" : "Cualquier tienda")] || []).push(m));
     const done = MX().mats.filter((m) => !m.archived_at && m.status === "picked_up").slice(-8).reverse();
     const row = (m) => { const a = S.D.activities.find((x) => x.id === m.activity_id);
-      return `<div class="item"><button class="iconbtn" data-act="mat-next" data-id="${m.id}" aria-label="${en ? "Mark next step" : "Siguiente paso"}" style="border:1px solid var(--line);border-radius:8px;width:34px;height:34px">${m.status === "to_buy" ? "" : "✓"}</button><button class="grow" data-act="material" data-id="${m.id}" style="all:unset;cursor:pointer;display:flex;flex-direction:column;flex:1"><span class="ttl">${m.qty ? esc(String(m.qty)) + " × " : ""}${esc(m.name)}</span><span class="small">${matSt(m.status)} ${a ? esc(a.title) : ""}${m.est_cents ? " · " + fMoney(m.est_cents) : ""}${m.order_ref ? " · #" + esc(m.order_ref) : ""}${m.eta ? " · " + (en ? "arrives " : "llega ") + esc(fDate(m.eta)) : ""}</span></button></div>`; };
+      return `<div class="item" style="flex-wrap:wrap"><button class="iconbtn" data-act="mat-next" data-id="${m.id}" aria-label="${en ? "Mark next step" : "Siguiente paso"}" style="border:1px solid var(--line);border-radius:8px;width:34px;height:34px">${m.status === "to_buy" ? "" : "✓"}</button><button class="grow" data-act="material" data-id="${m.id}" style="all:unset;cursor:pointer;display:flex;flex-direction:column;flex:1"><span class="ttl">${m.qty ? esc(String(m.qty)) + " × " : ""}${esc(m.name)}</span><span class="small">${matSt(m.status)} ${a ? esc(a.title) : ""}${m.est_cents ? " · " + fMoney(m.est_cents) : ""}${m.order_ref ? " · #" + esc(m.order_ref) : ""}${m.eta ? " · " + (en ? "arrives " : "llega ") + esc(fDate(m.eta)) : ""}</span></button>${linkLine(m) ? `<div style="flex-basis:100%;padding-left:44px">${linkLine(m)}</div>` : ""}</div>`; };
     return `<div class="row"><button class="btn primary" data-act="add-material">+ ${en ? "Add item" : "Agregar"}</button><button class="btn ghost" data-act="add-cost">${en ? "Bought it: add receipt" : "Ya compré: recibo"}</button></div>
       <div class="small">${en ? "Tap the box to move an item along: to buy → ordered → bought." : "Toca el cuadro: por comprar → pedido → comprado."}</div>
       ${Object.keys(byStore).sort().map((s) => `<section class="card"><h2>${esc(s)}</h2><div class="list">${byStore[s].map(row).join("")}</div></section>`).join("") || `<section class="card"><b>✓ ${en ? "Nothing to buy." : "Nada por comprar."}</b></section>`}
@@ -1140,9 +1141,23 @@
       m.querySelector("#save").onclick = (e) => saving(e.target, () => upsert("work_budgets", { activity_id: a.id, project_id: S.project.id, materials_cents: toCents(val(m, "bM")), labor_cents: toCents(val(m, "bL")), subs_cents: toCents(val(m, "bS")), updated_at: new Date().toISOString() }, "activity_id"));
     });
   }
+  // "Open in Home Depot ↗" plus the item number for the Pro Desk. Only https links ever become clickable.
+  const safeLink = (u) => (/^https:\/\//i.test(u || "") ? u : null);
+  function linkLine(x) {
+    const u = safeLink(x.link); if (!u && !x.item_no) return "";
+    const en = L() === "en", st = x.store || (u ? (parseStoreLink(u) || {}).store : "") || (en ? "the store" : "la tienda");
+    return `<span class="small">${x.item_no ? "#" + esc(x.item_no) + (u ? " · " : "") : ""}${u ? `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${en ? "Open in" : "Abrir en"} ${esc(st)} ↗</a>` : ""}</span>`;
+  }
+  function linkCard(x, read) {
+    const en = L() === "en";
+    return `<section class="card" style="gap:4px;padding:10px 12px">${read ? `<span class="small">✓ ${en ? "Read from the link" : "Leído del link"}</span>` : `<span class="small">${en ? "Link saved" : "Link guardado"}</span>`}${x.name ? `<b>${esc(x.name)}</b>` : ""}<span class="small">${esc(x.store || "")}${x.item_no ? ` · ${en ? "Item" : "Artículo"} #${esc(x.item_no)}` : ""}</span>${linkLine(Object.assign({}, x, { item_no: null }))}</section>`;
+  }
   function modalMaterial(x, actId) {
     const en = L() === "en"; x = x || {};
-    openModal(x.id ? x.name : (en ? "Add material" : "Agregar material"), `<label class="f">${en ? "What" : "Qué"}<input class="in" id="mN" value="${esc(x.name || "")}" placeholder="${en ? "Exterior paint, 5 gal" : "Pintura exterior, 5 gal"}"></label>
+    openModal(x.id ? x.name : (en ? "Add material" : "Agregar material"), `<button type="button" class="btn ghost" id="mPaste">${ic("link", 20, 2)} ${en ? "Paste store link" : "Pegar link de la tienda"}</button>
+      <label class="f">${en ? "Store link (optional)" : "Link de la tienda (opcional)"}<input class="in" id="mL" inputmode="url" autocomplete="off" placeholder="https://www.homedepot.com/p/…" value="${esc(x.link || "")}"></label>
+      <div id="mLinfo">${x.link ? linkCard(x) : ""}</div>
+      <label class="f">${en ? "What" : "Qué"}<input class="in" id="mN" value="${esc(x.name || "")}" placeholder="${en ? "Exterior paint, 5 gal" : "Pintura exterior, 5 gal"}"></label>
       <div class="grid2"><label class="f">${en ? "How many" : "Cuántos"}<input class="in" id="mQ" inputmode="decimal" value="${esc(x.qty == null ? "" : String(x.qty))}"></label><label class="f">${en ? "Price for all ($)" : "Precio total ($)"}<input class="in" id="mP" inputmode="decimal" value="${x.est_cents ? (x.est_cents / 100).toFixed(2) : ""}"></label></div>
       <div class="grid2"><label class="f">${en ? "Store" : "Tienda"}<input class="in" id="mS" list="mStores" value="${esc(x.store || "")}"><datalist id="mStores">${[...new Set(MX().mats.map((r) => r.store).filter(Boolean))].map((s) => `<option value="${esc(s)}">`).join("")}</datalist></label>
         <label class="f">${en ? "Status" : "Estado"}<select class="in" id="mSt">${Object.keys(MAT_ST).map((k) => `<option value="${k}" ${k === (x.status || "to_buy") ? "selected" : ""}>${MAT_ST[k][en ? 0 : 1]}</option>`).join("")}</select></label></div>
@@ -1150,10 +1165,28 @@
       <label class="f">${en ? "For which work" : "Para qué trabajo"}<select class="in" id="mW">${workOptions(x.activity_id || actId)}</select></label>
       <label class="f">${en ? "Notes" : "Notas"}<input class="in" id="mNo" value="${esc(x.notes || "")}"></label>
       <button class="btn primary" id="save">${t("save")}</button>${x.id ? `<button class="btn ghost" id="arch">${en ? "Remove from list" : "Quitar de la lista"}</button>` : ""}`, (m) => {
-      const row = () => ({ project_id: S.project.id, name: val(m, "mN"), qty: val(m, "mQ") === "" ? null : Number(val(m, "mQ").replace(/[^0-9.]/g, "")), est_cents: val(m, "mP") === "" ? null : toCents(val(m, "mP")), store: val(m, "mS") || null, status: val(m, "mSt"), order_ref: val(m, "mR") || null, eta: val(m, "mE") || null, activity_id: val(m, "mW") || null, notes: val(m, "mNo") || null, updated_at: new Date().toISOString() });
+      let parsed = x.link ? { url: x.link, item_no: x.item_no || null } : null;
+      const readLink = () => {
+        const v = val(m, "mL"); parsed = v ? parseStoreLink(v) : null; const box = m.querySelector("#mLinfo");
+        if (v && !parsed) { box.innerHTML = `<div class="small" style="color:var(--warn);font-weight:600">! ${en ? "That doesn't look like a web link. Copy it again from the store's app." : "Eso no parece un link. Cópialo otra vez de la app de la tienda."}</div>`; return; }
+        if (!parsed) { box.innerHTML = ""; return; }
+        const fill = (id, v2) => { const el = m.querySelector("#" + id); if (el && v2 && !el.value.trim()) el.value = v2; };
+        fill("mN", parsed.name); fill("mS", parsed.store);
+        box.innerHTML = linkCard({ link: parsed.url, item_no: parsed.item_no, store: parsed.store, name: parsed.name }, parsed.known && (parsed.name || parsed.item_no));
+        modalDirty = true;
+      };
+      m.querySelector("#mL").addEventListener("change", readLink); m.querySelector("#mL").addEventListener("paste", () => setTimeout(readLink, 0));
+      m.querySelector("#mPaste").onclick = async () => {
+        try { const t2 = await navigator.clipboard.readText(); if (t2) { m.querySelector("#mL").value = t2.trim(); readLink(); return; } } catch (e) {}
+        const inp = m.querySelector("#mL"); inp.focus(); toast(en ? "Long-press the box and tap Paste." : "Deja presionado el cuadro y toca Pegar.");
+      };
+      const row = () => ({ ...(parsed ? { link: parsed.url, item_no: parsed.item_no || null } : { link: null, item_no: null }), project_id: S.project.id, name: val(m, "mN"), qty: val(m, "mQ") === "" ? null : Number(val(m, "mQ").replace(/[^0-9.]/g, "")), est_cents: val(m, "mP") === "" ? null : toCents(val(m, "mP")), store: val(m, "mS") || null, status: val(m, "mSt"), order_ref: val(m, "mR") || null, eta: val(m, "mE") || null, activity_id: val(m, "mW") || null, notes: val(m, "mNo") || null, updated_at: new Date().toISOString() });
       m.querySelector("#save").onclick = (e) => saving(e.target, async () => {
         if (!val(m, "mN")) throw new Error(en ? "Write what it is." : "Escribe qué es.");
-        const r = x.id ? await sb.from("materials").update(row()).eq("id", x.id) : await sb.from("materials").insert(row()); if (r.error) throw r.error;
+        const send = (rw) => (x.id ? sb.from("materials").update(rw).eq("id", x.id) : sb.from("materials").insert(rw));
+        let r = await send(row());
+        if (r.error && /link|item_no/.test(r.error.message || "")) { const rw = row(); delete rw.link; delete rw.item_no; r = await send(rw); if (!r.error) toast(en ? "Saved without the link (database update needed, ask Marc)." : "Guardado sin el link (falta actualización, pregúntale a Marc)."); }
+        if (r.error) throw r.error;
       });
       const ar = m.querySelector("#arch"); if (ar) ar.onclick = (e) => saving(e.target, async () => { const r = await sb.from("materials").update({ archived_at: new Date().toISOString() }).eq("id", x.id); if (r.error) throw r.error; });
     });
