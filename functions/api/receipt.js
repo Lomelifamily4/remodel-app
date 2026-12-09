@@ -46,7 +46,7 @@ export async function onRequestPost({ request, env }) {
     schema: { type: "object", properties: { vendor: S, date: S, total: N, tax: N, trade: { type: "string", enum: TRADES },
       items: { type: "array", items: { type: "object", properties: { name: { type: "string" }, qty: N, amount: N }, required: ["name"] } }, readable: { type: "boolean" }, note: S }, required: ["total", "trade", "readable"] },
     content: [block, { type: "text", text: "Read this receipt." }] });
-  if (!out) return json({ ok: false, code: "ai_error", message: "Couldn't read the receipt. Fill in the numbers by hand." }, 502);
+  if (!out) return json({ ok: false, code: "ai_error", message: "Couldn't read the receipt. Fill in the numbers by hand.", detail: String(claudeJSON.lastError || "").slice(0, 200) }, 502);
   const num = (x) => (typeof x === "number" && isFinite(x) && x >= 0 && x < 1e7 ? Math.round(x * 100) / 100 : null);
   const date = /^\d{4}-\d{2}-\d{2}$/.test(out.date || "") ? out.date : null;
   return json({
