@@ -1,0 +1,12 @@
+import { claudeJSON } from "../lib/server.js";
+const bodies = [];
+globalThis.fetch = async (u, init) => { const b = JSON.parse(init.body); bodies.push(b);
+  if (b.tool_choice.type === "tool") return new Response(JSON.stringify({ type: "error", error: { message: 'tool_choice: type "tool" and "any" are not supported for this model.' } }), { status: 400 });
+  return new Response(JSON.stringify({ content: [{ type: "tool_use", name: "result", input: { total: 10.8 } }] }), { status: 200 }); };
+const env = { ANTHROPIC_API_KEY: "k" };
+const a = await claudeJSON(env, { model: "m", system: "s", content: "x", schema: { type: "object" } });
+const b = await claudeJSON(env, { model: "m", system: "s", content: "x", schema: { type: "object" } });
+globalThis.fetch = async () => new Response(JSON.stringify({ content: [{ type: "text", text: 'Here: {"total": 5}' }] }), { status: 200 });
+const c = await claudeJSON(env, { model: "m", system: "s", content: "x", schema: {} });
+console.log(a, b, c, bodies.map((x) => x.tool_choice.type).join(","));
+console.log(a.total === 10.8 && b.total === 10.8 && c.total === 5 && bodies.map((x) => x.tool_choice.type).join(",") === "tool,auto,auto" ? "OK" : "FAIL");

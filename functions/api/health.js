@@ -1,3 +1,4 @@
+import { claudeJSON } from "../../lib/server.js";
 // GET /api/health  Quick self-check of the server connections. Shows only ok / not ok, never any key.
 export async function onRequestGet({ env }) {
   const out = {};
@@ -27,13 +28,10 @@ export async function onRequestGet({ env }) {
   }
   if (env.ANTHROPIC_API_KEY) {
     try {
-      const r = await fetch("https://api.anthropic.com/v1/messages", { method: "POST",
-        headers: { "x-api-key": env.ANTHROPIC_API_KEY, "anthropic-version": "2023-06-01", "content-type": "application/json" },
-        body: JSON.stringify({ model: env.RECEIPT_MODEL || "claude-sonnet-5-5", max_tokens: 200,
-          tools: [{ name: "result", description: "Return the result.", input_schema: { type: "object", properties: { total: { type: ["number", "null"] } }, required: ["total"] } }], tool_choice: { type: "tool", name: "result" },
-          messages: [{ role: "user", content: "Receipt text: SUBTOTAL 10.00 TAX 0.80 TOTAL 10.80. Return the total." }] }) });
-      const t = await r.text();
-      out.receipt_reader = r.ok ? "ok: " + JSON.stringify(((JSON.parse(t).content || []).find((c) => c.type === "tool_use") || {}).input) : `FAILED ${r.status}: ${t.slice(0, 200)}`;
+      const o = await claudeJSON(env, { model: env.RECEIPT_MODEL || "claude-sonnet-5-5", max_tokens: 200, system: "You read receipts.",
+        schema: { type: "object", properties: { total: { type: ["number", "null"] } }, required: ["total"] },
+        content: [{ type: "text", text: "Receipt text: SUBTOTAL 10.00 TAX 0.80 TOTAL 10.80. Return the total." }] });
+      out.receipt_reader = o && o.total === 10.8 ? "ok: read total 10.80" : "FAILED: " + (claudeJSON.lastError || JSON.stringify(o));
     } catch (e) { out.receipt_reader = "FAILED: " + String(e.message || e).slice(0, 200); }
   }
   out.files_bucket = env.FILES ? "connected" : "MISSING";
