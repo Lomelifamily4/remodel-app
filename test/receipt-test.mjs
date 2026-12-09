@@ -9,7 +9,7 @@ globalThis.fetch = async (url, init = {}) => {
   if (url.endsWith("/auth/v1/user")) return J({ email: "ramon@x.com" });
   if (url.includes("/rpc/my_role")) return J(role);
   if (url.includes("/rest/v1/attachments")) return J([{ storage_key: "p/x.jpg", mime: "image/jpeg", kind: "photo" }]);
-  if (url.includes("api.anthropic.com")) { sentToAI = JSON.parse(init.body); return J({ content: [{ type: "text", text: 'Here:\n{"vendor":"Home Depot","date":"2026-12-07","total":184.37,"tax":13.12,"trade":"paint","items":[{"name":"Behr Ultra 5 gal","qty":1,"amount":159.98},{"name":"Roller covers 3pk","qty":2,"amount":11.27}],"readable":true,"note":null}' }] }); }
+  if (url.includes("api.anthropic.com")) { sentToAI = JSON.parse(init.body); return J({ content: [{ type: "tool_use", name: "result", input: {"vendor":"Home Depot","date":"2026-12-07","total":184.37,"tax":13.12,"trade":"paint","items":[{"name":"Behr Ultra 5 gal","qty":1,"amount":159.98},{"name":"Roller covers 3pk","qty":2,"amount":11.27}],"readable":true,"note":null} }] }); }
   return J({}, 500);
 };
 const call = async () => { const r = await onRequestPost({ request: new Request("https://a/api/receipt", { method: "POST", headers: { authorization: "Bearer t", "content-type": "application/json" }, body: JSON.stringify({ project_id: P, attachment_id: A }) }), env }); return [r.status, await r.json()]; };

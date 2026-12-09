@@ -1160,7 +1160,7 @@
     return ids;
   }
   const photosOf = (kind, id) => S.D.attachments.filter((a) => a.parent_kind === kind && a.parent_id === id && (a.kind === "photo" || a.kind === "video"));
-  const thumbs = (list, alt) => `<div class="thumbs">${list.map((p) => p.kind === "video" ? `<video src="${fileUrl(p.id)}" controls preload="metadata" playsinline></video>` : `<img src="${fileUrl(p.id)}" alt="${esc(p.caption || alt || "")}" loading="lazy" data-act="view-photo" data-id="${p.id}">`).join("") || `<div class="empty">—</div>`}</div>`;
+  const thumbs = (list, alt) => `<div class="thumbs">${list.map((p) => p.kind === "video" ? `<video src="${fileUrl(p.id)}#t=0.1" controls preload="metadata" playsinline></video>` : `<img src="${fileUrl(p.id)}" alt="${esc(p.caption || alt || "")}" loading="lazy" data-act="view-photo" data-id="${p.id}">`).join("") || `<div class="empty">—</div>`}</div>`;
   const photoCard = (kind, id, title) => `<section class="card"><div class="rowh"><h2>${esc(title || (L() === "en" ? "Photos" : "Fotos"))}</h2>${S.role !== "viewer" ? `<button class="btn small ghost" data-act="add-photo" data-pk="${kind}" data-id="${id}">+ ${t("photo")}</button>` : ""}</div>${thumbs(photosOf(kind, id))}</section>`;
   function bindPills(m) { m.querySelectorAll("[data-room],[data-work]").forEach((b) => (b.onclick = () => { b.setAttribute("aria-pressed", b.getAttribute("aria-pressed") !== "true"); modalDirty = true; })); }
 

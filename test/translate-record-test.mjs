@@ -8,7 +8,7 @@ globalThis.fetch = async (url, init = {}) => {
   if (url.includes("/rest/v1/record_translations") && init.method === "POST") { inserted = JSON.parse(init.body)[0]; return J([], 201); }
   if (url.includes("/rest/v1/record_translations")) return J([]);
   if (url.includes("/rest/v1/glossary")) return J([]);
-  if (url.includes("api.anthropic.com")) return J({ content: [{ type: "text", text: '{"en":{"title":"Faucet and outlet","scope":"Swap the sink faucet for a Moen and add a GFCI outlet"},"es-MX-SON":{"title":"Llave y contacto","scope":"Cambiar la llave del lavabo por una Moen y agregar un contacto GFCI"}}' }] });
+  if (url.includes("api.anthropic.com")) return J({ content: [{ type: "tool_use", name: "result", input: {"en":{"title":"Faucet and outlet","scope":"Swap the sink faucet for a Moen and add a GFCI outlet"},"es-MX-SON":{"title":"Llave y contacto","scope":"Cambiar la llave del lavabo por una Moen y agregar un contacto GFCI"}} }] });
   return J({}, 500);
 };
 const r = await onRequestPost({ request: new Request("https://a/api/translate", { method: "POST", headers: { authorization: "Bearer t", "content-type": "application/json" }, body: JSON.stringify({ change_version_id: "22222222-2222-4222-8222-222222222222" }) }), env });

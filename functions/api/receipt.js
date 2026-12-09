@@ -1,7 +1,7 @@
 // POST /api/receipt  {project_id, attachment_id}  Team only.
 // Reads a receipt photo or PDF (already saved to R2) with Claude and returns the fields to pre-fill.
 // Nothing is saved here: the person checks the numbers and taps Save.
-import { json, bearer, caller, db, isUuid, isTeamRole, configured } from "../../lib/server.js";
+import { json, bearer, caller, db, isUuid, isTeamRole, configured, claudeJSON } from "../../lib/server.js";
 
 const TRADES = ["paint", "flooring", "lighting", "fixtures", "tile", "drywall", "plumbing", "electrical", "demo", "other"];
 const PROMPT = `You read a store receipt or invoice for a home remodel job and return ONLY a JSON object, no other text:
@@ -41,22 +41,12 @@ export async function onRequestPost({ request, env }) {
 
   const source = { type: "base64", media_type: a.mime, data: b64(bytes) };
   const block = isPdf ? { type: "document", source } : { type: "image", source };
-  let out;
-  try {
-    const r = await fetch("https://api.anthropic.com/v1/messages", {
-      method: "POST",
-      headers: { "x-api-key": env.ANTHROPIC_API_KEY, "anthropic-version": "2023-06-01", "content-type": "application/json" },
-      body: JSON.stringify({ model: env.RECEIPT_MODEL || "claude-sonnet-5-5", max_tokens: 1200,
-        messages: [{ role: "user", content: [block, { type: "text", text: PROMPT }] }] }),
-    });
-    if (!r.ok) return json({ ok: false, code: "ai_error", message: "Couldn't read the receipt right now. Fill in the numbers by hand." }, 502);
-    const j = await r.json();
-    const text = (j.content || []).map((c) => c.text || "").join("");
-    const m = text.match(/\{[\s\S]*\}/);
-    out = JSON.parse(m ? m[0] : text);
-  } catch (e) {
-    return json({ ok: false, code: "ai_error", message: "Couldn't read the receipt. Fill in the numbers by hand." }, 502);
-  }
+  const N = { type: ["number", "null"] }, S = { type: ["string", "null"] };
+  const out = await claudeJSON(env, { model: env.RECEIPT_MODEL || "claude-sonnet-5-5", max_tokens: 1500, system: PROMPT.replace(/You read[\s\S]*?no other text:/, "You read a store receipt or invoice for a home remodel job. Return the fields with the result tool:"),
+    schema: { type: "object", properties: { vendor: S, date: S, total: N, tax: N, trade: { type: "string", enum: TRADES },
+      items: { type: "array", items: { type: "object", properties: { name: { type: "string" }, qty: N, amount: N }, required: ["name"] } }, readable: { type: "boolean" }, note: S }, required: ["total", "trade", "readable"] },
+    content: [block, { type: "text", text: "Read this receipt." }] });
+  if (!out) return json({ ok: false, code: "ai_error", message: "Couldn't read the receipt. Fill in the numbers by hand." }, 502);
   const num = (x) => (typeof x === "number" && isFinite(x) && x >= 0 && x < 1e7 ? Math.round(x * 100) / 100 : null);
   const date = /^\d{4}-\d{2}-\d{2}$/.test(out.date || "") ? out.date : null;
   return json({
