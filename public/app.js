@@ -257,7 +257,7 @@
       crew: q("crew", "*", (x) => x.order("name")), crewLogs: q("crew_logs", "*", (x) => x.order("work_day")),
       costLines: q("cost_lines", "*", (x) => x.is("archived_at", null).order("n")),
     });
-    if (["owner", "admin"].includes(S.role)) optional.crewRates = q("crew_rates");
+    if (["owner", "admin"].includes(S.role) || leadFull()) optional.crewRates = q("crew_rates");
     const oKeys = Object.keys(optional); const oRes = Promise.all(oKeys.map((k) => optional[k]));
     const keys = Object.keys(tasks);
     const res = await Promise.all(keys.map((k) => tasks[k]));
@@ -989,7 +989,10 @@
   const moneyReady = () => Array.isArray(S.D.workBudgets);
   const fM = (c) => (c < 0 ? "−" : "") + "$" + Math.round(Math.abs(Number(c || 0)) / 100).toLocaleString("en-US");
   const nOf = (n, one, many) => `${n} ${n === 1 ? one : many}`;
-  const canRates = () => ["owner", "admin"].includes(S.role);
+  const leadFull = () => S.role === "lead" && !!((S.project && S.project.settings) || {}).lead_full_money;
+  const canRates = () => ["owner", "admin"].includes(S.role) || leadFull();
+  const seesProfit = () => ["owner", "admin"].includes(S.role) || leadFull(); // on a company job the lead runs costs but doesn't see profit
+  const leadSubs = () => S.role === "lead" && !!((S.project && S.project.settings) || {}).lead_manages_subs;
   const MAT_ST = { to_buy: ["To buy", "Por comprar", "c-warn"], ordered: ["Ordered", "Pedido", "c-mute"], backordered: ["Backordered", "Atrasado", "c-err"], picked_up: ["Bought", "Comprado", "c-ok"] };
   const matSt = (s) => { const x = MAT_ST[s] || MAT_ST.to_buy; return `<span class="chip ${x[2]}">${L() === "en" ? x[0] : x[1]}</span>`; };
   const CAT = { materials: ["Materials", "Materiales"], labor: ["Labor", "Mano de obra"], subs: ["Subcontractors", "Subcontratistas"], other: ["Other", "Otro"] };
@@ -1084,7 +1087,7 @@
       return `<button class="item" data-act="chg-cost" data-id="${c.id}"><div class="grow"><span class="ttl">#${c.number} ${esc(c.title)}</span><span class="small">${en ? "Price" : "Precio"} ${fM(v.price_cents)} · ${en ? "your cost" : "tu costo"} ${cc ? fM(chgCostCents(cc)) : `<b style="color:var(--warn)">${en ? "not set" : "falta"}</b>`}</span></div></button>`; }).join("");
     const optList = (S.D.selections || []).filter((s) => s.chosen_option).map((s) => { const o = selOptions(s).find((k) => k.key === s.chosen_option) || {}; const oc = MX().optCosts.find((r) => r.selection_id === s.id && r.option_key === s.chosen_option);
       return `<button class="item" data-act="opt-cost" data-id="${s.id}"><div class="grow"><span class="ttl">${esc(s.title || s.name || "")} · ${esc(o.label || o.name || s.chosen_option)}</span><span class="small">${en ? "Upgrade price" : "Precio extra"} ${fM(o.price_delta_cents || 0)} · ${en ? "your cost" : "tu costo"} ${oc ? fM(oc.cost_cents) : `<b style="color:var(--warn)">${en ? "not set" : "falta"}</b>`}</span></div></button>`; }).join("");
-    return `<section class="hero"><div class="lbl">${en ? "Projected profit" : "Ganancia proyectada"}</div><div class="big" style="font-size:30px">${fM(J.profit)} <span style="font-size:15px;font-weight:600">${pct}%</span></div>
+    return `<section class="hero">${seesProfit() ? `<div class="lbl">${en ? "Projected profit" : "Ganancia proyectada"}</div><div class="big" style="font-size:30px">${fM(J.profit)} <span style="font-size:15px;font-weight:600">${pct}%</span></div>` : `<div class="lbl">${en ? "Projected cost" : "Costo proyectado"}</div><div class="big" style="font-size:30px">${fM(J.projected)}</div>`}
         <div class="grid2" style="grid-template-columns:repeat(2,minmax(0,1fr));font-size:12px;color:#DCE7EE">
           <div>${en ? "Contract + changes" : "Contrato + cambios"}<br><b style="color:#fff;font-size:14px">${fM(J.rev.revenue)}</b></div>
           <div>${en ? "Projected cost" : "Costo proyectado"}<br><b style="color:#fff;font-size:14px">${fM(J.projected)}</b></div>
@@ -1448,7 +1451,7 @@
       <section class="card"><h2>${en ? "Your subcontractors" : "Tus subcontratistas"}</h2><div class="list">${list || `<div class="empty">${en ? "None yet." : "Ninguno todavía."}</div>`}</div></section>`;
   }
   function pagePeople() {
-    if (S.role === "lead") return pageSubs();
+    if (S.role === "lead") return leadSubs() ? pageSubs() : `<section class="card"><span class="muted">${L() === "en" ? "Only the owner adds people to this project." : "Solo el dueño agrega personas a este proyecto."}</span></section>`;
     if (!isOwner()) return `<section class="card"><div class="empty">${t("owner_only")}</div></section>`;
     const roles = ["decision", "lead", "admin", "sub", "viewer"];
     const people = S.D.members.map((m) => {
@@ -1806,7 +1809,7 @@
         <label class="check">${t("quiet_hours")}<input type="checkbox" id="sQuiet" ${me.quiet_hours !== false ? "checked" : ""}></label></section>
       <div class="small">${L() === "en" ? "Urgent items always reach you: crew problems, payments, changes waiting for approval, and questions asked to you. Everything still shows in the app." : "Lo urgente siempre te llega: problemas del equipo, pagos, cambios por aprobar y preguntas para ti. Todo sigue en la app."}</div>
       <button class="btn primary" id="save">${t("save")}</button>
-      ${isOwner() ? `<button class="btn ghost" id="people">${ic("people", 20)} ${t("people")}</button>` : S.role === "lead" ? `<button class="btn ghost" id="people">${ic("people", 20)} ${L() === "en" ? "Subcontractors" : "Subcontratistas"}</button>` : ""}
+      ${isOwner() ? `<button class="btn ghost" id="people">${ic("people", 20)} ${t("people")}</button>` : leadSubs() ? `<button class="btn ghost" id="people">${ic("people", 20)} ${L() === "en" ? "Subcontractors" : "Subcontratistas"}</button>` : ""}
       <button class="btn ghost" id="push">${L() === "en" ? "Turn on alerts on this phone" : "Activar avisos en este teléfono"}</button>
       <div class="small">${esc(S.email)} · ${esc(t(S.role))}</div><div class="small" id="appVer">${L() === "en" ? "App version: checking…" : "Versión: revisando…"}</div><button class="btn ghost" id="out" style="color:var(--err);border-color:var(--err)">${t("sign_out")}</button>`, (m) => {
       let lang = L();
@@ -2326,7 +2329,7 @@
   }
   // project settings and branding come with the project row
   const _onSession = onSession;
-  onSession = async function (s) { await _onSession(s); if (S.project) { const r = await sb.from("projects").select("settings,branding").eq("id", S.project.id).maybeSingle(); if (r.data) { S.project.settings = r.data.settings || {}; S.project.branding_business = (r.data.branding || {}).business; render(); } } };
+  onSession = async function (s) { await _onSession(s); if (S.project) { const r = await sb.from("projects").select("settings,branding").eq("id", S.project.id).maybeSingle(); if (r.data) { S.project.settings = r.data.settings || {}; S.project.branding_business = (r.data.branding || {}).business; if (leadFull() && !S.D.crewRates) loadAll(); else render(); } } };
   window.RA = { S, render, loadAll }; // for testing
   document.readyState === "loading" ? document.addEventListener("DOMContentLoaded", boot) : boot();
 })();

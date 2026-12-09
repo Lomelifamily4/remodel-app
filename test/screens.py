@@ -168,13 +168,12 @@ with sync_playwright() as p:
         pg.click("nav.tabs [data-tab=rooms]"); pg.wait_for_timeout(200); shot("rooms-punch")
         if role == "lead":
             pg.goto("http://127.0.0.1:8799/#people"); pg.wait_for_timeout(400)
-            pb = pg.inner_text("main")
-            if "Agregar subcontratista" not in pb or "Tus subcontratistas" not in pb: errors.append("lead: no subcontractor page")
-            if pg.locator("#pRole").input_value() != "sub": errors.append("lead: role not fixed to sub")
-            pg.click("details >> nth=0"); pg.click("details >> nth=1"); pg.wait_for_timeout(150); shot("subs-page")
-            pg.fill("#pName", "Omar"); pg.fill("#pEmail", "omar.crew@gmail.com"); pg.click("[data-act=invite]"); pg.wait_for_timeout(300)
-            if pg.locator("#cSend").count():
-                pg.click("#cSend"); pg.wait_for_timeout(500)
+            pb = pg.inner_text("main"); shot("people-owner-only")
+            # Only the owner adds people on this project (lead_manages_subs is off).
+            if "Solo el dueño agrega personas" not in pb or pg.locator("#pEmail").count(): errors.append("lead: can still add people")
+            pg.click("[data-act=settings]"); pg.wait_for_timeout(200)
+            if pg.locator("#modal #people").count(): errors.append("lead: settings still offers people")
+            pg.click("#modal [data-x]"); pg.wait_for_timeout(100)
             pg.goto("http://127.0.0.1:8799/#rooms"); pg.wait_for_timeout(400)
         pg.click("main [data-go^='room/']:has-text('Guest bath')"); pg.wait_for_timeout(300); shot("room-page")
         if role == "decision" and "Today we sanded and primed" not in pg.inner_text("main"): errors.append("decision: room update not shown in English")

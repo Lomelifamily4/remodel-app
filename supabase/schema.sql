@@ -1350,3 +1350,18 @@ do $$ begin
     alter table public.materials add constraint materials_link_https check (link is null or (link ~* '^https://' and length(link) <= 1000));
   end if;
 end $$;
+
+-- ========================================================================= Lead sees full money when the project says so (2026-12-09)
+-- 2026-12-09: Per-project choice: the project lead sees everything about money (crew rates included),
+-- for projects that are the lead's own business. On a company job, leave it off.
+-- Turns it on for the Jamison Remodel. Nothing is deleted; the project's other settings are kept.
+create or replace function public.full_money(p uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select coalesce(public.my_role(p) in ('owner','admin')
+    or (public.my_role(p) = 'lead' and coalesce((select (settings->>'lead_full_money')::boolean from public.projects where id = p), false)), false)
+$$;
+revoke execute on function public.full_money(uuid) from public, anon;
+grant execute on function public.full_money(uuid) to authenticated;
+select public._pol('crew_rates','crew_rates_read','select','public.full_money(project_id)');
+select public._pol('crew_rates','crew_rates_insert','insert',null,'public.full_money(project_id)');
+select public._pol('crew_rates','crew_rates_update','update','public.full_money(project_id)');

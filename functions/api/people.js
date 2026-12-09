@@ -1,4 +1,4 @@
-// POST /api/people  The owner (Marc) manages everyone. The project lead (Ramon) can add and manage subcontractors only;
+// POST /api/people  The owner (Marc) manages everyone. A project can also let its lead add and manage subcontractors only (setting lead_manages_subs, off by default);
 // the owner gets an email each time he does.
 //   {action:"invite", project_id, name, email, role, language, sees_money}
 //   {action:"resend", project_id, email}
@@ -50,9 +50,11 @@ export async function onRequestPost({ request, env }) {
   if (!isUuid(body.project_id)) return json({ ok: false, code: "bad_request" }, 400);
   const who = await caller(env, bearer(request), body.project_id);
   if (!who) return json({ ok: false, code: "not_granted", message: "Sign in again." }, 401);
-  const isLead = who.role === "lead";
-  if (who.role !== "owner" && !isLead) return json({ ok: false, code: "owner_only", message: "Only the owner manages people." }, 403);
   const P = body.project_id;
+  // Only the owner adds or changes people. A project can let its lead add subcontractors (setting lead_manages_subs); off by default.
+  const settings = ((await db(env, "GET", `projects?id=eq.${P}&select=settings`))[0] || {}).settings || {};
+  const isLead = who.role === "lead" && settings.lead_manages_subs === true;
+  if (who.role !== "owner" && !isLead) return json({ ok: false, code: "owner_only", message: "Only the owner adds or changes people." }, 403);
   const email = String(body.email || "").trim().toLowerCase();
   if (!okEmail(email)) return json({ ok: false, code: "bad_email", message: "That email address doesn't look right." }, 400);
   const project = (await db(env, "GET", `projects?id=eq.${P}&select=id,name`))[0];

@@ -4,6 +4,7 @@
 - Only invited people see a project. Invites expire after 7 days; removing someone cuts access at once (`my_role()` returns nothing).
 - Roles: owner (Marc: everything + people), admin and lead (run the job, see private costs), decision (Annabel, Josh, designer: confirm access, approve changes and payments, chat), viewer (read only).
 - Private costs and team-only files: owner, admin and lead only. Prices, payments and approvals: only people who see money.
+- Per project: `lead_full_money` lets the project lead see crew rates and profit (on for the Jamison Remodel, Ramon's own job; leave off on company jobs). `lead_manages_subs` lets the lead add subcontractors (off: only the owner adds or changes people).
 - Files are never public. `/api/file` checks the person's access as that person before streaming from R2.
 
 ## Keys

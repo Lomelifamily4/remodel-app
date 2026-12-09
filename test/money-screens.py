@@ -46,7 +46,7 @@ with sync_playwright() as p:
         if role in ("owner", "lead"):
             pg.goto("http://127.0.0.1:8799/#money"); pg.wait_for_timeout(500); shot("money")
             txt = pg.inner_text("main")
-            for must in (["Projected profit", "Needs attention", "By piece of work", "Downstairs painting"] if role == "owner" else ["Ganancia proyectada", "Pendientes"]):
+            for must in (["Projected profit", "Needs attention", "By piece of work", "Downstairs painting"] if role == "owner" else ["Ganancia proyectada", "Pendientes", "Equipo y tarifas"]):
                 if must not in txt: errors.append(f"{role}: money page missing {must!r}")
             pg.click("main [data-act=work-money]"); pg.wait_for_timeout(250); shot("work-money")
             pg.fill("#bM", "1700"); pg.click("#modal #save"); pg.wait_for_timeout(300)
@@ -84,7 +84,7 @@ with sync_playwright() as p:
             if not ins or not ins[-1].get("activity_id"): errors.append(f"{role}: receipt not linked to work: {ins}")
             pg.goto("http://127.0.0.1:8799/#money"); pg.wait_for_timeout(400)
             pg.click("main [data-act=crew-rates]"); pg.wait_for_timeout(200); shot("crew")
-            if role == "lead" and pg.locator("#modal .rate").count(): errors.append("lead can see crew rates")
+            if pg.locator("#modal .rate").count() < 1: errors.append(f"{role}: can't see crew rates (this project gives the lead full money)")
             pg.click("#modal [data-x]"); pg.wait_for_timeout(100)
             pg.evaluate("document.querySelector('main [data-act=labor-day]') && document.querySelector('main [data-act=labor-day]').click()"); pg.wait_for_timeout(250)
             if pg.locator("#modal .hr").count():
