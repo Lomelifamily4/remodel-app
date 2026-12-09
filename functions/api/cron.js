@@ -3,14 +3,16 @@
 //   1. Sends any held emails that are now due (quiet hours ended).
 //   2. Copies any file that is missing its second home (R2 -> Supabase storage).
 //   3. Hourly backup to R2: approvals, payments, messages, visit versions, access responses and the other key tables.
-//   4. Once a night (the 2 AM run, Pacific): a full backup of every table to R2.
+//   4. At 7 PM Pacific: reminds the project lead (in Spanish) about today's work days with no crew hours yet.
+//   5. Once a night (the 2 AM run, Pacific): a full backup of every table to R2.
 // Backups are written as JSON files under backups/ in the private R2 bucket. Nothing is ever deleted.
 import { json, db, sendEmail } from "../../lib/server.js";
 
 const HOURLY = ["approvals", "payments", "payment_schedule", "contract", "messages", "visit_versions", "visits", "access_responses",
   "changes", "change_versions", "members", "tasks", "household_blocks", "activities", "rooms"];
 const ALL = HOURLY.concat(["projects", "threads", "message_edits", "message_reads", "attachments", "glossary", "selections", "selection_versions",
-  "invoices", "costs", "documents", "punch_items", "flag_reviews", "outbox", "audit_log"]);
+  "invoices", "costs", "documents", "punch_items", "flag_reviews", "outbox", "audit_log",
+  "work_budgets", "materials", "change_costs", "option_costs", "sub_agreements", "crew", "crew_rates", "crew_logs"]);
 
 function same(a, b) { a = String(a || ""); b = String(b || ""); if (!a || a.length !== b.length) return false; let d = 0; for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i); return d === 0; }
 function pacific() {
@@ -49,6 +51,28 @@ async function fixSecondCopies(env) {
   return fixed;
 }
 
+// 7 PM: which of today's work days still have no crew hours? One email per day to the project lead.
+export async function laborReminder(env, day) {
+  const marker = `reminders/labor-${day}.json`;
+  if (await env.FILES.head(marker)) return "already_sent";
+  let logs; try { logs = await db(env, "GET", `crew_logs?work_day=eq.${day}&select=activity_id,project_id`); } catch (e) { return "not_set_up"; }
+  const vers = await db(env, "GET", `visit_versions?visit_date=eq.${day}&select=visit_id,version`);
+  if (!vers || !vers.length) return "no_work_today";
+  const visits = await db(env, "GET", `visits?id=in.(${[...new Set(vers.map((v) => v.visit_id))].join(",")})&archived_at=is.null&select=id,activity_id,project_id,current_version,crew_status`);
+  const cur = (visits || []).filter((v) => v.crew_status !== "canceled" && vers.some((x) => x.visit_id === v.id && x.version === v.current_version));
+  const acts = cur.length ? await db(env, "GET", `activities?id=in.(${[...new Set(cur.map((v) => v.activity_id))].join(",")})&select=id,title,sub_emails`) : [];
+  const missing = cur.map((v) => acts.find((a) => a.id === v.activity_id)).filter((a) => a && !(a.sub_emails || []).length && !(logs || []).some((l) => l.activity_id === a.id));
+  if (!missing.length) return "all_logged";
+  const projects = [...new Set(cur.map((v) => v.project_id))];
+  for (const pid of projects) {
+    const leads = await db(env, "GET", `members?project_id=eq.${pid}&role=eq.lead&status=eq.active&select=email,name`);
+    const titles = [...new Set(missing.map((a) => a.title))];
+    for (const m of leads || []) await sendEmail(env, { to: m.email, subject: "Faltan las horas de hoy", text: `Hola ${String(m.name || "").split(" ")[0]},\n\nFaltan las horas del equipo de hoy para: ${titles.join(", ")}.\n\nAbre la app y toca "Terminamos hoy" en la visita, o Archivos → Dinero de la obra → Pendientes. Toma 30 segundos.\n\nJamison Remodel app` });
+  }
+  await env.FILES.put(marker, JSON.stringify({ at: new Date().toISOString(), missing: missing.map((a) => a.id) }));
+  return "sent";
+}
+
 export async function onRequestPost({ request, env }) {
   if (!env.CRON_TOKEN || !same(request.headers.get("x-cron-token"), env.CRON_TOKEN)) return json({ ok: false, code: "not_allowed" }, 403);
   if (!env.FILES || !env.SUPABASE_SERVICE_KEY) return json({ ok: false, code: "not_configured" }, 503);
@@ -56,6 +80,7 @@ export async function onRequestPost({ request, env }) {
   try { report.emails = await sendDue(env); } catch (e) { report.emails_error = String(e.message || e).slice(0, 200); }
   try { report.second_copies = await fixSecondCopies(env); } catch (e) { report.copies_error = String(e.message || e).slice(0, 200); }
   const { day, hour } = pacific();
+  if (hour === "19") { try { report.labor_reminder = await laborReminder(env, day); } catch (e) { report.labor_error = String(e.message || e).slice(0, 200); } }
   const url = new URL(request.url);
   const full = hour === "02" || url.searchParams.get("full") === "1";
   const tables = full ? ALL : HOURLY;

@@ -5,6 +5,7 @@
   const d = (n) => { const x = new Date(); x.setDate(x.getDate() + n); return x.toISOString().slice(0, 10); };
   const id = () => crypto.randomUUID();
   const R1 = id(), R2 = id(), R3 = id(), A1 = id(), A2 = id(), A3 = id(), A4 = id(), V1 = id(), V2 = id(), TH = id(), PS1 = id(), PS2 = id(), PAY = id(), CH = id();
+  const TEAM_ONLY = () => ["owner", "admin", "lead"].includes(ROLE);
   const DB = window.__DB = {
     members: [
       { project_id: P, email: "marc@masonpacificconstruction.com", name: "Marc Lomeli", role: "owner", language: "en", status: "active", sees_money: true },
@@ -24,8 +25,9 @@
       { id: A3, project_id: P, title: "Lighting", trade: "lighting", done_by: "Bright Electric", room_ids: [R1], start_date: d(2), end_date: d(3), status: "tentative", scope_items: { lights: 6, switches: 4, outlets: 2, fans: 1 } },
       { id: A4, project_id: P, title: "Flooring", trade: "flooring", done_by: "crew", room_ids: [R1], start_date: d(3), end_date: d(5), status: "tentative", material_status: "ordered" },
     ],
-    visits: [{ id: V1, project_id: P, activity_id: A1, current_version: 2, crew_status: "scheduled" }, { id: V2, project_id: P, activity_id: A2, current_version: 1, crew_status: "scheduled" }],
+    visits: [{ id: V1, project_id: P, activity_id: A1, current_version: 2, crew_status: "scheduled" }, { id: V2, project_id: P, activity_id: A2, current_version: 1, crew_status: "scheduled" }, { id: "v3-past", project_id: P, activity_id: A4, current_version: 1, crew_status: "done" }],
     visit_versions: [
+      { id: "vv-past", visit_id: "v3-past", project_id: P, version: 1, visit_date: d(-1), arrive_from: "08:00", arrive_to: "09:00", work_until: "16:00", room_ids: [R1], needs_access: false, created_by: "ramon@x.com", created_at: new Date().toISOString() },
       { id: id(), visit_id: V1, project_id: P, version: 1, visit_date: d(0), arrive_from: "07:00", arrive_to: "08:00", work_until: "18:00", room_ids: [R1], prep: "Clear furniture", needs_access: true, created_by: "ramon@x.com", created_at: new Date().toISOString() },
       { id: "vv2", visit_id: V1, project_id: P, version: 2, visit_date: d(1), arrive_from: "09:00", arrive_to: "10:00", work_until: "18:00", room_ids: [R1], prep: "Favor de mover los muebles de la sala", needs_access: true, change_note: "La llegada cambió a las 9", created_by: "ramon@x.com", created_at: new Date().toISOString() },
       { id: "vv3", visit_id: V2, project_id: P, version: 1, visit_date: d(1), arrive_from: "08:00", arrive_to: "09:00", work_until: "14:00", room_ids: [R2], shutoff: "water", needs_access: true, created_by: "ramon@x.com", created_at: new Date().toISOString() },
@@ -55,7 +57,15 @@
     room_items: [{ id: "ri1", project_id: P, room_id: R2, title: "Replace the towel bar", notes: "The old one is loose.", translations: { en: { title: "Replace the towel bar", notes: "The old one is loose.", response: "" }, "es-MX-SON": { title: "Cambiar el toallero", notes: "El viejo está flojo.", response: "" }, of: { title: "Replace the towel bar", notes: "The old one is loose.", response: "" } }, status: "open", created_by: "annabel@x.com", created_at: new Date().toISOString() },
       { id: "ri2", project_id: P, room_id: R2, title: "Move the outlet by the sink", status: "not_doing", response: "Necesita electricista y cambio de precio. Ahorita lo mando.", translations: { en: { title: "Move the outlet by the sink", notes: "", response: "Needs an electrician and a price change. I'll send it shortly." }, "es-MX-SON": { title: "Mover el contacto junto al lavabo", notes: "", response: "Necesita electricista y cambio de precio. Ahorita lo mando." }, of: { title: "Move the outlet by the sink", notes: "", response: "Necesita electricista y cambio de precio. Ahorita lo mando." } }, responded_by: "ramon@x.com", responded_at: new Date().toISOString(), created_by: "josh@x.com", created_at: new Date().toISOString() }],
     punch_items: [{ id: "pu1", project_id: P, room_id: R1, title: "Touch up paint by the window", owner_email: "ramon@x.com", status: "open", created_at: new Date().toISOString() }],
-    costs: [{ id: "c1", project_id: P, vendor: "Home Depot", total_cents: 18734, spent_on: d(0), trade: "paint", room_id: R1 }],
+    costs: [{ id: "c1", project_id: P, vendor: "Home Depot", total_cents: 18734, spent_on: d(0), trade: "paint", room_id: R1, activity_id: A1, category: "materials" }, { id: "c2", project_id: P, vendor: "Lowe's", total_cents: 4210, spent_on: d(-1), trade: "other", category: "materials" }],
+    ...(TEAM_ONLY() ? {
+      work_budgets: [{ activity_id: A1, project_id: P, materials_cents: 160000, labor_cents: 240000, subs_cents: 0 }, { activity_id: A4, project_id: P, materials_cents: 50000, labor_cents: 30000, subs_cents: 0 }],
+      materials: [{ id: "m1", project_id: P, activity_id: A1, name: "Exterior paint 5 gal", qty: 4, store: "Home Depot", est_cents: 59900, status: "to_buy" }, { id: "m2", project_id: P, activity_id: A4, name: "LVP flooring", qty: 22, store: "Floor & Decor", est_cents: null, status: "ordered", order_ref: "FD-1182", eta: d(2) }],
+      sub_agreements: [], change_costs: [], option_costs: [],
+      crew: [{ id: "cw1", project_id: P, name: "Luis", active: true }, { id: "cw2", project_id: P, name: "Beto", active: true }],
+      crew_logs: [{ id: "cl1", project_id: P, activity_id: A1, work_day: d(-1), entries: [{ crew_id: "cw1", name: "Luis", hours: 8 }, { crew_id: "cw2", name: "Beto", hours: 8 }], total_hours: 16, cost_cents: 43200 }],
+      crew_rates: ROLE === "lead" ? [] : [{ crew_id: "cw1", project_id: P, rate_cents: 2800 }],
+    } : {}),
     projects: [{ id: P, name: "Jamison Remodel", settings: { day_start: "07:00", day_end: "18:00" }, branding: { business: "Ramon Rodriguez" } }],
   };
   window.__CALLS = [];
@@ -90,6 +100,7 @@
           if (fn === "my_projects") return { data: [{ project_id: P, name: "Jamison Remodel", role: ROLE, language: LANG, sees_money: true, member_name: DB.members.find((m) => m.email === ME).name }] };
           if (fn === "respond_access") return { data: args.p_version === 2 || args.p_version === 1 ? "ok" : "outdated" };
           if (fn === "mark_payment_sent") return { data: "ok" };
+          if (fn === "log_crew_day") return TEAM_ONLY() ? { data: { ok: true, id: "cl9", hours: 8, cost_cents: 21600 } } : { data: { ok: false, code: "not_allowed" } };
           return { data: null, error: null };
         },
         from: (t) => Q(t),

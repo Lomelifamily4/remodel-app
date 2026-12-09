@@ -249,8 +249,17 @@
       changes: q("changes", "*", (x) => x.is("archived_at", null).order("number")),
       changeVersions: q("change_versions", "*", (x) => x.order("version")),
     });
+    const optional = {};
+    if (["owner", "admin", "lead"].includes(S.role)) Object.assign(optional, {
+      workBudgets: q("work_budgets"), materials: q("materials", "*", (x) => x.is("archived_at", null).order("created_at")),
+      changeCosts: q("change_costs"), optionCosts: q("option_costs"), subAgreements: q("sub_agreements", "*", (x) => x.is("archived_at", null)),
+      crew: q("crew", "*", (x) => x.order("name")), crewLogs: q("crew_logs", "*", (x) => x.order("work_day")),
+    });
+    if (["owner", "admin"].includes(S.role)) optional.crewRates = q("crew_rates");
+    const oKeys = Object.keys(optional); const oRes = Promise.all(oKeys.map((k) => optional[k]));
     const keys = Object.keys(tasks);
     const res = await Promise.all(keys.map((k) => tasks[k]));
+    (await oRes).forEach((r, i) => { S.D[oKeys[i]] = r.error ? undefined : r.data; });
     let failed = false;
     keys.forEach((k, i) => { if (res[i].error) { failed = true; console.warn(k, res[i].error.message); } else S.D[k] = res[i].data; });
     setTimeout(retryMissingTranslations, 1500);
@@ -386,6 +395,7 @@
     else if (a === "people") { S.page = { type: "people" }; }
     else if (a === "print" && b === "schedule") { S.page = { type: "print-schedule" }; }
     else if (a === "log") { S.page = { type: "log" }; }
+    else if ((a === "money" || a === "compras") && isTeam()) { S.tab = "files"; S.page = { type: a }; }
   }
   window.addEventListener("hashchange", () => { routeFromHash(); render(); window.scrollTo(0, 0); });
   const go = (hash) => { if (location.hash === "#" + hash) { routeFromHash(); render(); } else location.hash = hash; };
@@ -402,6 +412,8 @@
       else if (S.page && S.page.type === "room") body = pageRoom();
       else if (S.page && S.page.type === "people") body = pagePeople();
       else if (S.page && S.page.type === "log") body = pageLog();
+      else if (S.page && S.page.type === "money") body = isTeam() ? pageMoney() : "";
+      else if (S.page && S.page.type === "compras") body = isTeam() ? pageCompras() : "";
       else body = ({ project: viewProject, schedule: viewSchedule, rooms: viewRooms, chat: viewChat, files: viewFiles }[S.tab] || viewProject)();
     } catch (e) { console.error(e); body = `<div class="card"><b>Something went wrong showing this screen.</b><span class="muted">${esc(e.message)}</span></div>`; }
     // Keep whatever the person is typing when the screen refreshes in the background.
@@ -434,6 +446,8 @@
     if (S.page.type === "room") return roomName(S.page.id) || t("room");
     if (S.page.type === "people") return S.role === "lead" ? (L() === "en" ? "Subcontractors" : "Subcontratistas") : t("people");
     if (S.page.type === "log") return L() === "en" ? "Daily log" : "Bitácora diaria";
+    if (S.page.type === "money") return L() === "en" ? "Job money" : "Dinero de la obra";
+    if (S.page.type === "compras") return L() === "en" ? "Shopping list" : "Lista de compras";
     return "";
   }
 
@@ -755,12 +769,13 @@
         </div>`; }).join("") || `<div class="empty">${en ? "No updates yet." : "Sin actualizaciones todavía."}</div>`}
       ${r && list.length ? `<div class="small">${en ? "Questions? Reply in the room thread below." : "¿Preguntas? Contesta en el chat del cuarto abajo."}</div>` : ""}</section>`;
   }
-  function modalUpdate(roomId) {
+  function modalUpdate(roomId, prefill) {
     const en = L() === "en";
     openModal(en ? "Post an update" : "Publicar actualización", `<label class="f">${en ? "What did the crew do, and what's next?" : "¿Qué hizo el equipo y qué sigue?"}<textarea class="in" id="uT" rows="6" placeholder="${en ? "Today we sanded and primed the front wall. Tomorrow the first coat of color. Please keep the dog inside until 2 PM." : "Hoy lijamos y pusimos primer en la pared de enfrente. Mañana la primera mano de color. Favor de tener al perro adentro hasta las 2."}"></textarea></label>
       <div class="small">${en ? "Write it like you'd explain it in person. Tap the microphone on your keyboard to talk instead of typing. The family sees it in English." : "Escríbelo como se lo explicarías en persona. Puedes tocar el micrófono del teclado para hablar en vez de escribir. La familia lo ve en inglés."}</div>
       <label class="f">${en ? "Photos (optional)" : "Fotos (opcional)"}<input class="in" type="file" id="uPh" accept="image/*,video/*" multiple></label>
       <button class="btn primary" id="save">${en ? "Post update" : "Publicar"}</button>`, (m) => {
+      if (prefill) m.querySelector("#uT").value = prefill;
       m.querySelector("#save").onclick = (e) => saving(e.target, async () => {
         const text = val(m, "uT").trim();
         if (!text) throw new Error(en ? "Write the update first." : "Escribe la actualización primero.");
@@ -958,6 +973,287 @@
     S.askFrom = null;
   }
 
+  /* --------------------------- Job money (team only: owner, admin, project lead) */
+  // The family, designer and subs never load any of this: the database refuses it, and the screens are never shown to them.
+  const MX = () => ({ budgets: S.D.workBudgets || [], mats: S.D.materials || [], logs: S.D.crewLogs || [], agrees: S.D.subAgreements || [], chgCosts: S.D.changeCosts || [], optCosts: S.D.optionCosts || [], costs: S.D.costs || [] });
+  const moneyReady = () => Array.isArray(S.D.workBudgets);
+  const fM = (c) => (c < 0 ? "−" : "") + "$" + Math.round(Math.abs(Number(c || 0)) / 100).toLocaleString("en-US");
+  const nOf = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+  const canRates = () => ["owner", "admin"].includes(S.role);
+  const MAT_ST = { to_buy: ["To buy", "Por comprar", "c-warn"], ordered: ["Ordered", "Pedido", "c-mute"], backordered: ["Backordered", "Atrasado", "c-err"], picked_up: ["Bought", "Comprado", "c-ok"] };
+  const matSt = (s) => { const x = MAT_ST[s] || MAT_ST.to_buy; return `<span class="chip ${x[2]}">${L() === "en" ? x[0] : x[1]}</span>`; };
+  const CAT = { materials: ["Materials", "Materiales"], labor: ["Labor", "Mano de obra"], subs: ["Subcontractors", "Subcontratistas"], other: ["Other", "Otro"] };
+  const catName = (k) => (CAT[k] || CAT.other)[L() === "en" ? 0 : 1];
+  const costAmt = (c) => (c.is_return ? -1 : 1) * Number(c.total_cents || 0);
+  function revenueParts() {
+    const total = (S.D.contract && S.D.contract.total_cents) || 0;
+    const approved = (S.D.changes || []).filter((c) => c.status === "approved");
+    const changes = approved.reduce((s, c) => { const v = (S.D.changeVersions || []).find((x) => x.change_id === c.id && x.version === c.current_version); return s + ((v && v.price_cents) || 0); }, 0);
+    const extras = (S.D.selections || []).reduce((a, x) => { const o = selOptions(x).find((k) => k.key === x.chosen_option); return a + ((o && o.price_delta_cents) || 0); }, 0);
+    const received = (S.D.payments || []).filter((p) => p.status === "received").reduce((s, p) => s + Number(p.received_amount_cents || 0), 0);
+    return { total, changes, extras, revenue: total + changes + extras, received, approved };
+  }
+  function changeCostOf(ch) {
+    const vers = (S.D.changeVersions || []).filter((v) => v.change_id === ch.id).sort((a, b) => b.version - a.version);
+    for (const v of vers) { const c = MX().chgCosts.find((x) => x.change_version_id === v.id); if (c) return c; }
+    return null;
+  }
+  const chgCostCents = (c) => (c ? Number(c.materials_cents || 0) + Number(c.labor_cents || 0) + Number(c.subs_cents || 0) : 0);
+  function workMoney(a) {
+    const x = MX(); const b = x.budgets.find((r) => r.activity_id === a.id) || {};
+    const budget = { materials: Number(b.materials_cents || 0), labor: Number(b.labor_cents || 0), subs: Number(b.subs_cents || 0) };
+    const costs = x.costs.filter((c) => c.activity_id === a.id);
+    const actual = { materials: 0, labor: 0, subs: 0 };
+    costs.forEach((c) => { const k = c.category === "subs" ? "subs" : "materials"; actual[k] += costAmt(c); });
+    x.logs.filter((l) => l.activity_id === a.id).forEach((l) => (actual.labor += Number(l.cost_cents || 0)));
+    const mats = x.mats.filter((m) => m.activity_id === a.id && !m.archived_at);
+    const agrees = x.agrees.filter((g) => g.activity_id === a.id && !g.archived_at);
+    const committed = { materials: mats.filter((m) => m.status !== "picked_up" && !m.cost_id).reduce((s, m) => s + Number(m.est_cents || 0), 0), labor: 0,
+      subs: agrees.reduce((s, g) => s + Math.max(0, Number(g.agreed_cents || 0) - x.costs.filter((c) => c.agreement_id === g.id).reduce((t2, c) => t2 + costAmt(c), 0)), 0) };
+    const sum = (o) => o.materials + o.labor + o.subs;
+    const B = sum(budget), A = sum(actual), C = sum(committed);
+    return { budget, actual, committed, mats, agrees, B, A, C, projected: Math.max(B, A + C), over: B > 0 && A + C > B, noBudget: B === 0 };
+  }
+  function jobTotals() {
+    const x = MX(); const rev = revenueParts();
+    const works = S.D.activities.map((a) => ({ a, w: workMoney(a) }));
+    const unlinked = x.costs.filter((c) => !c.activity_id);
+    const unlinkedCents = unlinked.reduce((s, c) => s + costAmt(c), 0);
+    const chg = rev.approved.reduce((s, c) => s + chgCostCents(changeCostOf(c)), 0);
+    const opt = (S.D.selections || []).reduce((s, sel) => { const o = x.optCosts.find((r) => r.selection_id === sel.id && r.option_key === sel.chosen_option); return s + (o ? Number(o.cost_cents || 0) : 0); }, 0);
+    const projected = works.reduce((s, r) => s + r.w.projected, 0) + unlinkedCents + chg + opt;
+    const budget = works.reduce((s, r) => s + r.w.B, 0) + chg + opt;
+    const spent = x.costs.reduce((s, c) => s + costAmt(c), 0) + x.logs.reduce((s, l) => s + Number(l.cost_cents || 0), 0);
+    const byCat = { materials: 0, labor: 0, subs: 0 };
+    x.costs.forEach((c) => (byCat[c.category === "subs" ? "subs" : "materials"] += costAmt(c)));
+    x.logs.forEach((l) => (byCat.labor += Number(l.cost_cents || 0)));
+    return { rev, works, unlinked, unlinkedCents, chg, opt, projected, budget, spent, byCat, profit: rev.revenue - projected, cash: rev.received - spent };
+  }
+  function missingLaborDays() {
+    const x = MX(); const td = today(); const from = addDays(td, -14); const out = [];
+    visitRows().forEach((r) => {
+      if (!r.act || r.cur.visit_date < from || r.cur.visit_date > td) return;
+      if (r.cur.visit_date === td ? r.v.crew_status !== "done" : r.v.crew_status === "canceled") return;
+      if ((r.act.sub_emails || []).length) return; // a sub did this work: no crew hours
+      if (!x.logs.some((l) => l.activity_id === r.act.id && l.work_day === r.cur.visit_date)) out.push(r);
+    });
+    return out;
+  }
+  function pageMoney() {
+    const en = L() === "en";
+    if (!moneyReady()) return `<section class="card"><b>${en ? "Job money isn't turned on yet." : "Dinero de la obra aún no está activo."}</b><span class="muted">${en ? "Marc needs to run the job money SQL in Supabase first." : "Marc tiene que correr el SQL primero."}</span></section>`;
+    const J = jobTotals(); const pct = J.rev.revenue ? Math.round((J.profit / J.rev.revenue) * 100) : 0;
+    const att = [];
+    J.works.filter((r) => r.w.over).forEach((r) => att.push(`<button class="item" data-act="work-money" data-id="${r.a.id}"><span class="chip c-err">${en ? "Over" : "Pasado"}</span><div class="grow"><span class="ttl">${esc(r.a.title)}</span><span class="small">${en ? "Spent + still to pay" : "Gastado + por pagar"} ${fM(r.w.A + r.w.C)} · ${en ? "budget" : "presupuesto"} ${fM(r.w.B)}</span></div></button>`));
+    const noPrice = MX().mats.filter((m) => !m.archived_at && ["ordered", "backordered"].includes(m.status) && !m.est_cents);
+    if (noPrice.length) att.push(`<button class="item" data-go="compras"><span class="chip c-warn">${en ? "Price" : "Precio"}</span><div class="grow"><span class="ttl">${en ? nOf(noPrice.length, "ordered item has no price", "ordered items have no price") : nOf(noPrice.length, "pedido sin precio", "pedidos sin precio")}</span></div></button>`);
+    if (J.unlinked.length) att.push(`<button class="item" data-act="link-costs"><span class="chip c-warn">${en ? "Link" : "Ligar"}</span><div class="grow"><span class="ttl">${en ? nOf(J.unlinked.length, "receipt isn't linked to a piece of work", "receipts aren't linked to a piece of work") : nOf(J.unlinked.length, "recibo sin trabajo", "recibos sin trabajo")}</span><span class="small">${fM(J.unlinkedCents)}</span></div></button>`);
+    const miss = missingLaborDays();
+    if (miss.length) att.push(`<button class="item" data-act="labor-day" data-id="${miss[0].v.id}"><span class="chip c-warn">${en ? "Hours" : "Horas"}</span><div class="grow"><span class="ttl">${en ? nOf(miss.length, "work day has no crew hours", "work days have no crew hours") : nOf(miss.length, "día sin horas", "días sin horas")}</span><span class="small">${esc(miss[0].act.title)} · ${esc(fDate(miss[0].cur.visit_date))}</span></div></button>`);
+    const noB = J.works.filter((r) => r.w.noBudget && r.a.status !== "complete");
+    if (noB.length) att.push(`<button class="item" data-act="work-money" data-id="${noB[0].a.id}"><span class="chip c-mute">${en ? "Budget" : "Presupuesto"}</span><div class="grow"><span class="ttl">${en ? nOf(noB.length, "piece of work has no budget", "pieces of work have no budget") : nOf(noB.length, "trabajo sin presupuesto", "trabajos sin presupuesto")}</span><span class="small">${esc(noB.map((r) => r.a.title).slice(0, 3).join(", "))}</span></div></button>`);
+    const wk = weekDays(); const wLogs = MX().logs.filter((l) => l.work_day >= wk[0] && l.work_day <= wk[6]);
+    const ws = MX().logs.filter((l) => l.work_day >= addDays(today(), -6));
+    const bar = (v, max) => `<div style="height:8px;border-radius:4px;background:var(--line);overflow:hidden"><div style="height:100%;width:${Math.min(100, max ? Math.round((v / max) * 100) : 0)}%;background:${v > max && max ? "var(--err)" : "var(--primary)"}"></div></div>`;
+    const workRows = J.works.filter((r) => r.w.B || r.w.A || r.w.C).map((r) => `<button class="item" data-act="work-money" data-id="${r.a.id}"><div class="grow" style="gap:4px"><span class="ttl">${esc(r.a.title)} ${r.w.over ? `<span class="chip c-err">${en ? "Over" : "Pasado"}</span>` : ""}</span>${bar(r.w.A + r.w.C, r.w.B)}<span class="small">${en ? "Spent" : "Gastado"} ${fM(r.w.A)}${r.w.C ? ` · ${en ? "still to pay" : "por pagar"} ${fM(r.w.C)}` : ""} · ${en ? "budget" : "presupuesto"} ${r.w.B ? fM(r.w.B) : "—"}</span></div></button>`).join("");
+    const others = J.works.filter((r) => !(r.w.B || r.w.A || r.w.C));
+    const chgList = J.rev.approved.map((c) => { const v = (S.D.changeVersions || []).find((x) => x.change_id === c.id && x.version === c.current_version) || {}; const cc = changeCostOf(c);
+      return `<button class="item" data-act="chg-cost" data-id="${c.id}"><div class="grow"><span class="ttl">#${c.number} ${esc(c.title)}</span><span class="small">${en ? "Price" : "Precio"} ${fM(v.price_cents)} · ${en ? "your cost" : "tu costo"} ${cc ? fM(chgCostCents(cc)) : `<b style="color:var(--warn)">${en ? "not set" : "falta"}</b>`}</span></div></button>`; }).join("");
+    const optList = (S.D.selections || []).filter((s) => s.chosen_option).map((s) => { const o = selOptions(s).find((k) => k.key === s.chosen_option) || {}; const oc = MX().optCosts.find((r) => r.selection_id === s.id && r.option_key === s.chosen_option);
+      return `<button class="item" data-act="opt-cost" data-id="${s.id}"><div class="grow"><span class="ttl">${esc(s.title || s.name || "")} · ${esc(o.label || o.name || s.chosen_option)}</span><span class="small">${en ? "Upgrade price" : "Precio extra"} ${fM(o.price_delta_cents || 0)} · ${en ? "your cost" : "tu costo"} ${oc ? fM(oc.cost_cents) : `<b style="color:var(--warn)">${en ? "not set" : "falta"}</b>`}</span></div></button>`; }).join("");
+    return `<section class="hero"><div class="lbl">${en ? "Projected profit" : "Ganancia proyectada"}</div><div class="big" style="font-size:30px">${fM(J.profit)} <span style="font-size:15px;font-weight:600">${pct}%</span></div>
+        <div class="grid2" style="grid-template-columns:repeat(2,minmax(0,1fr));font-size:12px;color:#DCE7EE">
+          <div>${en ? "Contract + changes" : "Contrato + cambios"}<br><b style="color:#fff;font-size:14px">${fM(J.rev.revenue)}</b></div>
+          <div>${en ? "Projected cost" : "Costo proyectado"}<br><b style="color:#fff;font-size:14px">${fM(J.projected)}</b></div>
+          <div>${en ? "Spent so far" : "Gastado"}<br><b style="color:#fff;font-size:14px">${fM(J.spent)}</b></div>
+          <div>${en ? "Cash (received − spent)" : "Efectivo (cobrado − gastado)"}<br><b style="color:#fff;font-size:14px">${fM(J.cash)}</b></div></div></section>
+      ${noB.length ? `<div class="small" style="color:var(--warn);font-weight:600">! ${en ? `Profit is only as good as the budgets: ${noB.length} of ${J.works.filter((r) => r.a.status !== "complete").length} open pieces of work have no budget yet.` : `La ganancia depende de los presupuestos: faltan ${noB.length}.`}</div>` : ""}
+      <div class="small">🔒 ${en ? "Team only. The family, designer and subcontractors never see this page." : "Solo el equipo. La familia, la diseñadora y los subcontratistas nunca ven esta página."}</div>
+      ${att.length ? `<section class="card"><h2>${en ? "Needs attention" : "Pendientes"}</h2><div class="list">${att.join("")}</div></section>` : `<section class="card"><b>✓ ${en ? "Nothing needs attention." : "Todo en orden."}</b></section>`}
+      <div class="row" style="flex-wrap:wrap;gap:8px"><button class="btn ghost" data-go="compras">${en ? "Shopping list" : "Lista de compras"}</button><button class="btn ghost" data-act="add-cost">+ ${en ? "Receipt" : "Recibo"}</button>${canRates() ? `<button class="btn ghost" data-act="crew-rates">${en ? "Crew & rates" : "Equipo y tarifas"}</button>` : `<button class="btn ghost" data-act="crew-rates">${en ? "Crew" : "Equipo"}</button>`}</div>
+      <section class="card"><h2>${en ? "By category" : "Por categoría"}</h2>${["materials", "labor", "subs"].map((k) => `<div class="rowh"><span>${catName(k)}</span><b>${fM(J.byCat[k])}</b></div>`).join("")}
+        <details><summary class="small">${en ? "Budget: original and with changes" : "Presupuesto: original y con cambios"}</summary><div class="rowh"><span>${en ? "Work budgets" : "Presupuestos de trabajo"}</span><b>${fM(J.budget - J.chg - J.opt)}</b></div><div class="rowh"><span>+ ${en ? "Change orders (your cost)" : "Cambios (tu costo)"}</span><b>${fM(J.chg)}</b></div><div class="rowh"><span>+ ${en ? "Finish upgrades (your cost)" : "Acabados extra (tu costo)"}</span><b>${fM(J.opt)}</b></div><div class="rowh"><span>${en ? "Revised budget" : "Presupuesto revisado"}</span><b>${fM(J.budget)}</b></div></details></section>
+      <section class="card"><h2>${en ? "By piece of work" : "Por trabajo"}</h2><div class="list">${workRows || `<span class="muted">${en ? "No budgets or costs yet. Tap a piece of work below to set its budget." : "Aún no hay presupuestos."}</span>`}</div>
+        ${others.length ? `<details><summary class="small">${en ? "Work without money yet" : "Trabajos sin dinero aún"} (${others.length})</summary><div class="list">${others.map((r) => `<button class="item" data-act="work-money" data-id="${r.a.id}"><div class="grow"><span class="ttl">${esc(r.a.title)}</span></div></button>`).join("")}</div></details>` : ""}</section>
+      <section class="card"><h2>${en ? "Crew labor" : "Mano de obra"}</h2><div class="rowh"><span>${en ? "Last 7 days" : "Últimos 7 días"}</span><b>${ws.reduce((s, l) => s + Number(l.total_hours || 0), 0)} h · ${fM(ws.reduce((s, l) => s + Number(l.cost_cents || 0), 0))}</b></div>
+        <div class="list">${MX().logs.slice().sort((a, b) => b.work_day.localeCompare(a.work_day)).slice(0, 6).map((l) => `<div class="item" style="cursor:default"><div class="grow"><span class="ttl">${esc(fDate(l.work_day))} · ${esc(actLabel(S.D.activities.find((a) => a.id === l.activity_id)))}</span><span class="small">${esc((l.entries || []).map((e) => `${e.name} ${e.hours}h`).join(", "))} · ${fM(l.cost_cents)}</span></div></div>`).join("") || `<span class="muted">${en ? "Logged from “Done for today”." : "Se registra al tocar “Terminamos hoy”."}</span>`}</div>${wLogs.length ? "" : ""}</section>
+      ${chgList ? `<section class="card"><h2>${en ? "Change orders: your cost" : "Cambios: tu costo"}</h2><div class="list">${chgList}</div></section>` : ""}
+      ${optList ? `<section class="card"><h2>${en ? "Finish choices: your cost" : "Acabados: tu costo"}</h2><div class="list">${optList}</div></section>` : ""}
+      <section class="card"><h2>${en ? "For the bookkeeper" : "Para contabilidad"}</h2><button class="btn ghost" data-act="export-csv">${en ? "Download spreadsheet (CSV)" : "Descargar hoja (CSV)"}</button><div class="small">${en ? "All receipts, sub payments and crew days. Opens in Excel or Google Sheets. Rows you already sent are marked." : "Todos los recibos, pagos y días de equipo."}</div></section>`;
+  }
+  function pageCompras() {
+    const en = L() === "en";
+    if (!moneyReady()) return pageMoney();
+    const open = MX().mats.filter((m) => !m.archived_at && m.status !== "picked_up");
+    const byStore = {}; open.forEach((m) => (byStore[m.store || (en ? "Any store" : "Cualquier tienda")] = byStore[m.store || (en ? "Any store" : "Cualquier tienda")] || []).push(m));
+    const done = MX().mats.filter((m) => !m.archived_at && m.status === "picked_up").slice(-8).reverse();
+    const row = (m) => { const a = S.D.activities.find((x) => x.id === m.activity_id);
+      return `<div class="item"><button class="iconbtn" data-act="mat-next" data-id="${m.id}" aria-label="${en ? "Mark next step" : "Siguiente paso"}" style="border:1px solid var(--line);border-radius:8px;width:34px;height:34px">${m.status === "to_buy" ? "" : "✓"}</button><button class="grow" data-act="material" data-id="${m.id}" style="all:unset;cursor:pointer;display:flex;flex-direction:column;flex:1"><span class="ttl">${m.qty ? esc(String(m.qty)) + " × " : ""}${esc(m.name)}</span><span class="small">${matSt(m.status)} ${a ? esc(a.title) : ""}${m.est_cents ? " · " + fMoney(m.est_cents) : ""}${m.order_ref ? " · #" + esc(m.order_ref) : ""}${m.eta ? " · " + (en ? "arrives " : "llega ") + esc(fDate(m.eta)) : ""}</span></button></div>`; };
+    return `<div class="row"><button class="btn primary" data-act="add-material">+ ${en ? "Add item" : "Agregar"}</button><button class="btn ghost" data-act="add-cost">${en ? "Bought it: add receipt" : "Ya compré: recibo"}</button></div>
+      <div class="small">${en ? "Tap the box to move an item along: to buy → ordered → bought." : "Toca el cuadro: por comprar → pedido → comprado."}</div>
+      ${Object.keys(byStore).sort().map((s) => `<section class="card"><h2>${esc(s)}</h2><div class="list">${byStore[s].map(row).join("")}</div></section>`).join("") || `<section class="card"><b>✓ ${en ? "Nothing to buy." : "Nada por comprar."}</b></section>`}
+      ${done.length ? `<details class="card"><summary><b>${en ? "Recently bought" : "Comprado recientemente"}</b></summary><div class="list">${done.map(row).join("")}</div></details>` : ""}`;
+  }
+  const workOptions = (sel) => `<option value="">—</option>${S.D.activities.map((a) => `<option value="${a.id}" ${a.id === sel ? "selected" : ""}>${esc(a.title)}</option>`).join("")}`;
+  async function upsert(table, row, conflict) { const r = await sb.from(table).upsert(row, { onConflict: conflict }); if (r.error) throw r.error; return r; }
+  function modalWorkMoney(a) {
+    const en = L() === "en"; const w = workMoney(a); const cents = (v) => (v ? (v / 100).toFixed(0) : "");
+    openModal(a.title, `<div class="small">🔒 ${en ? "Team only. The family never sees this." : "Solo el equipo."}</div>
+      <section class="card"><h2>${en ? "Budget" : "Presupuesto"}</h2>
+        <div class="grid2" style="grid-template-columns:repeat(3,minmax(0,1fr))"><label class="f">${catName("materials")} $<input class="in" id="bM" inputmode="decimal" value="${cents(w.budget.materials)}"></label><label class="f">${catName("labor")} $<input class="in" id="bL" inputmode="decimal" value="${cents(w.budget.labor)}"></label><label class="f">${en ? "Subs" : "Subs"} $<input class="in" id="bS" inputmode="decimal" value="${cents(w.budget.subs)}"></label></div>
+        ${["materials", "labor", "subs"].map((k) => `<div class="rowh small"><span>${catName(k)}</span><span>${en ? "spent" : "gastado"} <b>${fMoney(w.actual[k])}</b>${w.committed[k] ? ` · ${en ? "to pay" : "por pagar"} ${fMoney(w.committed[k])}` : ""}</span></div>`).join("")}
+        <div class="rowh"><b>${en ? "Total" : "Total"}</b><b style="${w.over ? "color:var(--err)" : ""}">${fMoney(w.A + w.C)} / ${fMoney(w.B)}${w.over ? " · " + (en ? "over" : "pasado") : ""}</b></div></section>
+      <section class="card"><div class="rowh"><h2>${en ? "Materials" : "Materiales"}</h2><button class="btn small ghost" data-x2="mat">+ ${en ? "Add" : "Agregar"}</button></div>
+        <div class="list">${w.mats.map((m) => `<button class="item" data-x2="mat" data-id="${m.id}"><div class="grow"><span class="ttl">${m.qty ? esc(String(m.qty)) + " × " : ""}${esc(m.name)}</span><span class="small">${matSt(m.status)} ${m.store ? esc(m.store) : ""}${m.est_cents ? " · " + fMoney(m.est_cents) : ""}</span></div></button>`).join("") || `<span class="muted">${en ? "No materials listed yet." : "Sin materiales."}</span>`}</div></section>
+      <section class="card"><div class="rowh"><h2>${en ? "Subcontractor" : "Subcontratista"}</h2><button class="btn small ghost" data-x2="agree">+ ${en ? "Agreement" : "Acuerdo"}</button></div>
+        <div class="list">${w.agrees.map((g) => { const paid = MX().costs.filter((c) => c.agreement_id === g.id).reduce((s, c) => s + costAmt(c), 0);
+          return `<button class="item" data-x2="agree" data-id="${g.id}"><div class="grow"><span class="ttl">${esc(g.sub_name)}</span><span class="small">${en ? "Agreed" : "Acordado"} ${fMoney(g.agreed_cents)} · ${en ? "paid" : "pagado"} ${fMoney(paid)} · ${en ? "left" : "falta"} ${fMoney(Number(g.agreed_cents || 0) - paid)}</span></div></button>`; }).join("") || `<span class="muted">${en ? "None." : "Ninguno."}</span>`}</div></section>
+      <button class="btn primary" id="save">${en ? "Save budget" : "Guardar presupuesto"}</button>
+      <button class="btn ghost" id="tell">${en ? "Tell the family about this work" : "Avisar a la familia"}</button>
+      <div class="small">${en ? "“Tell the family” posts a normal update. Money is never included." : "“Avisar” publica una actualización. Nunca incluye dinero."}</div>`, (m) => {
+      m.querySelectorAll("[data-x2=mat]").forEach((b) => (b.onclick = () => modalMaterial(MX().mats.find((x) => x.id === b.dataset.id), a.id)));
+      m.querySelectorAll("[data-x2=agree]").forEach((b) => (b.onclick = () => modalAgreement(MX().agrees.find((x) => x.id === b.dataset.id), a)));
+      m.querySelector("#tell").onclick = () => { closeModal(true); modalUpdate((a.room_ids || [])[0] || null, (en ? "Update on " : "Avance de ") + a.title + ": "); };
+      m.querySelector("#save").onclick = (e) => saving(e.target, () => upsert("work_budgets", { activity_id: a.id, project_id: S.project.id, materials_cents: toCents(val(m, "bM")), labor_cents: toCents(val(m, "bL")), subs_cents: toCents(val(m, "bS")), updated_at: new Date().toISOString() }, "activity_id"));
+    });
+  }
+  function modalMaterial(x, actId) {
+    const en = L() === "en"; x = x || {};
+    openModal(x.id ? x.name : (en ? "Add material" : "Agregar material"), `<label class="f">${en ? "What" : "Qué"}<input class="in" id="mN" value="${esc(x.name || "")}" placeholder="${en ? "Exterior paint, 5 gal" : "Pintura exterior, 5 gal"}"></label>
+      <div class="grid2"><label class="f">${en ? "How many" : "Cuántos"}<input class="in" id="mQ" inputmode="decimal" value="${esc(x.qty == null ? "" : String(x.qty))}"></label><label class="f">${en ? "Price for all ($)" : "Precio total ($)"}<input class="in" id="mP" inputmode="decimal" value="${x.est_cents ? (x.est_cents / 100).toFixed(2) : ""}"></label></div>
+      <div class="grid2"><label class="f">${en ? "Store" : "Tienda"}<input class="in" id="mS" list="mStores" value="${esc(x.store || "")}"><datalist id="mStores">${[...new Set(MX().mats.map((r) => r.store).filter(Boolean))].map((s) => `<option value="${esc(s)}">`).join("")}</datalist></label>
+        <label class="f">${en ? "Status" : "Estado"}<select class="in" id="mSt">${Object.keys(MAT_ST).map((k) => `<option value="${k}" ${k === (x.status || "to_buy") ? "selected" : ""}>${MAT_ST[k][en ? 0 : 1]}</option>`).join("")}</select></label></div>
+      <div class="grid2"><label class="f">${en ? "Order / quote #" : "Pedido / cotización #"}<input class="in" id="mR" value="${esc(x.order_ref || "")}"></label><label class="f">${en ? "Arrives" : "Llega"}<input class="in" type="date" id="mE" value="${esc(x.eta || "")}"></label></div>
+      <label class="f">${en ? "For which work" : "Para qué trabajo"}<select class="in" id="mW">${workOptions(x.activity_id || actId)}</select></label>
+      <label class="f">${en ? "Notes" : "Notas"}<input class="in" id="mNo" value="${esc(x.notes || "")}"></label>
+      <button class="btn primary" id="save">${t("save")}</button>${x.id ? `<button class="btn ghost" id="arch">${en ? "Remove from list" : "Quitar de la lista"}</button>` : ""}`, (m) => {
+      const row = () => ({ project_id: S.project.id, name: val(m, "mN"), qty: val(m, "mQ") === "" ? null : Number(val(m, "mQ").replace(/[^0-9.]/g, "")), est_cents: val(m, "mP") === "" ? null : toCents(val(m, "mP")), store: val(m, "mS") || null, status: val(m, "mSt"), order_ref: val(m, "mR") || null, eta: val(m, "mE") || null, activity_id: val(m, "mW") || null, notes: val(m, "mNo") || null, updated_at: new Date().toISOString() });
+      m.querySelector("#save").onclick = (e) => saving(e.target, async () => {
+        if (!val(m, "mN")) throw new Error(en ? "Write what it is." : "Escribe qué es.");
+        const r = x.id ? await sb.from("materials").update(row()).eq("id", x.id) : await sb.from("materials").insert(row()); if (r.error) throw r.error;
+      });
+      const ar = m.querySelector("#arch"); if (ar) ar.onclick = (e) => saving(e.target, async () => { const r = await sb.from("materials").update({ archived_at: new Date().toISOString() }).eq("id", x.id); if (r.error) throw r.error; });
+    });
+  }
+  function modalAgreement(g, a) {
+    const en = L() === "en"; g = g || {};
+    const pays = g.id ? MX().costs.filter((c) => c.agreement_id === g.id) : [];
+    const subs = S.D.members.filter((p) => p.role === "sub");
+    openModal(g.id ? g.sub_name : (en ? "Subcontractor agreement" : "Acuerdo con subcontratista"), `<div class="small">🔒 ${en ? "Team only." : "Solo el equipo."} ${esc(a ? a.title : "")}</div>
+      <div class="grid2"><label class="f">${en ? "Sub's name" : "Nombre"}<input class="in" id="gN" list="gSubs" value="${esc(g.sub_name || "")}"><datalist id="gSubs">${subs.map((p) => `<option value="${esc(p.name || p.email)}">`).join("")}</datalist></label><label class="f">${en ? "Agreed price ($)" : "Precio acordado ($)"}<input class="in" id="gA" inputmode="decimal" value="${g.agreed_cents ? (g.agreed_cents / 100).toFixed(2) : ""}"></label></div>
+      <label class="f">${en ? "What's included" : "Qué incluye"}<textarea class="in" id="gS" rows="3">${esc(g.scope || "")}</textarea></label>
+      <button class="btn primary" id="save">${t("save")}</button>
+      ${g.id ? `<section class="card"><div class="rowh"><h2>${en ? "Payments" : "Pagos"}</h2><button class="btn small ghost" id="pay">+ ${en ? "Record payment" : "Registrar pago"}</button></div><div class="list">${pays.map((c) => `<div class="item" style="cursor:default"><div class="grow"><span class="ttl">${fMoney(c.total_cents)} · ${esc(c.spent_on ? fDate(c.spent_on) : "")}</span><span class="small">${c.ref ? esc(c.ref) + " · " : ""}${c.lien_attachment_id ? `<a href="${fileUrl(c.lien_attachment_id)}" target="_blank" rel="noopener">${en ? "Lien release" : "Liberación"} ✓</a>` : `<b style="color:var(--warn)">${en ? "No lien release yet" : "Falta liberación"}</b>`}</span></div></div>`).join("") || `<span class="muted">${en ? "No payments yet." : "Sin pagos."}</span>`}</div></section>` : ""}`, (m) => {
+      m.querySelector("#save").onclick = (e) => saving(e.target, async () => {
+        if (!val(m, "gN")) throw new Error(en ? "Write the sub's name." : "Escribe el nombre.");
+        const sub = subs.find((p) => (p.name || p.email) === val(m, "gN"));
+        const row = { project_id: S.project.id, activity_id: a ? a.id : g.activity_id, sub_name: val(m, "gN"), sub_email: sub ? sub.email : g.sub_email || null, agreed_cents: toCents(val(m, "gA")), scope: val(m, "gS") || null, updated_at: new Date().toISOString() };
+        const r = g.id ? await sb.from("sub_agreements").update(row).eq("id", g.id) : await sb.from("sub_agreements").insert(row); if (r.error) throw r.error;
+      });
+      const p = m.querySelector("#pay"); if (p) p.onclick = () => modalSubPay(g);
+    });
+  }
+  function modalSubPay(g) {
+    const en = L() === "en";
+    openModal(en ? "Payment to " + g.sub_name : "Pago a " + g.sub_name, `<div class="grid2"><label class="f">${en ? "Amount ($)" : "Monto ($)"}<input class="in" id="pA" inputmode="decimal"></label><label class="f">${t("date")}<input class="in" type="date" id="pD" value="${today()}"></label></div>
+      <label class="f">${en ? "Zelle / check #" : "Zelle / cheque #"}<input class="in" id="pR"></label>
+      <label class="btn ghost" style="position:relative">${ic("cam", 20, 2)} ${en ? "Signed lien release (photo)" : "Liberación firmada (foto)"}<input type="file" id="pL" accept="image/*,application/pdf" style="position:absolute;inset:0;opacity:0"></label><div class="small" id="pLm">${en ? "Get a signed lien release with every payment. It protects the family's house." : "Pide liberación firmada en cada pago."}</div>
+      <button class="btn primary" id="save">${t("save")}</button>`, (m) => {
+      let lien = null;
+      m.querySelector("#pL").onchange = async () => { const f = m.querySelector("#pL").files[0]; if (!f) return; m.querySelector("#pLm").textContent = "…";
+        try { const blob = /pdf/.test(f.type) ? f : await shrink(f); lien = await uploadBlob(blob, { name: f.name || "lien.jpg", kind: /pdf/.test(f.type) ? "pdf" : "photo", client_id: uid(), parent_kind: "cost", private_to_team: true }); m.querySelector("#pLm").textContent = "✓ " + (en ? "Lien release saved" : "Guardada"); }
+        catch (e) { m.querySelector("#pLm").textContent = "! " + t("not_saved"); } };
+      m.querySelector("#save").onclick = (e) => saving(e.target, async () => {
+        if (!(toCents(val(m, "pA")) > 0)) throw new Error(en ? "Enter the amount." : "Escribe el monto.");
+        const r = await sb.from("costs").insert({ project_id: S.project.id, vendor: g.sub_name, total_cents: toCents(val(m, "pA")), spent_on: val(m, "pD") || null, category: "subs", activity_id: g.activity_id, agreement_id: g.id, ref: val(m, "pR") || null, lien_attachment_id: lien ? lien.id : null, trade: (S.D.activities.find((a) => a.id === g.activity_id) || {}).trade || null });
+        if (r.error) throw r.error;
+      });
+    });
+  }
+  function modalCostFor(kind, id) {
+    const en = L() === "en";
+    if (kind === "chg") {
+      const c = S.D.changes.find((x) => x.id === id); const v = (S.D.changeVersions || []).find((x) => x.change_id === id && x.version === c.current_version); const cc = changeCostOf(c) || {};
+      const d = (k) => (cc[k] ? (cc[k] / 100).toFixed(0) : "");
+      openModal(`#${c.number} ${c.title}`, `<div class="small">${en ? "The family sees only the price" : "La familia solo ve el precio"} (${fMoney(v && v.price_cents)}). 🔒</div>
+        <div class="grid2" style="grid-template-columns:repeat(3,minmax(0,1fr))"><label class="f">${catName("materials")} $<input class="in" id="kM" inputmode="decimal" value="${d("materials_cents")}"></label><label class="f">${catName("labor")} $<input class="in" id="kL" inputmode="decimal" value="${d("labor_cents")}"></label><label class="f">Subs $<input class="in" id="kS" inputmode="decimal" value="${d("subs_cents")}"></label></div>
+        <button class="btn primary" id="save">${t("save")}</button>`, (m) => (m.querySelector("#save").onclick = (e) => saving(e.target, () => upsert("change_costs", { change_version_id: v.id, project_id: S.project.id, materials_cents: toCents(val(m, "kM")), labor_cents: toCents(val(m, "kL")), subs_cents: toCents(val(m, "kS")) }, "change_version_id"))));
+    } else {
+      const s = S.D.selections.find((x) => x.id === id); const oc = MX().optCosts.find((r) => r.selection_id === id && r.option_key === s.chosen_option);
+      openModal(en ? "Your cost" : "Tu costo", `<div class="small">${en ? "What the chosen option costs you, over the standard one. The family never sees this." : "Lo que te cuesta la opción elegida. La familia no lo ve."}</div>
+        <label class="f">$<input class="in" id="kC" inputmode="decimal" value="${oc ? (oc.cost_cents / 100).toFixed(2) : ""}"></label><button class="btn primary" id="save">${t("save")}</button>`,
+        (m) => (m.querySelector("#save").onclick = (e) => saving(e.target, () => upsert("option_costs", { project_id: S.project.id, selection_id: id, option_key: s.chosen_option, cost_cents: toCents(val(m, "kC")), updated_at: new Date().toISOString() }, "selection_id,option_key"))));
+    }
+  }
+  function modalCrew() {
+    const en = L() === "en"; const crew = (S.D.crew || []).filter((c) => c.active !== false); const rates = S.D.crewRates || [];
+    openModal(canRates() ? (en ? "Crew & rates" : "Equipo y tarifas") : (en ? "Crew" : "Equipo"), `<div class="small">${canRates() ? (en ? "Real cost per hour (pay plus taxes and insurance). Only Marc and Mario see rates. Ramon sees daily totals." : "Costo real por hora. Solo Marc y Mario ven las tarifas.") : (en ? "Names for the daily hours sheet." : "Nombres para la hoja de horas.")}</div>
+      <div class="list">${crew.map((c) => { const r = rates.find((x) => x.crew_id === c.id); return `<div class="item" style="cursor:default"><div class="grow"><span class="ttl">${esc(c.name)}</span></div>${canRates() ? `<label class="f" style="width:110px">$/h<input class="in rate" data-id="${c.id}" inputmode="decimal" value="${r ? (r.rate_cents / 100).toFixed(2) : ""}" placeholder="27.00"></label>` : ""}</div>`; }).join("") || `<span class="muted">${en ? "No crew yet." : "Sin equipo."}</span>`}</div>
+      <div class="grid2"><label class="f">${en ? "Add a person" : "Agregar persona"}<input class="in" id="cwN" placeholder="${en ? "Name" : "Nombre"}"></label>${canRates() ? `<label class="f">$/h<input class="in" id="cwR" inputmode="decimal"></label>` : ""}</div>
+      <button class="btn primary" id="save">${t("save")}</button>`, (m) => {
+      m.querySelector("#save").onclick = (e) => saving(e.target, async () => {
+        if (val(m, "cwN")) { const r = await sb.from("crew").insert({ project_id: S.project.id, name: val(m, "cwN") }).select().single(); if (r.error) throw r.error;
+          if (canRates() && val(m, "cwR")) await upsert("crew_rates", { crew_id: r.data.id, project_id: S.project.id, rate_cents: toCents(val(m, "cwR")) }, "crew_id"); }
+        if (canRates()) for (const el of m.querySelectorAll(".rate")) { if (el.value.trim() === "") continue; const old = rates.find((x) => x.crew_id === el.dataset.id); if (old && old.rate_cents === toCents(el.value)) continue;
+          await upsert("crew_rates", { crew_id: el.dataset.id, project_id: S.project.id, rate_cents: toCents(el.value), updated_at: new Date().toISOString() }, "crew_id"); }
+      });
+    });
+  }
+  // "Done for today": who worked and how long. Cost is worked out in the database.
+  function modalLaborDay(visitId, after) {
+    const en = L() === "en"; const v = S.D.visits.find((x) => x.id === visitId); if (!v || !moneyReady()) { if (after) after(); return; }
+    const cur = curVersion(v); const a = S.D.activities.find((x) => x.id === v.activity_id); const day = (cur && cur.visit_date) || today();
+    const crew = (S.D.crew || []).filter((c) => c.active !== false);
+    const logs = MX().logs; const mine = logs.find((l) => l.activity_id === v.activity_id && l.work_day === day);
+    const prev = logs.filter((l) => l.work_day < day).sort((x, y) => y.work_day.localeCompare(x.work_day) || (y.activity_id === v.activity_id) - (x.activity_id === v.activity_id))[0];
+    const hrsOf = (l, id) => { const e = l && (l.entries || []).find((x) => x.crew_id === id); return e ? e.hours : ""; };
+    openModal(en ? "Done for today" : "Terminamos hoy", `<div><b>${esc(actLabel(a))}</b> · ${esc(fDate(day))}</div><div class="small">${en ? "Who worked, and how many hours? Team only." : "¿Quién trabajó y cuántas horas? Solo el equipo."}</div>
+      ${prev && !mine ? `<button class="btn ghost small" id="same">${en ? "Same as last time" : "Igual que la vez pasada"} (${esc((prev.entries || []).map((e) => e.name + " " + e.hours + "h").join(", "))})</button>` : ""}
+      <div class="list">${crew.map((c) => `<div class="item" style="cursor:default"><div class="grow"><span class="ttl">${esc(c.name)}</span></div><input class="in hr" data-id="${c.id}" data-n="${esc(c.name)}" inputmode="decimal" style="width:80px" placeholder="0" value="${hrsOf(mine, c.id)}"> h</div>`).join("") || `<span class="muted">${en ? "Add your crew below once. Next time it's one tap." : "Agrega tu equipo abajo una vez."}</span>`}</div>
+      <div class="grid2"><label class="f">${en ? "Someone else" : "Otra persona"}<input class="in" id="lN" placeholder="${en ? "Name" : "Nombre"}"></label><label class="f">${en ? "Hours" : "Horas"}<input class="in" id="lH" inputmode="decimal"></label></div>
+      <label class="f">${en ? "Note for the family (optional)" : "Nota para la familia (opcional)"}<textarea class="in" id="lF" rows="2" placeholder="${en ? "Today we finished the primer. Tomorrow: first coat." : "Hoy terminamos el primer. Mañana: primera mano."}"></textarea></label><div class="small">${en ? "The note posts on the Job board. Hours and money never do." : "La nota sale en el Pizarrón. Horas y dinero nunca."}</div>
+      <button class="btn primary" id="save">${t("save")}</button>${after ? `<button class="btn ghost" id="skip">${en ? "Skip for now" : "Ahora no"}</button>` : ""}`, (m) => {
+      const s = m.querySelector("#same"); if (s) s.onclick = () => { m.querySelectorAll(".hr").forEach((el) => (el.value = hrsOf(prev, el.dataset.id))); modalDirty = true; };
+      const k = m.querySelector("#skip"); if (k) k.onclick = () => { closeModal(true); after(); };
+      m.querySelector("#save").onclick = (e) => saving(e.target, async () => {
+        const entries = [...m.querySelectorAll(".hr")].filter((el) => Number(el.value) > 0).map((el) => ({ crew_id: el.dataset.id, name: el.dataset.n, hours: Number(el.value) }));
+        if (val(m, "lN") && Number(val(m, "lH")) > 0) { const r = await sb.from("crew").insert({ project_id: S.project.id, name: val(m, "lN") }).select().single(); if (r.error) throw r.error; entries.push({ crew_id: r.data.id, name: val(m, "lN"), hours: Number(val(m, "lH")) }); }
+        if (!entries.length) throw new Error(en ? "Enter hours for at least one person." : "Escribe horas para al menos una persona.");
+        const r = await sb.rpc("log_crew_day", { p_project: S.project.id, p_activity: v.activity_id, p_visit: v.id, p_day: day, p_entries: entries });
+        if (r.error || !r.data || !r.data.ok) throw new Error(t("not_saved"));
+        if (val(m, "lF")) await postUpdateText(val(m, "lF"), (cur && (cur.room_ids || [])[0]) || null);
+      }).then((ok) => { if (ok && after) after(); });
+    });
+  }
+  async function postUpdateText(text, roomId) {
+    const th = roomId ? await threadFor("room", roomId) : await threadFor("general"); if (!th) return;
+    const r = await sb.from("messages").insert({ project_id: S.project.id, thread_id: th.id, author_email: S.email, kind: "text", body: text, lang: L(), meta: { update: true }, client_id: uid() }).select().single();
+    if (r.error) throw r.error;
+    await translateNow({ message_id: r.data.id }); notify("update_posted", r.data.id);
+  }
+  function modalLinkCosts() {
+    const en = L() === "en"; const list = MX().costs.filter((c) => !c.activity_id);
+    openModal(en ? "Link receipts to work" : "Ligar recibos", `<div class="list">${list.map((c) => `<div class="item" style="cursor:default;flex-wrap:wrap"><div class="grow"><span class="ttl">${esc(c.vendor || "—")} · ${fMoney(c.total_cents)}</span><span class="small">${esc(c.spent_on ? fDate(c.spent_on) : "")} ${esc((c.note || "").slice(0, 60))}</span></div><select class="in lk" data-id="${c.id}" style="max-width:180px">${workOptions("")}</select></div>`).join("")}</div>
+      <button class="btn primary" id="save">${t("save")}</button>`, (m) => (m.querySelector("#save").onclick = (e) => saving(e.target, async () => {
+      for (const el of m.querySelectorAll(".lk")) if (el.value) { const r = await sb.from("costs").update({ activity_id: el.value }).eq("id", el.dataset.id); if (r.error) throw r.error; }
+    })));
+  }
+  async function exportCsv() {
+    const en = L() === "en"; const x = MX();
+    const q = (v) => `"${String(v == null ? "" : v).replace(/"/g, '""')}"`;
+    const work = (id) => (S.D.activities.find((a) => a.id === id) || {}).title || "";
+    const rows = [["date", "type", "work", "vendor_or_crew", "category", "amount", "reference", "note", "receipt_photo", "sent_before"]];
+    x.costs.forEach((c) => rows.push([c.spent_on, c.is_return ? "return" : c.category === "subs" ? "sub payment" : "receipt", work(c.activity_id), c.vendor, c.category || "materials", (costAmt(c) / 100).toFixed(2), c.ref || "", c.note || "", c.attachment_id ? "in app" : "", c.exported_at ? "yes" : ""]));
+    x.logs.forEach((l) => rows.push([l.work_day, "crew day", work(l.activity_id), (l.entries || []).map((e) => `${e.name} ${e.hours}h`).join("; "), "labor", (Number(l.cost_cents || 0) / 100).toFixed(2), "", `${l.total_hours} hours`, "", l.exported_at ? "yes" : ""]));
+    const csv = rows.map((r) => r.map(q).join(",")).join("\n");
+    const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" })); a.download = `jamison-job-costs-${today()}.csv`; document.body.appendChild(a); a.click(); a.remove();
+    const now = new Date().toISOString();
+    const ci = x.costs.filter((c) => !c.exported_at).map((c) => c.id), li = x.logs.filter((l) => !l.exported_at).map((l) => l.id);
+    if (ci.length) await sb.from("costs").update({ exported_at: now }).in("id", ci);
+    if (li.length) await sb.from("crew_logs").update({ exported_at: now }).in("id", li);
+    toast("✓ " + (en ? "Downloaded" : "Descargado")); loadAll();
+  }
+
   /* --------------------------- Files and money */
   function viewFiles() {
     let money = "";
@@ -993,7 +1289,7 @@
         <div class="list">${S.D.costs.slice(0, 8).map((c) => `<div class="item" style="cursor:default"><div class="grow"><span class="ttl">${esc(c.vendor || "—")}</span><span class="small">${c.spent_on ? esc(fDate(c.spent_on)) : ""}${c.trade ? " · " + esc(workLabel(c.trade)) : ""}${c.room_id ? " · " + esc(roomName(c.room_id)) : ""}${c.change_id ? " · " + (L() === "en" ? "change order" : "cambio") : ""}</span></div><b>${fMoney(c.total_cents)}</b>${c.attachment_id ? `<a href="${fileUrl(c.attachment_id)}" target="_blank" rel="noopener" aria-label="Receipt photo">${ic("file", 20)}</a>` : ""}</div>`).join("") || `<div class="empty">—</div>`}</div>
         <div class="small">${L() === "en" ? "Only Marc, Mario and Ramon can see this. Never shown to the family." : "Solo el equipo lo ve."}</div></section>`;
     }
-    const logBtn = isTeam() ? `<button class="btn ghost" data-go="log">${L() === "en" ? "Daily log" : "Bitácora diaria"}</button>` : "";
+    const logBtn = (isTeam() ? `<button class="btn primary" data-go="money">${L() === "en" ? "Job money: budget, materials, labor" : "Dinero de la obra: presupuesto, materiales, mano de obra"}</button>` : "") + (isTeam() ? `<button class="btn ghost" data-go="log">${L() === "en" ? "Daily log" : "Bitácora diaria"}</button>` : "");
     return money + costs + logBtn + `<section class="card"><div class="rowh"><h2>${t("documents")}</h2>${isTeam() ? `<button class="btn small ghost" data-act="add-doc">${t("upload_doc")}</button>` : ""}</div><div class="list">${docs || `<div class="empty">—</div>`}</div></section>`;
   }
   function paymentCard(p) {
@@ -1175,8 +1471,8 @@
   const val = (m, id) => { const el = m.querySelector("#" + id); return el ? el.value.trim() : ""; };
   async function saving(btn, fn) {
     const old = btn.textContent; btn.disabled = true; btn.textContent = "…";
-    try { await fn(); closeModal(true); toast(t("saved")); await loadAll(); }
-    catch (e) { console.warn(e); btn.disabled = false; btn.textContent = old; toast(e.message && e.message.length < 120 ? e.message : t("not_saved")); }
+    try { await fn(); closeModal(true); toast(t("saved")); await loadAll(); return true; }
+    catch (e) { console.warn(e); btn.disabled = false; btn.textContent = old; toast(e.message && e.message.length < 120 ? e.message : t("not_saved")); return false; }
   }
   const roomPicker = (sel) => `<div class="chips">${S.D.rooms.map((r) => `<button type="button" class="pill" data-room="${r.id}" aria-pressed="${(sel || []).includes(r.id)}">${esc(r.name)}</button>`).join("") || `<span class="small">${L() === "en" ? "Add rooms first (Rooms tab)." : "Primero agrega cuartos."}</span>`}</div>`;
   const pickedRooms = (m) => [...m.querySelectorAll("[data-room][aria-pressed=true]")].map((b) => b.dataset.room);
@@ -1276,9 +1572,10 @@
         <div class="grid2"><label class="f">${t("shutoff")}<select class="in" id="vShut"><option value="">${t("none")}</option><option value="water">${t("water")}</option><option value="power">${t("power")}</option></select></label>
         <label class="check" style="border:0">${t("needs_access")}<input type="checkbox" id="vAccess" checked></label></div>
         <label class="check" style="border:0">${L() === "en" ? "Repeat every day through the end date" : "Repetir cada día hasta la fecha final"}<input type="checkbox" id="vRepeat"></label></section>` : v ? `<button class="btn ghost" data-go-visit="${v.id}">${L() === "en" ? "Open crew visit" : "Abrir visita"}</button>` : ""}
-      <button class="btn primary" id="save">${t("save")}</button>`;
+      <button class="btn primary" id="save">${t("save")}</button>${editing && isTeam() && moneyReady() ? `<button class="btn ghost" id="aMoney">🔒 ${L() === "en" ? "Money & materials for this work" : "Dinero y materiales de este trabajo"} · ${fMoney(workMoney(a).A)} / ${fMoney(workMoney(a).B)}</button>` : ""}`;
     openModal(editing ? a.title : t("add_activity").replace("+ ", ""), html, (m) => {
       bindPills(m);
+      const am = m.querySelector("#aMoney"); if (am) am.onclick = () => { closeModal(true); modalWorkMoney(a); };
       const fit = () => { const tr = val(m, "aTrade");
         m.querySelectorAll("[data-imp]").forEach((el) => { el.style.display = IMPACT[el.dataset.imp].includes(tr) ? "" : "none"; });
         m.querySelector("#aScope").style.display = SCOPE[tr] ? "" : "none";
@@ -1527,6 +1824,7 @@
     openModal(L() === "en" ? "New change" : "Nuevo cambio", `<label class="f">${t("title")}<input class="in" id="cTitle"></label>
       <label class="f">${L() === "en" ? "Scope" : "Alcance"}<textarea class="in" id="cScope">${esc(fromMsg ? msgText(fromMsg) : "")}</textarea></label>
       <div class="grid2"><label class="f">${L() === "en" ? "Price ($, blank = pending)" : "Precio ($)"}<input class="in" id="cPrice" inputmode="decimal"></label><label class="f">${L() === "en" ? "Days added (blank = pending)" : "Días extra"}<input class="in" id="cDays" type="number"></label></div>
+      ${moneyReady() ? `<label class="f">🔒 ${L() === "en" ? "Your cost ($, team only, never shown to the family)" : "Tu costo ($, solo el equipo)"}<input class="in" id="cCost" inputmode="decimal"></label>` : ""}
       <div class="f" style="font-size:13px;font-weight:600">${t("rooms")}</div>${roomPicker([])}
       <div class="small">${L() === "en" ? "This posts an approval card in the chat. Nothing changes until a decision-maker approves it." : "Se publica en el chat para aprobación."}</div>
       <button class="btn primary" id="save">${L() === "en" ? "Send for approval" : "Enviar para aprobar"}</button>`, (m) => {
@@ -1536,6 +1834,7 @@
         const c = await sb.from("changes").insert({ project_id: S.project.id, number: n, title: val(m, "cTitle") || "Change " + n, current_version: 1, status: "sent" }).select().single(); if (c.error) throw c.error;
         const pr = val(m, "cPrice"), dy = val(m, "cDays");
         const cv = await sb.from("change_versions").insert({ change_id: c.data.id, project_id: S.project.id, version: 1, scope: val(m, "cScope") || val(m, "cTitle"), price_cents: pr === "" ? null : toCents(pr), days_impact: dy === "" ? null : Number(dy), room_ids: pickedRooms(m) }).select().single(); if (cv.error) throw cv.error;
+        if (val(m, "cCost")) await upsert("change_costs", { change_version_id: cv.data.id, project_id: S.project.id, materials_cents: toCents(val(m, "cCost")) }, "change_version_id");
         await translateNow({ change_version_id: cv.data.id });
         const th = fromMsg ? S.D.threads.find((x) => x.id === fromMsg.thread_id) : await threadFor("general");
         const mr = await sb.from("messages").insert({ project_id: S.project.id, thread_id: th.id, kind: "approval", body: val(m, "cTitle"), lang: L(), meta: { change_id: c.data.id }, client_id: uid() }).select().single();
@@ -1592,6 +1891,8 @@
     notify("crew_" + key, visitId, { eta });
     const phones = S.D.members.filter((m) => m.role === "decision" && m.phone).map((m) => m.phone.replace(/[^\d+]/g, ""));
     const text = QUICK[key].en(meta) + " (Jamison Remodel app)";
+    const vv = S.D.visits.find((x) => x.id === visitId); const va = vv && S.D.activities.find((x) => x.id === vv.activity_id);
+    if (key === "done" && moneyReady() && !(va && (va.sub_emails || []).length)) { loadAll(); modalLaborDay(visitId, phones.length ? () => openModal(t("text_family"), `<div class="card"><span>${esc(text)}</span></div><a class="btn primary" style="text-decoration:none" href="sms:${phones.join(",")}${/iPhone|iPad/.test(navigator.userAgent) ? "&" : "?"}body=${encodeURIComponent(text)}">${t("text_family")}</a>`) : null); return; }
     if (phones.length) {
       openModal(t("text_family"), `<div class="card"><span>${esc(text)}</span></div><a class="btn primary" style="text-decoration:none" href="sms:${phones.join(",")}${/iPhone|iPad/.test(navigator.userAgent) ? "&" : "?"}body=${encodeURIComponent(text)}">${t("text_family")}</a><div class="small">${L() === "en" ? "Already saved in the app. The text is optional." : "Ya quedó en la app. El texto es opcional."}</div>`);
     } else toast("✓ " + t("saved"));
@@ -1733,9 +2034,16 @@
           <div class="grid2"><label class="f">${t("date")}<input class="in" type="date" id="cD" value="${today()}"></label><label class="f">${t("trade")}<select class="in" id="cTr">${TRADES.map((x) => `<option value="${x}">${esc(workLabel(x))}</option>`).join("")}</select></label></div>
           <label class="f">${t("room")}<select class="in" id="cR"><option value="">—</option>${S.D.rooms.map((r) => `<option value="${r.id}">${esc(r.name)}</option>`).join("")}</select></label>
           <label class="f">${en ? "Change order (optional)" : "Cambio (opcional)"}<select class="in" id="cC"><option value="">—</option>${S.D.changes.map((c) => `<option value="${c.id}">#${c.number} ${esc(c.title)}</option>`).join("")}</select></label>
+          ${moneyReady() ? `<label class="f">${en ? "For which work" : "Para qué trabajo"}<select class="in" id="cW">${workOptions(el.dataset.work || "")}</select></label>
+          <div class="grid2"><label class="f">${en ? "Kind" : "Tipo"}<select class="in" id="cK"><option value="materials">${catName("materials")}</option><option value="other">${catName("other")}</option></select></label><label class="check" style="border:0">${en ? "This is a return (money back)" : "Es devolución (reembolso)"}<input type="checkbox" id="cRet"></label></div>
+          <div id="cMats"></div>` : ""}
           <label class="f">${en ? "Items / note" : "Artículos / nota"}<textarea class="in" id="cN" rows="3"></textarea></label>
           <button class="btn primary" id="save">${t("save")}</button><div class="small">${t("private_team")}</div>`, (m) => {
           let att = null, reading = null;
+          const showMats = () => { const box = m.querySelector("#cMats"); if (!box) return; const w = val(m, "cW");
+            const list = MX().mats.filter((x) => !x.archived_at && x.status !== "picked_up" && (!w || x.activity_id === w));
+            box.innerHTML = list.length ? `<div class="f" style="font-size:13px;font-weight:600">${en ? "Which listed items did you buy?" : "¿Qué compraste de la lista?"}</div>` + list.slice(0, 20).map((x) => `<label class="check">${x.qty ? esc(String(x.qty)) + " × " : ""}${esc(x.name)}${x.est_cents ? " · " + fMoney(x.est_cents) : ""}<input type="checkbox" class="cMat" value="${x.id}"></label>`).join("") : ""; };
+          const cw = m.querySelector("#cW"); if (cw) { cw.onchange = showMats; showMats(); }
           const msg = (h, warn) => { const d = m.querySelector("#cMsg"); d.innerHTML = h; d.style.color = warn ? "var(--warn)" : ""; d.style.fontWeight = warn ? "600" : ""; };
           m.querySelector("#cF").onchange = () => {
             const f = m.querySelector("#cF").files[0]; if (!f) return;
@@ -1760,7 +2068,11 @@
           m.querySelector("#save").onclick = (e) => saving(e.target, async () => {
             if (reading) await reading;
             if (!(toCents(val(m, "cT")) > 0)) throw new Error(en ? "Enter the total." : "Escribe el total.");
-            const r = await sb.from("costs").insert({ project_id: S.project.id, vendor: val(m, "cV") || null, total_cents: toCents(val(m, "cT")), spent_on: val(m, "cD") || null, trade: val(m, "cTr"), room_id: val(m, "cR") || null, change_id: val(m, "cC") || null, attachment_id: att ? att.id : null, note: val(m, "cN") || null });
+            const r = await sb.from("costs").insert({ project_id: S.project.id, vendor: val(m, "cV") || null, total_cents: toCents(val(m, "cT")), spent_on: val(m, "cD") || null, trade: val(m, "cTr"), room_id: val(m, "cR") || null, change_id: val(m, "cC") || null, attachment_id: att ? att.id : null, note: val(m, "cN") || null,
+              ...(moneyReady() ? { activity_id: val(m, "cW") || null, category: val(m, "cK") || "materials", is_return: !!(m.querySelector("#cRet") || {}).checked } : {}) }).select().single();
+            if (r.error) throw r.error;
+            const bought = [...m.querySelectorAll(".cMat:checked")].map((c) => c.value);
+            if (bought.length) { const u = await sb.from("materials").update({ status: "picked_up", cost_id: r.data.id, updated_at: new Date().toISOString() }).in("id", bought); if (u.error) throw u.error; }
             if (r.error) throw r.error;
           });
         });
@@ -1771,6 +2083,17 @@
       case "quick": quick(el.dataset.k, id); break;
       case "flag-ok": { const r = await sb.from("flag_reviews").insert({ project_id: S.project.id, flag_key: el.dataset.k, decision: "ok" }); if (r.error) toast(t("not_saved")); else loadAll(); break; }
       case "add-task": modalTask(); break;
+      case "work-money": { const a = S.D.activities.find((x) => x.id === id); if (a) modalWorkMoney(a); break; }
+      case "material": modalMaterial(MX().mats.find((x) => x.id === id)); break;
+      case "add-material": modalMaterial(null); break;
+      case "mat-next": { const mt = MX().mats.find((x) => x.id === id); if (!mt) break; const nx = { to_buy: "ordered", ordered: "picked_up", backordered: "picked_up" }[mt.status] || "to_buy";
+        const r = await sb.from("materials").update({ status: nx, updated_at: new Date().toISOString() }).eq("id", id); if (r.error) toast(t("not_saved")); else loadAll(); break; }
+      case "chg-cost": modalCostFor("chg", id); break;
+      case "opt-cost": modalCostFor("opt", id); break;
+      case "crew-rates": modalCrew(); break;
+      case "labor-day": modalLaborDay(id); break;
+      case "link-costs": modalLinkCosts(); break;
+      case "export-csv": exportCsv(); break;
       case "task": modalTask(S.D.tasks.find((x) => x.id === id)); break;
       case "wk": S.weekStart = addDays(weekDays()[0], Number(el.dataset.d)); render(); break;
       case "sv": S.schedView = el.dataset.v; LS.set("ra-sched-view", S.schedView); render(); break;
