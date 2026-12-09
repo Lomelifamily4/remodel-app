@@ -656,10 +656,14 @@
         <span class="small">${o.price_delta_cents ? "+" + fMoney(o.price_delta_cents) : (en ? "No extra cost" : "Sin costo extra")}${o.days_delta ? " · +" + o.days_delta + (en ? " days" : " días") : ""}${o.link ? ` · <a href="${esc(/^https?:\/\//.test(o.link) ? o.link : "#")}" target="_blank" rel="noopener noreferrer">${en ? "Product link" : "Ver producto"}</a>` : ""}</span>
         ${canDecide() && !isTeam() && picked !== o.key ? `<button class="btn small primary" data-pick="${esc(o.key)}" style="align-self:flex-start">${en ? "Choose this" : "Elegir"}</button>` : ""}</div>`).join("") || `<div class="empty">${en ? "Options coming soon." : "Pronto habrá opciones."}</div>`}
       ${canDecide() && !isTeam() ? `<div class="small">${t("decision_note")} ${en ? "A price difference becomes part of the job once you choose." : ""}</div>` : ""}
+      ${(() => { const o = picked && opts.find((k) => k.key === picked); if (!o || !o.price_delta_cents || !agrReady()) return ""; const ag = choiceAgreement(sel);
+        if (ag) return `<div class="row" style="align-items:center">${agrChip(ag)}<button class="btn small ${waitingOnMe(ag) ? "primary" : "ghost"}" data-act="${ag.status === "draft" && isTeam() ? "agreement-send" : "agreement"}" data-id="${ag.id}">A-${ag.number}</button></div>`;
+        return isTeam() ? `<button class="btn primary" id="makeAg">${en ? "Make the agreement to sign (price changes)" : "Hacer el acuerdo para firmar (cambia el precio)"}</button>` : `<div class="small">${en ? "This changes the price, so Ramon will send it for your signature." : "Cambia el precio; Ramon lo mandará para firmar."}</div>`; })()}
       ${isTeam() ? `<label class="f">${en ? "Order status" : "Estado del pedido"}<select class="in" id="oSt"><option value="">${t("none")}</option>${["ordered", "received", "installed"].map((k) => `<option value="${k}" ${sel.order_status === k ? "selected" : ""}>${k}</option>`).join("")}</select></label>
         <div class="row"><button class="btn primary" id="saveSt">${t("save")}</button><button class="btn ghost" id="newVer">${en ? "Change options" : "Cambiar opciones"}</button></div>` : ""}
       <button class="btn ghost" data-thread="1">${en ? "Ask about this" : "Preguntar"}</button>`;
     openModal(sel.title, html, (m) => {
+      const mk = m.querySelector("#makeAg"); if (mk) mk.onclick = (e) => { e.target.disabled = true; closeModal(true); makeChoiceAgreement(sel).catch((err) => { console.warn(err); toast(t("not_saved")); }); };
       m.querySelectorAll("[data-pick]").forEach((b) => (b.onclick = () => saving(b, async () => {
         const o = opts.find((k) => k.key === b.dataset.pick);
         const summary = `${sel.title} v${sel.current_version}: ${o.name}${o.price_delta_cents ? " +" + fMoney(o.price_delta_cents) : ""}${o.days_delta ? " +" + o.days_delta + " days" : ""}`;
@@ -921,13 +925,13 @@
       flagged.forEach((w) => { const re = new RegExp("(" + w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + ")", "gi"); txt = txt.replace(re, '<span class="flagged" title="?">$1?</span>'); });
       const seen = (readsBy[m.id] || []).filter((e) => e !== m.author_email).map(first);
       const ctx = sel === "all" && m.thread_id !== (threads.find((x) => x.kind === "general") || {}).id ? `<span class="small">↳ ${esc(threadTitle(threads.find((x) => x.id === m.thread_id)))}</span>` : "";
-      const card = m.kind === "approval" ? approvalCard(m) : "";
+      const card = m.kind === "approval" ? approvalCard(m) : (m.meta || {}).agreement_id ? agreementCard(m) : "";
       return `<div class="msg ${me ? "me" : ""}" data-mid="${m.id}">${me ? "" : `<div class="who">${esc(nameOf(m.author_email))}</div>`}${ctx}
         ${m.needs_answer_from && !m.answered_at ? `<span class="need">${t("needs_answer")}: ${esc(first(m.needs_answer_from))}</span>` : ""}
         ${media}${txt ? `<div>${txt}</div>` : ""}${card}
         ${translated ? `<div class="meta">${t("translated_from")} ${(m.lang || "").startsWith("es") ? (L() === "en" ? "Spanish" : "español") : (L() === "en" ? "English" : "inglés")} · <a href="#" data-act="orig" data-id="${m.id}">${t("see_original")}</a></div>` : ""}
         <div class="meta">${esc(fAgo(m.created_at))}${m.edited_at ? " · " + t("edited") : ""}${me && seen.length ? " · " + t("seen_by") + " " + esc(seen.join(", ")) : ""}
-        ${m.needs_answer_from === S.email && !m.answered_at ? ` · <a href="#" data-act="answered" data-id="${m.id}">${t("mark_answered")}</a>` : ""}${me && m.kind === "text" ? ` · <a href="#" data-act="edit-msg" data-id="${m.id}">${L() === "en" ? "Edit" : "Editar"}</a>` : ""}${isTeam() && m.kind !== "approval" ? ` · <a href="#" data-act="to-change" data-id="${m.id}">${L() === "en" ? "Make a change" : "Hacer cambio"}</a>` : ""}</div></div>`;
+        ${m.needs_answer_from === S.email && !m.answered_at ? ` · <a href="#" data-act="answered" data-id="${m.id}">${t("mark_answered")}</a>` : ""}${me && m.kind === "text" ? ` · <a href="#" data-act="edit-msg" data-id="${m.id}">${L() === "en" ? "Edit" : "Editar"}</a>` : ""}${isTeam() && m.kind !== "approval" && !(m.meta || {}).agreement_id ? (agrReady() ? ` · <a href="#" data-act="to-agree" data-id="${m.id}">${L() === "en" ? "Save as agreement" : "Guardar acuerdo"}</a>` : ` · <a href="#" data-act="to-change" data-id="${m.id}">${L() === "en" ? "Make a change" : "Hacer cambio"}</a>`) : ""}</div></div>`;
     }).join("");
     const pending = pend.map((o) => `<div class="msg me pending"><div>${esc(o.body || (o.files && o.files.length ? "📷" : ""))}</div><div class="meta">${navigator.onLine ? (o.error ? `<a href="#" data-act="retry">${t("not_sent")}</a>` : t("sending")) : (o.files && o.files.length ? `${o.files.length} ${t("photo").toLowerCase()} · ${t("waiting_signal")}` : t("waiting_signal"))}</div></div>`).join("");
     return chips + `<div class="msgs" id="msgs" style="padding-bottom:80px">${items || pending ? items + pending : `<div class="empty">${L() === "en" ? "No messages yet." : "Todavía no hay mensajes."}</div>`}</div>`;
@@ -1629,8 +1633,10 @@
       <section class="card" style="gap:4px"><b>${en ? "Signatures" : "Firmas"}</b>${sigs.map((s) => `<div class="rowh small"><span>${esc(s.name)} · ${s.party === "contractor" ? (en ? "contractor" : "contratista") : (en ? "owner" : "dueño")}</span><span>${s.method === "paper" ? (en ? "signed on paper" : "firmado en papel") : s.method === "signature" ? (en ? "signed" : "firmó") : (en ? "confirmed" : "confirmó")} · ${esc(fWhen(s.created_at))}</span></div>`).join("") || `<span class="small">—</span>`}
         ${a.status === "partly_signed" ? `<span class="small">${en ? "Waiting for the second signature." : "Falta la segunda firma."}</span>` : ""}</section>
       ${a.status === "complete" ? `<span class="small">${a.level === 2 ? (en ? "Locked. It can't be edited. A change is always a new agreement." : "Bloqueado. Un cambio siempre es un acuerdo nuevo.") : (en ? "Recorded agreement, not a contract change. Locked." : "Acuerdo registrado, no cambia el contrato. Bloqueado.")}</span>` : ""}
+      ${a.status !== "draft" ? `<button class="btn ghost" id="aPdf">${ic("file", 20, 2)} ${en ? "Open PDF" : "Abrir PDF"}</button>` : ""}
       ${waitingOnMe(a) ? `<button class="btn primary" id="aSign">${a.level === 2 ? (en ? "Sign" : "Firmar") : (en ? "Confirm" : "Confirmar")}</button>` : a.valid_until && a.valid_until < today() && a.status !== "complete" ? `<div class="small" style="color:var(--warn);font-weight:600">${en ? "This price expired. Ask Ramon for an updated price." : "Este precio venció."}</div>` : ""}`, (m) => {
       const s = m.querySelector("#aSign"); if (s) s.onclick = () => { closeModal(true); modalSign(a); };
+      const pd = m.querySelector("#aPdf"); if (pd) pd.onclick = () => openAgreementPdf(a);
     });
   }
   function modalSign(a) {
@@ -1655,6 +1661,7 @@
           const ap = await sb.rpc("approve_record", { p_kind: "change", p_record: a.body.change_id, p_version: a.source_version || 1, p_decision: "approved", p_summary: summary, p_device: navigator.userAgent.slice(0, 180) });
           if (ap.error) console.warn(ap.error); notify("change_approved", a.body.change_id);
         } else notify("agreement_signed", a.id);
+        if (res.complete) api("agreement-pdf", { agreement_id: a.id, email: true }).catch(() => {}); // the signed PDF goes to everyone's email
       });
     });
   }
@@ -1706,9 +1713,95 @@
     const drafts = isTeam() ? list.filter((a) => a.status === "draft") : [];
     const item = (a) => `<button class="item" data-act="agreement" data-id="${a.id}"><div class="grow"><span class="ttl">A-${a.number} · ${esc(a.title)}</span><span class="small">${a.amount_cents ? (a.amount_cents > 0 ? "+" : "−") + fMoney(Math.abs(a.amount_cents)) + " · " : ""}${esc(fDate((a.completed_at || a.sent_at || a.created_at).slice(0, 10)))}</span></div>${agrChip(a)}</button>`;
     return `${wait.length ? `<section class="card" style="border:2px solid var(--primary)"><div class="rowh"><h2>${en ? "Waiting for you" : "Pendiente"}</h2><span class="chip c-warn">${wait.length}</span></div><div class="list">${wait.map(item).join("")}</div></section>` : ""}
+      ${isTeam() ? `<div class="chips">${["final_signoff", "plan_approval", "other"].map((k) => `<button class="pill" data-act="agr-new" data-k="${k}">+ ${esc(AGR_TEMPLATES[k][en ? 0 : 1])}</button>`).join("")}</div>` : ""}
       ${drafts.length ? `<section class="card"><h2>${en ? "Not sent yet" : "Sin mandar"}</h2><div class="list">${drafts.map((a) => item(a).replace('data-act="agreement"', 'data-act="agreement-send"')).join("")}</div></section>` : ""}
       ${list.length ? `<section class="card"><div class="rowh"><h2>${en ? "Agreements" : "Acuerdos"}</h2></div><div class="chips">${[["all", "All", "Todos"], ["signed", "Signed", "Firmados"], ["confirmed", "Confirmed", "Confirmados"]].map(([k, e2, s2]) => `<button class="pill" data-act="agr-filter" data-k="${k}" aria-pressed="${f === k}">${en ? e2 : s2}</button>`).join("")}</div><div class="list">${shown.map(item).join("") || `<span class="muted">${en ? "None yet." : "Ninguno."}</span>`}</div>
         <details class="small"><summary>${en ? "What do Signed and Confirmed mean?" : "¿Qué significa Firmado y Confirmado?"}</summary><div style="margin-top:6px;color:var(--ink)">${en ? "<b>Signed</b>: changes the price, the schedule or the work in the contract. Both sides sign, as California requires.<br><b>Confirmed</b>: something agreed that doesn't change the contract, saved so nobody has to remember it.<br>Plans, permits and receipts are saved in Documents below." : "<b>Firmado</b>: cambia precio, días o trabajo. Firman los dos.<br><b>Confirmado</b>: algo acordado que no cambia el contrato."}</div></details></section>` : ""}`;
+  }
+
+  // Recorded agreements (and the door to signed ones): from a chat message, or from a template (final sign-off, plan approval).
+  const AGR_TEMPLATES = {
+    chat: ["Save as agreement", "Guardar como acuerdo"],
+    final_signoff: ["Final walkthrough sign-off", "Entrega final"],
+    plan_approval: ["Plan approval", "Aprobar plano"],
+    other: ["Other agreement", "Otro acuerdo"],
+  };
+  function modalSaveAgreement(opts) {
+    opts = opts || {}; const en = L() === "en", kind = opts.kind || "chat", m0 = opts.msg;
+    const done = (S.D.punch || []).filter((p) => p.status === "done").length, open = (S.D.punch || []).filter((p) => p.status !== "done").length;
+    const pre = {
+      chat: m0 ? [msgText(m0).slice(0, 60), msgText(m0)] : ["", ""],
+      final_signoff: [en ? "Final walkthrough: work complete" : "Entrega final: trabajo terminado", (en ? `We walked the job together. The punch list is complete (${done} items done${open ? `, ${open} still open` : ""}). The warranty starts ${fDate(today())}.` : `Revisamos el trabajo juntos. La lista de pendientes está completa (${done} hechos${open ? `, ${open} abiertos` : ""}). La garantía empieza el ${fDate(today())}.`)],
+      plan_approval: [(en ? "Plan approved: " : "Plano aprobado: ") + (opts.doc ? opts.doc.title || opts.doc.name || "" : ""), en ? "This version of the plan is the one we build from." : "Esta versión del plano es la que se construye."],
+      other: ["", ""],
+    }[kind] || ["", ""];
+    const qs = [["price", "The price", "El precio"], ["days", "The number of days", "Los días"], ["scope", "The work in the contract (even at $0)", "El trabajo del contrato (aunque sea $0)"]];
+    openModal((AGR_TEMPLATES[kind] || AGR_TEMPLATES.other)[en ? 0 : 1], `${m0 ? `<section class="card" style="gap:4px"><span class="small">${esc(nameOf(m0.author_email))} · ${esc(fAgo(m0.created_at))}</span><span>“${esc(msgText(m0))}”</span></section>` : ""}
+      ${kind === "plan_approval" ? `<label class="f">${en ? "Which plan" : "Qué plano"}<select class="in" id="gDoc">${(S.D.documents || []).map((d) => `<option value="${d.id}">${esc(d.title || d.name || "")}</option>`).join("")}</select></label>` : ""}
+      <label class="f">${en ? "Short title" : "Título corto"}<input class="in" id="gT" value="${esc(pre[0])}"></label>
+      <label class="f">${en ? "What was agreed" : "Lo que acordaron"} <span class="small">(${en ? "the family sees it in English" : "la familia lo ve en inglés"})</span><textarea class="in" id="gS" rows="3">${esc(pre[1])}</textarea></label>
+      ${kind === "final_signoff" || kind === "plan_approval" ? "" : `<div class="f" style="font-size:13px;font-weight:600">${en ? "Does it change any of these?" : "¿Cambia algo de esto?"}</div>
+      <div class="chips">${qs.map(([k, e2, s2]) => `<button type="button" class="pill" data-q="${k}" aria-pressed="false">${en ? e2 : s2}</button>`).join("")}</div>`}
+      <div id="gLvl"></div>
+      <button class="btn primary" id="save">${en ? "Send to confirm" : "Mandar para confirmar"}</button>`, (m) => {
+      const on = new Set();
+      const lvl = () => agreementLevel({ kind, changes_scope: on.has("scope"), amount_cents: on.has("price") ? 1 : 0, days_impact: on.has("days") ? 1 : 0 }, (S.project.settings || {}).agreement_rules || "california");
+      const show = () => {
+        const two = lvl() === 2;
+        m.querySelector("#gLvl").innerHTML = two ? `<div class="card" style="background:var(--warnbg);border-color:var(--warnbg);gap:4px"><b style="color:var(--warn)">${en ? "This needs signatures" : "Esto necesita firma"}</b><span class="small" style="color:var(--ink)">${en ? "It changes the price, the schedule or the work in the contract, so both sides sign before the work starts." : "Cambia precio, días o trabajo del contrato. Firman los dos antes de empezar, aunque sea gratis."}</span></div>`
+          : `<span class="small">${en ? "Recorded agreement: the family confirms it and it's locked in Agreements. It doesn't change the contract." : "Acuerdo registrado: la familia lo confirma y queda guardado. No cambia el contrato."}</span>`;
+        m.querySelector("#save").textContent = two ? (en ? "Make a change order to sign" : "Hacer cambio para firmar") : (en ? "Send to confirm" : "Mandar para confirmar");
+      };
+      m.querySelectorAll("[data-q]").forEach((b) => (b.onclick = () => { const k = b.dataset.q; on.has(k) ? on.delete(k) : on.add(k); b.setAttribute("aria-pressed", on.has(k)); show(); }));
+      show();
+      m.querySelector("#save").onclick = (e) => {
+        if (lvl() === 2) { closeModal(true); modalChange(m0 || { body: val(m, "gS"), thread_id: (S.D.threads.find((x) => x.kind === "general") || {}).id }); return; }
+        const dsel = m.querySelector("#gDoc"); if (dsel) opts.doc = (S.D.documents || []).find((d) => d.id === dsel.value) || null;
+        saving(e.target, async () => {
+          if (!val(m, "gT") || !val(m, "gS")) throw new Error(en ? "Write a title and what was agreed." : "Escribe título y lo acordado.");
+          let enF = { title: val(m, "gT"), summary: val(m, "gS") };
+          if (L() !== "en") { try { const tr = await api("translate", { project_id: S.project.id, fields: enF }); if (tr && tr.en) enF = { title: tr.en.title || enF.title, summary: tr.en.summary || enF.summary }; } catch (err) {} }
+          const n = ((S.D.agreements || []).reduce((mx, a) => Math.max(mx, a.number), 0) || 0) + 1;
+          const row = { project_id: S.project.id, number: n, level: 1, kind, audience: "all", title: enF.title.slice(0, 120), summary: enF.summary, body: { es: { title: val(m, "gT"), summary: val(m, "gS") }, doc_id: opts.doc ? opts.doc.id : null }, source_kind: m0 ? "message" : opts.doc ? "document" : null, source_id: m0 ? m0.id : opts.doc ? opts.doc.id : null, rules: (S.project.settings || {}).agreement_rules || "california" };
+          const r = await sb.from("agreements").insert(row).select().single(); if (r.error) throw r.error;
+          const s2 = await sb.rpc("send_agreement", { p_id: r.data.id, p_name: S.myName || S.email, p_signature: null, p_device: navigator.userAgent.slice(0, 180) });
+          if (s2.error || !(s2.data || {}).ok) throw s2.error || new Error(t("not_saved"));
+          const th = m0 ? S.D.threads.find((x) => x.id === m0.thread_id) : await threadFor("general");
+          if (th) await sb.from("messages").insert({ project_id: S.project.id, thread_id: th.id, kind: "text", body: (en ? "Agreement to confirm: " : "Acuerdo para confirmar: ") + val(m, "gT"), lang: L(), meta: { agreement_id: r.data.id }, client_id: uid() });
+          notify("agreement_sent", r.data.id);
+        });
+      };
+    });
+  }
+  // The card shown in chat for an agreement message.
+  function agreementCard(m) {
+    const a = (S.D.agreements || []).find((x) => x.id === (m.meta || {}).agreement_id); if (!a) return "";
+    const en = L() === "en", es = (a.body || {}).es;
+    return `<div class="card" style="border:2px solid var(--primary);padding:12px;gap:6px;box-shadow:none"><span style="font-size:12px;font-weight:700;color:var(--primary)">${en ? "AGREEMENT" : "ACUERDO"} A-${a.number}</span>
+      <b>${esc(!en && es ? es.title : a.title)}</b><span class="small" style="color:var(--ink)">${esc(!en && es ? es.summary : a.summary)}</span>
+      <div class="row" style="align-items:center;flex-wrap:wrap">${agrChip(a)}${waitingOnMe(a) ? `<button class="btn small primary" data-act="agreement" data-id="${a.id}">${a.level === 2 ? (en ? "Review and sign" : "Firmar") : (en ? "Confirm" : "Confirmar")}</button>` : `<button class="btn small ghost" data-act="agreement" data-id="${a.id}">${en ? "Open" : "Ver"}</button>`}</div></div>`;
+  }
+  // A finish choice that changes the price: Ramon makes it a signed agreement (the family already chose it).
+  async function makeChoiceAgreement(sel) {
+    const en = L() === "en", o = selOptions(sel).find((k) => k.key === sel.chosen_option) || {};
+    const amount = Number(o.price_delta_cents || 0); const rp = revenueParts();
+    const n = ((S.D.agreements || []).reduce((mx, a) => Math.max(mx, a.number), 0) || 0) + 1;
+    const title = `${sel.title || sel.name || (en ? "Finish choice" : "Acabado")}: ${o.label || o.name || sel.chosen_option}`;
+    const row = { project_id: S.project.id, number: n, level: 2, kind: "finish_choice", audience: "money", title, summary: `Owner's finish choice: ${o.label || o.name || sel.chosen_option}${o.note ? " (" + o.note + ")" : ""}. ${amount >= 0 ? "Upgrade over the included option" : "Credit compared with the included option"}: ${fMoney(Math.abs(amount))}.`,
+      body: { selection_id: sel.id, option_key: sel.chosen_option, new_total_cents: rp.revenue, payment_effect: "Added to the last payment, due on completion" }, amount_cents: amount, source_kind: "selection", source_id: sel.id, owner_signers: Math.abs(amount) >= SIGN_LIMIT ? 2 : 1, rules: (S.project.settings || {}).agreement_rules || "california" };
+    const r = await sb.from("agreements").insert(row).select().single(); if (r.error) throw r.error;
+    await loadAll(); modalSendAgreement(r.data);
+  }
+  const choiceAgreement = (sel) => (S.D.agreements || []).find((a) => a.source_kind === "selection" && a.source_id === sel.id && (a.body || {}).option_key === sel.chosen_option && a.status !== "void");
+  async function openAgreementPdf(a) {
+    const en = L() === "en";
+    try {
+      const { data } = await sb.auth.getSession(); const tok = data && data.session && data.session.access_token;
+      const r = await fetch("/api/agreement-pdf", { method: "POST", headers: { authorization: "Bearer " + tok, "content-type": "application/json" }, body: JSON.stringify({ agreement_id: a.id }) });
+      if (!r.ok) throw new Error();
+      const url = URL.createObjectURL(await r.blob()); const w = window.open(url, "_blank");
+      if (!w) { const l = document.createElement("a"); l.href = url; l.download = `Agreement-A-${a.number}.pdf`; document.body.appendChild(l); l.click(); l.remove(); }
+    } catch (e) { toast(en ? "The PDF didn't open. Try again." : "No se abrió el PDF."); }
   }
 
   /* --------------------------- Files and money */
@@ -2616,6 +2709,8 @@
       case "agreement": { const a = (S.D.agreements || []).find((x) => x.id === id); if (a) modalAgreementView(a); break; }
       case "agreement-send": { const a = (S.D.agreements || []).find((x) => x.id === id); if (a) modalSendAgreement(a); break; }
       case "agr-filter": S.agrFilter = el.dataset.k; render(); break;
+      case "to-agree": modalSaveAgreement({ msg: S.D.messages.find((x) => x.id === id) }); break;
+      case "agr-new": modalSaveAgreement({ kind: el.dataset.k }); break;
       case "agree-make": { const ch = S.D.changes.find((c) => c.id === id); const cv = ch && S.D.changeVersions.find((v) => v.change_id === id && v.version === ch.current_version); if (cv) afterChangeCreated(id, cv, { number: ch.number, title: ch.title }); break; }
       case "post-update": modalUpdate(id || null); break;
       case "room-item": modalRoomItem(null, (S.D.roomItems || []).find((x) => x.id === id)); break;

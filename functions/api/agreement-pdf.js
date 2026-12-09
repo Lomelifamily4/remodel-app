@@ -1,0 +1,120 @@
+// POST /api/agreement-pdf {agreement_id, email?}
+// Makes the agreement's PDF from its locked content (so every copy is identical). Only people who can see the agreement get it.
+// With email: true and a complete agreement, it emails the PDF to the family and the team.
+import { json, bearer, db, asUser, isUuid, configured, sendEmail, emailHtml } from "../../lib/server.js";
+import { PDFDocument, StandardFonts, rgb } from "../../lib/vendor/pdf-lib.esm.min.js";
+
+const INK = rgb(0.098, 0.169, 0.22), MUTED = rgb(0.30, 0.37, 0.42), LINE = rgb(0.87, 0.84, 0.78);
+// Standard PDF fonts only know Western characters: swap the few we use and drop anything else.
+const clean = (s) => String(s == null ? "" : s).replace(/[✓✔]/g, "+").replace(/[−–]/g, "-").replace(/[“”]/g, '"').replace(/[‘’]/g, "'").replace(/…/g, "...").replace(/[^\x09\x0A\x0D\x20-\x7E -ÿ—·•€]/g, "");
+const money = (c) => (c < 0 ? "-" : "") + "$" + (Math.abs(Number(c || 0)) / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const when = (t) => (t ? new Date(t).toLocaleString("en-US", { timeZone: "America/Los_Angeles", month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" }) : "");
+const day = (d) => (d ? new Date(d + "T12:00:00Z").toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" }) : "");
+function b64(bytes) { let s = ""; const CH = 0x8000; for (let i = 0; i < bytes.length; i += CH) s += String.fromCharCode.apply(null, bytes.subarray(i, i + CH)); return btoa(s); }
+
+export async function buildPdf(env, a, sigs, project, owners) {
+  const doc = await PDFDocument.create();
+  doc.setTitle(`Agreement A-${a.number}: ${clean(a.title)}`); doc.setProducer("Remodel app"); doc.setCreationDate(new Date(a.completed_at || a.sent_at || a.created_at));
+  const f = await doc.embedFont(StandardFonts.Helvetica), fb = await doc.embedFont(StandardFonts.HelveticaBold);
+  const W = 612, H = 792, M = 54, CW = W - 2 * M;
+  let page = doc.addPage([W, H]), y = H - M;
+  const need = (h) => { if (y - h < M + 30) { page = doc.addPage([W, H]); y = H - M; } };
+  const wrap = (text, font, size, width) => {
+    const out = [];
+    for (const para of clean(text).split("\n")) {
+      let line = "";
+      for (const w of para.split(/\s+/)) { const t2 = line ? line + " " + w : w; if (font.widthOfTextAtSize(t2, size) > width && line) { out.push(line); line = w; } else line = t2; }
+      out.push(line);
+    }
+    return out;
+  };
+  const text = (s, { size = 10.5, font = f, color = INK, x = M, width = CW, gap = 3 } = {}) => {
+    for (const ln of wrap(s, font, size, width)) { need(size + gap); page.drawText(ln, { x, y: y - size, size, font, color }); y -= size + gap; }
+  };
+  const rule = () => { need(10); page.drawLine({ start: { x: M, y: y - 4 }, end: { x: W - M, y: y - 4 }, thickness: 0.8, color: LINE }); y -= 12; };
+  const row = (k, v) => { need(16); page.drawText(clean(k), { x: M, y: y - 10.5, size: 10.5, font: f, color: MUTED }); const vv = clean(v); page.drawText(vv, { x: W - M - fb.widthOfTextAtSize(vv, 10.5), y: y - 10.5, size: 10.5, font: fb, color: INK }); y -= 17; };
+  const st = project.settings || {}, c = st.contractor || {}, b = a.body || {};
+
+  // Header
+  text((project.branding || {}).business || c.name || "Contractor", { size: 15, font: fb });
+  text([c.address || "[Business address]", c.license ? "License #" + c.license : "CSLB License #[number]", c.phone].filter(Boolean).join(" · "), { size: 9, color: MUTED });
+  y -= 4; text(`${a.level === 2 ? "SIGNED AGREEMENT" : "RECORDED AGREEMENT"} A-${a.number}${b.change_number ? " · CHANGE ORDER #" + b.change_number : ""}`, { size: 10, font: fb, color: MUTED });
+  rule();
+  text(`Owner: ${owners.join(" and ") || "[Owner]"}`, { size: 10 });
+  text(`Project: ${project.name}${st.address ? " · " + st.address : ""}`, { size: 10 });
+  y -= 6;
+  text(a.title, { size: 17, font: fb, gap: 5 });
+  text(a.summary, { size: 11, gap: 4 });
+  for (const u of b.links || []) if (/^https:\/\//.test(u)) text("Product: " + u, { size: 8.5, color: MUTED });
+  y -= 6;
+  if ((b.includes || []).length) { text("Included", { font: fb, size: 11 }); for (const x of b.includes) text("+ " + x, { size: 10.5, x: M + 8, width: CW - 8 }); y -= 4; }
+  if ((b.excludes || []).length) { text("Not included", { font: fb, size: 11 }); for (const x of b.excludes) text("- " + x, { size: 10.5, x: M + 8, width: CW - 8 }); y -= 4; }
+  if (a.level === 2 || a.amount_cents || a.days_impact) {
+    rule(); text("Price and schedule", { font: fb, size: 11 }); y -= 2;
+    row(a.amount_cents < 0 ? "Amount taken off by this change (credit)" : "Amount added by this change", money(a.amount_cents));
+    if (b.new_total_cents) row("New contract total", money(b.new_total_cents));
+    row("Effect on progress payments", b.payment_effect || "None");
+    row("Effect on completion date", a.days_impact ? `${a.days_impact > 0 ? "+" : ""}${a.days_impact} days` : "None");
+    if (a.valid_until) row("Price valid until", day(a.valid_until));
+  }
+  if (a.level === 2 && a.kind === "change_order") {
+    rule(); text("Note about extra work and change orders", { font: fb, size: 10 });
+    text(st.change_order_notice || "Extra work and change orders become part of the contract once the order is prepared in writing and signed by the parties before the work covered by it begins. [Final wording to be reviewed by the contractor's attorney.]", { size: 9, color: MUTED });
+  }
+  if (a.level === 1) { y -= 4; text("This is a recorded agreement. It does not change the contract price, schedule or scope.", { size: 9, color: MUTED }); }
+
+  // Signatures
+  rule(); text("Signatures", { font: fb, size: 11 }); y -= 4;
+  for (const s of sigs) {
+    need(70);
+    if (s.signature_attachment_id) {
+      try {
+        const att = (await db(env, "GET", `attachments?id=eq.${s.signature_attachment_id}&select=storage_key,mime`))[0];
+        const obj = att && (await env.FILES.get(att.storage_key));
+        if (obj) { const bytes = new Uint8Array(await obj.arrayBuffer()); const img = /png/.test(att.mime) ? await doc.embedPng(bytes) : await doc.embedJpg(bytes); const sc = Math.min(160 / img.width, 44 / img.height); page.drawImage(img, { x: M, y: y - 46, width: img.width * sc, height: img.height * sc }); }
+      } catch (e) {}
+    } else if (s.method === "confirm") page.drawText("Confirmed", { x: M, y: y - 30, size: 13, font: fb, color: INK });
+    else if (s.method === "paper") page.drawText("Signed on paper", { x: M, y: y - 30, size: 13, font: fb, color: INK });
+    page.drawLine({ start: { x: M, y: y - 50 }, end: { x: M + 240, y: y - 50 }, thickness: 0.6, color: INK });
+    page.drawText(clean(`${s.name} · ${s.party === "contractor" ? "Contractor" : "Owner"} · ${s.method === "signature" ? "signed" : s.method === "paper" ? "signed on paper" : "confirmed"} ${when(s.created_at)}`), { x: M, y: y - 62, size: 9, font: f, color: MUTED });
+    y -= 74;
+  }
+  if (!sigs.length) text("Not signed yet.", { size: 10, color: MUTED });
+
+  // Signing record on every page
+  const rec = clean(`Signed electronically in the remodel app. Sent ${when(a.sent_at)}${a.completed_at ? " · completed " + when(a.completed_at) : ""} · status ${a.status} · record ${String(a.content_hash || "").slice(0, 16)}`);
+  const pages = doc.getPages();
+  pages.forEach((p, i) => p.drawText(`${rec} · page ${i + 1} of ${pages.length}`, { x: M, y: 30, size: 7, font: f, color: MUTED }));
+  return await doc.save();
+}
+
+export async function onRequestPost({ request, env }) {
+  if (!configured(env) || !env.FILES) return json({ ok: false, code: "not_configured" }, 503);
+  let body; try { body = await request.json(); } catch (e) { body = {}; }
+  if (!isUuid(body.agreement_id)) return json({ ok: false, code: "bad_request" }, 400);
+  const token = bearer(request);
+  // Read through the person's own access: if they can't see it, they can't get it.
+  const seen = await asUser(env, token, "GET", `agreements?id=eq.${body.agreement_id}&select=*`);
+  const a = Array.isArray(seen) && seen[0];
+  if (!a) return json({ ok: false, code: "not_found" }, 404);
+  if (a.status === "draft") return json({ ok: false, code: "not_sent" }, 409);
+  const sigs = (await db(env, "GET", `agreement_signatures?agreement_id=eq.${a.id}&order=created_at&select=*`)) || [];
+  const project = (await db(env, "GET", `projects?id=eq.${a.project_id}&select=name,branding,settings`))[0] || {};
+  const members = (await db(env, "GET", `members?project_id=eq.${a.project_id}&status=eq.active&select=email,name,role,sees_money`)) || [];
+  const owners = members.filter((m) => m.role === "decision").map((m) => m.name || m.email);
+  const pdf = await buildPdf(env, a, sigs, project, owners);
+  const fname = `Agreement-A-${a.number}.pdf`;
+  if (body.email) {
+    if (a.status !== "complete") return json({ ok: false, code: "not_complete" }, 409);
+    if (Date.now() - new Date(a.completed_at).getTime() > 15 * 60 * 1000) return json({ ok: false, code: "already_sent" }, 409); // emailed once, right when it completes
+    const to = members.filter((m) => ["owner", "admin", "lead"].includes(m.role) || (m.role === "decision" && (a.audience !== "money" || m.sees_money)));
+    const att = [{ filename: fname, content: b64(pdf) }];
+    let sent = 0;
+    for (const m of to) {
+      const r = await sendEmail(env, { to: m.email, subject: `Agreement A-${a.number}: ${a.title}`, text: `Agreement A-${a.number} (${a.title}) is complete. The PDF is attached and saved in the app under Agreements.`, html: emailHtml([`Agreement A-${a.number} (${a.title}) is complete.`, "The PDF is attached and saved in the app under Agreements."]), attachments: att });
+      if (r.ok) sent++;
+    }
+    return json({ ok: true, emailed: sent });
+  }
+  return new Response(pdf, { headers: { "content-type": "application/pdf", "content-disposition": `inline; filename="${fname}"`, "cache-control": "private, no-store" } });
+}

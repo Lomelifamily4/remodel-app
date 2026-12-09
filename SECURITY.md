@@ -20,3 +20,4 @@ Every message, photo and voice note is untrusted. The app escapes all text; file
 ## To do
 - Supabase Auth: turn off public sign-ups (invites create accounts through `/api/people`).
 - Test push alerts on both phone types (iPhone needs the app on the Home Screen). Push signing keys are created by the server and kept privately in R2 (`config/vapid.json`).
+- Agreements: Signed (level 2) for anything that changes price, schedule or contract scope (enforced by `agreements_level_floor`), Confirmed (level 1) otherwise. Content locks when sent; signatures are insert-only and tied to a content fingerprint; consent to sign electronically is recorded once per person. PDFs are built on request from the locked content (`/api/agreement-pdf`), only for people who can see the agreement, and emailed once when an agreement completes. Subs never see agreements.

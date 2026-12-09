@@ -21,6 +21,14 @@ export async function onRequestPost({ request, env }) {
   if (!configured(env)) return json({ ok: false, code: "not_configured" }, 503);
   const token = bearer(request);
   let body; try { body = await request.json(); } catch (e) { return json({ ok: false, code: "bad_body" }, 400); }
+  if (body.fields && isUuid(body.project_id)) { // team drafts (agreements): translate, store nothing
+    const who = await caller(env, token, body.project_id);
+    if (!who || !["owner", "admin", "lead"].includes(who.role)) return json({ ok: false, code: "not_allowed" }, 403);
+    const f = {}; for (const k of ["title", "summary"]) f[k] = String(body.fields[k] || "").slice(0, 3000);
+    if (!env.ANTHROPIC_API_KEY) return json({ ok: true, en: f, es: f });
+    const out = await translateFields(env, body.project_id, f);
+    return out ? json({ ok: true, en: out.en, es: out.es }) : json({ ok: false, code: "ai_error" }, 502);
+  }
   if (isUuid(body.room_item_id)) return translateRoomItem(env, token, body.room_item_id);
   if (isUuid(body.visit_id) || isUuid(body.change_version_id)) return translateRecord(env, token, body);
   if (!isUuid(body.message_id)) return json({ ok: false, code: "bad_request" }, 400);
