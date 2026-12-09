@@ -793,13 +793,15 @@
   }
   function roomItemsCard(r) {
     const en = L() === "en", items = (S.D.roomItems || []).filter((x) => x.room_id === r.id);
-    const order = { open: 0, scheduled: 1, done: 2, not_doing: 3 };
+    const order = { open: 0, measure: 0, priced: 1, scheduled: 1, done: 2, not_doing: 3 };
     items.sort((a, b) => order[a.status] - order[b.status] || a.created_at.localeCompare(b.created_at));
     return `<section class="card"><div class="rowh"><h2>${en ? "What needs to be done" : "Qué hay que hacer"}</h2>${canDecide() ? `<button class="btn small primary" data-act="add-room-item" data-id="${r.id}">+ ${t("add")}</button>` : ""}</div>
-      <div class="list">${items.map((x) => { const st = ITEM_ST[x.status] || ITEM_ST.open; const ph = photosOf("room_item", x.id).length;
+      ${canDecide() ? `<button class="btn ghost small" data-act="quote-request" data-id="${r.id}" style="align-self:flex-start">${en ? "Ask for a price" : "Pedir precio"}</button>` : ""}
+      <div class="list">${items.map((x) => { const st = (x.kind === "quote" ? QST : ITEM_ST)[x.status] || ITEM_ST.open; const ph = photosOf("room_item", x.id).length;
         return `<button class="item" data-act="room-item" data-id="${x.id}"><div class="grow"><span class="ttl">${esc(itemText(x, "title"))}</span><span class="small">${en ? "Added by" : "Agregado por"} ${esc(first(x.created_by))}${ph ? " · " + ph + " " + (en ? "photo" + (ph > 1 ? "s" : "") : "foto" + (ph > 1 ? "s" : "")) : ""}${x.status === "not_doing" && x.response ? " · " + esc(itemText(x, "response")) : ""}</span></div><span class="chip ${st[0]}">${esc(en ? st[1] : st[2])}</span></button>`; }).join("") || `<div class="empty">${en ? "Nothing listed yet." : "Nada todavía."}</div>`}</div></section>`;
   }
   function modalRoomItem(roomId, x) {
+    if (x && x.kind === "quote") return modalQuoteView(x);
     const en = L() === "en";
     if (!x) {
       openModal(en ? "What needs to be done" : "Qué hay que hacer", `<label class="f">${en ? "What" : "Qué"}<input class="in" id="iT" placeholder="${en ? "Patch the hole by the window" : "Resanar el hoyo junto a la ventana"}"></label>
@@ -943,6 +945,9 @@
     const ap = S.D.approvals.filter((a) => a.record_kind === "change" && a.record_id === ch.id && a.version === ch.current_version).slice(-1)[0];
     return `<div class="card" style="border:2px solid var(--primary);padding:12px;gap:6px;box-shadow:none"><span style="font-size:12px;font-weight:700;color:var(--primary)">${L() === "en" ? "CHANGE" : "CAMBIO"} #${ch.number} · ${ap ? (ap.decision === "approved" ? "✓ " + (L() === "en" ? "APPROVED" : "APROBADO") : "✕") : (L() === "en" ? "NEEDS APPROVAL" : "FALTA APROBAR")}</span>
       <b>${esc(cv ? recText("change_version", cv.id, "title", ch.title) : ch.title)}</b><span class="small">${cv ? changeImpact(cv) : ""}</span>
+      ${cv && (cv.includes || []).length ? `<span class="small" style="color:var(--ink)"><b>${L() === "en" ? "Included:" : "Incluye:"}</b> ${esc(cv.includes.join(" · "))}</span>` : ""}
+      ${cv && (cv.excludes || []).length ? `<span class="small" style="color:var(--ink)"><b>${L() === "en" ? "Not included:" : "No incluye:"}</b> ${esc(cv.excludes.join(" · "))}</span>` : ""}
+      ${cv && cv.valid_until ? `<span class="small">${L() === "en" ? "Price good until" : "Precio válido hasta"} ${esc(fDate(cv.valid_until))}${cv.valid_until < today() ? (L() === "en" ? " · expired" : " · vencido") : ""}</span>` : ""}
       ${cv ? `<span class="small" style="color:var(--ink)">${esc(recText("change_version", cv.id, "scope", cv.scope))}</span>${seeOrig([[recText("change_version", cv.id, "title", ch.title), ch.title], [recText("change_version", cv.id, "scope", cv.scope), cv.scope]])}` : ""}
       ${!ap && cv && (cv.price_cents == null || cv.days_impact == null) ? `<span class="small" style="color:var(--warn);font-weight:600">${L() === "en" ? "Ramon is still pricing this. You can approve once the price and timing are filled in." : "Falta poner precio y tiempo antes de que lo puedan aprobar."}</span>` : ""}
       ${ap ? `<span class="small">${esc(nameOf(ap.email))} · ${esc(fAgo(ap.created_at))}</span>` : canDecide() && !isTeam() && cv && cv.price_cents != null && cv.days_impact != null ? `<div class="row"><button class="btn small primary" data-act="approve-change" data-id="${ch.id}" data-ver="${ch.current_version}">${t("approve")}</button><button class="btn small ghost" data-act="reply-to" data-id="${m.id}">${t("ask_question")}</button></div>` : ""}</div>`;
@@ -1312,6 +1317,260 @@
     if (ci.length) await sb.from("costs").update({ exported_at: now }).in("id", ci);
     if (li.length) await sb.from("crew_logs").update({ exported_at: now }).in("id", li);
     toast("✓ " + (en ? "Downloaded" : "Descargado")); loadAll();
+  }
+
+  /* --------------------------- Family price requests ("Ask Ramon for a price") */
+  // Each kind asks only what changes the price. Values are stored as codes so Ramon reads them in Spanish.
+  const QK = {
+    flooring: ["Flooring", "Piso"], paint: ["Paint", "Pintura"], tile: ["Tile", "Azulejo"], lighting: ["Lighting", "Luz"], faucet: ["Faucet or fixture", "Llave o accesorio"],
+    cabinets: ["Cabinets or counters", "Gabinetes o cubiertas"], doors: ["Doors or hardware", "Puertas o herrajes"], appliance: ["Appliance", "Aparato"], other: ["Something else", "Otra cosa"],
+  };
+  const QICON = {
+    flooring: '<path d="M3 3h18v18H3z"/><path d="M3 9h18M3 15h18M9 3v6M15 9v6M9 15v6"/>', paint: '<rect x="3" y="3" width="14" height="6" rx="1"/><path d="M17 6h3v5h-8v3"/><rect x="10" y="14" width="4" height="7" rx="1"/>',
+    tile: '<rect x="3" y="3" width="8" height="8"/><rect x="13" y="3" width="8" height="8"/><rect x="3" y="13" width="8" height="8"/><rect x="13" y="13" width="8" height="8"/>', lighting: '<path d="M8 3h8l3 7H5z"/><path d="M12 10v8M8 21h8"/>',
+    faucet: '<path d="M4 10h9a3 3 0 0 1 3 3v2"/><path d="M8 10V6h4"/><path d="M16 18v1"/><path d="M3 21h18"/>', cabinets: '<rect x="3" y="4" width="18" height="16" rx="1"/><path d="M12 4v16M9 11v2M15 11v2"/>',
+    doors: '<rect x="6" y="3" width="12" height="18" rx="1"/><circle cx="15" cy="12" r="1"/>', appliance: '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M5 9h14M8 6h1"/>', other: '<circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/>',
+  };
+  const YNS = [["yes", "Yes", "Sí"], ["no", "No", "No"], ["unsure", "Not sure", "No sé"]];
+  const BUYER = { k: "buyer", en: "Who buys it?", es: "¿Quién lo compra?", opts: [["contractor", "Ramon buys it", "Ramon lo compra"], ["owner", "We buy it, Ramon installs", "Nosotros lo compramos, Ramon lo instala"]] };
+  const REPL = { k: "spot", en: "Replace or new spot?", es: "¿Cambiar o lugar nuevo?", opts: [["replace", "Replace the one there", "Cambiar el que está"], ["new", "New spot", "Lugar nuevo"]], noteEn: "A new spot may need new wiring or plumbing, so it can cost more and take longer." };
+  const QQ = {
+    flooring: [{ k: "area", en: "About how many sq ft?", es: "¿Cuántos sq ft más o menos?", type: "area" }, { k: "remove", en: "Take out the old floor?", es: "¿Quitar el piso viejo?", opts: [["carpet", "Yes, carpet", "Sí, carpet"], ["tile", "Yes, tile", "Sí, azulejo"], ["wood", "Yes, wood or vinyl", "Sí, madera o vinil"], ["no", "No", "No"], ["unsure", "Not sure", "No sé"]] }, { k: "base", en: "Baseboards", es: "Baseboards", opts: [["keep", "Keep", "Dejar"], ["replace", "Replace", "Cambiar"], ["unsure", "Not sure", "No sé"]] }, BUYER],
+    paint: [{ k: "surfaces", en: "What gets painted?", es: "¿Qué se pinta?", multi: true, opts: [["walls", "Walls", "Paredes"], ["ceilings", "Ceilings", "Techos"], ["trim", "Trim", "Trim"], ["doors", "Doors", "Puertas"], ["cabinets", "Cabinets", "Gabinetes"]] }, { k: "color", en: "Color name or code (optional)", es: "Color (nombre o código)", type: "text", ph: "SW 7006 Extra White" }, { k: "sheen", en: "Finish", es: "Acabado", opts: [["flat", "Flat", "Mate"], ["eggshell", "Eggshell", "Eggshell"], ["satin", "Satin", "Satinado"], ["semi", "Semi-gloss", "Semibrillo"], ["unsure", "Not sure", "No sé"]] }, BUYER],
+    tile: [{ k: "where", en: "Where does the tile go?", es: "¿Dónde va el azulejo?", multi: true, opts: [["floor", "Floor", "Piso"], ["shower", "Shower walls", "Paredes de regadera"], ["backsplash", "Backsplash", "Backsplash"], ["other", "Other", "Otro"]] }, { k: "area", en: "About how many sq ft?", es: "¿Cuántos sq ft más o menos?", type: "area" }, { k: "pattern", en: "Pattern", es: "Patrón", opts: [["straight", "Straight", "Recto"], ["brick", "Brick", "Ladrillo"], ["herringbone", "Herringbone", "Espiga"], ["unsure", "Not sure", "No sé"]] }, BUYER],
+    lighting: [REPL, { k: "qty", en: "How many?", es: "¿Cuántos?", type: "number" }, { k: "dimmer", en: "Dimmer switch?", es: "¿Con dimmer?", opts: YNS }, BUYER],
+    faucet: [REPL, { k: "qty", en: "How many?", es: "¿Cuántos?", type: "number" }, BUYER],
+    cabinets: [{ k: "what", en: "What?", es: "¿Qué?", opts: [["cabinets", "Cabinets", "Gabinetes"], ["counters", "Counters", "Cubiertas"], ["both", "Both", "Los dos"]] }, { k: "size", en: "About how big? (optional)", es: "¿Qué tamaño?", type: "text", ph: "10 ft of upper cabinets" }, { k: "remove", en: "Take out the old ones?", es: "¿Quitar los viejos?", opts: YNS }, BUYER],
+    doors: [{ k: "what", en: "What?", es: "¿Qué?", opts: [["interior", "Interior doors", "Puertas interiores"], ["exterior", "Exterior door", "Puerta exterior"], ["hardware", "Handles or hinges only", "Solo manijas o bisagras"]] }, { k: "qty", en: "How many?", es: "¿Cuántos?", type: "number" }, BUYER],
+    appliance: [REPL, { k: "buyer", en: "Who buys it?", es: "¿Quién lo compra?", opts: [["contractor", "Ramon buys it", "Ramon lo compra"], ["owner", "We already have it or will buy it", "Nosotros lo tenemos o lo compramos"]] }],
+    other: [],
+  };
+  // What Ramon's quote includes by default, per kind (he checks or unchecks; unchecked shows as Not included).
+  const QINC = {
+    flooring: [["Remove and haul away the old floor", "Quitar y tirar el piso viejo"], ["Underlayment", "Underlayment"], ["Flooring and installation (5% extra for cuts)", "Piso e instalación (5% extra para cortes)"], ["New baseboards", "Baseboards nuevos"], ["Transitions at doorways", "Transiciones en puertas"], ["Moving furniture", "Mover muebles"], ["Leveling the floor", "Nivelar el piso"]],
+    paint: [["Wall prep and patching", "Preparar y resanar paredes"], ["Primer where needed", "Primer donde haga falta"], ["Two coats", "Dos manos"], ["Paint", "Pintura"], ["Moving furniture", "Mover muebles"], ["Wallpaper removal", "Quitar papel tapiz"]],
+    tile: [["Demo and haul away", "Demolición y tirar escombro"], ["Backer board and waterproofing", "Backer board e impermeabilizante"], ["Tile and installation", "Azulejo e instalación"], ["Grout and sealing", "Grout y sellador"], ["Trim pieces and edges", "Orillas y remates"], ["Plumbing changes", "Cambios de plomería"]],
+    lighting: [["Remove the old fixture", "Quitar la lámpara vieja"], ["Install the new fixture", "Instalar la lámpara nueva"], ["Dimmer switch", "Dimmer"], ["New wiring or box", "Cableado o caja nueva"], ["Drywall patch and paint", "Resanar y pintar"]],
+    faucet: [["Remove the old one", "Quitar el viejo"], ["Install the new one", "Instalar el nuevo"], ["New supply lines", "Mangueras nuevas"], ["Drain", "Desagüe"], ["Plumbing changes in the wall", "Cambios de plomería en la pared"]],
+    cabinets: [["Remove the old ones", "Quitar los viejos"], ["Install cabinets", "Instalar gabinetes"], ["Counters and template", "Cubiertas y plantilla"], ["Plumbing reconnect", "Reconectar plomería"], ["Backsplash", "Backsplash"]],
+    doors: [["Remove the old door", "Quitar la puerta vieja"], ["Install the new door", "Instalar la puerta nueva"], ["Hardware", "Herrajes"], ["Trim and casing", "Trim y marcos"], ["Paint or stain", "Pintar o teñir"]],
+    appliance: [["Remove and haul away the old one", "Quitar y tirar el viejo"], ["Install and hook up", "Instalar y conectar"], ["New outlet, gas or water line", "Contacto, gas o agua nuevos"]],
+    other: [["Materials", "Materiales"], ["Labor", "Mano de obra"], ["Clean up and haul away", "Limpieza y tirar escombro"]],
+  };
+  const QST = { open: ["c-warn", "Waiting for price", "Esperando precio"], measure: ["c-info", "Ramon will measure", "Ramon va a medir"], priced: ["c-info", "Priced", "Con precio"], scheduled: ["c-info", "On the schedule", "En la agenda"], done: ["c-ok", "✓ Done", "✓ Hecho"], not_doing: ["c-mute", "Not doing", "No se hará"] };
+  const qLabel = (k) => (QK[k] || QK.other)[L() === "en" ? 0 : 1];
+  function qOpt(q, v) { const o = (q.opts || []).find((x) => x[0] === v); return o ? (L() === "en" ? o[1] : o[2]) : String(v); }
+  function qRows(x) { // the family's answers as label / value rows, in the reader's language
+    const en = L() === "en", a = x.answers || {}, rows = [];
+    const roomNames = (a.rooms || []).map((id) => roomName(id)).filter(Boolean);
+    if (roomNames.length) rows.push([en ? "Where" : "Dónde", roomNames.join(", ")]);
+    (QQ[x.category] || []).forEach((q) => {
+      const v = a[q.k]; if (v == null || v === "" || (Array.isArray(v) && !v.length)) return;
+      let out = Array.isArray(v) ? v.map((y) => qOpt(q, y)).join(", ") : q.opts ? qOpt(q, v) : String(v);
+      if (q.type === "area") out = v === "measure" ? (en ? "Please measure" : "Hay que medir") : `${en ? "About" : "Unos"} ${Number(v).toLocaleString("en-US")} sq ft`;
+      rows.push([en ? q.en.replace(/\?$/, "").replace(/ \(optional\)/, "") : q.es.replace(/[¿?]/g, ""), out]);
+    });
+    if (a.timing) rows.push([en ? "When" : "Cuándo", a.timing === "now" ? (en ? "With the current work" : "Con el trabajo de ahora") : (en ? "Later, just a price for now" : "Después, solo el precio")]);
+    if (a.budget_cents) rows.push([en ? "Hoping to stay under" : "Quieren gastar menos de", fMoney(a.budget_cents)]);
+    return rows;
+  }
+  const qTable = (rows) => rows.map(([k, v]) => `<div class="rowh small"><span>${esc(k)}</span><b style="color:var(--ink);text-align:right">${esc(v)}</b></div>`).join("");
+  function qProduct(p, opt) {
+    if (!p || !(p.name || p.link || p.shot)) return "";
+    const en = L() === "en", u = safeLink(p.link);
+    return `<section class="card" style="padding:10px 12px"><div style="display:flex;gap:10px;align-items:flex-start">${p.shot ? `<img src="${fileUrl(p.shot)}" alt="${esc(en ? "Screenshot" : "Captura")}" style="width:56px;height:56px;object-fit:cover;border-radius:10px;flex:none">` : ""}<div style="display:flex;flex-direction:column;gap:2px;min-width:0">${opt ? `<span class="small">${esc(opt)}</span>` : ""}<b>${esc(p.name || (en ? "Product" : "Producto"))}</b><span class="small">${esc([p.store, p.price != null ? "$" + Number(p.price).toFixed(2) + (p.unit && p.unit !== "each" ? "/" + p.unit : "") : ""].filter(Boolean).join(" · "))}</span>${u ? `<a class="small" href="${esc(u)}" target="_blank" rel="noopener noreferrer">${en ? "Open in" : "Abrir en"} ${esc(p.store || (en ? "the store" : "la tienda"))} ↗</a>` : ""}</div></div></section>`;
+  }
+
+  function modalQuoteRequest(roomId) {
+    const en = L() === "en";
+    const st = { step: "kind", kind: null, rooms: roomId ? [roomId] : [], answers: {}, products: [{}], extras: [], note: "", timing: "now", budget: "", space: [] };
+    const m = openModal(en ? "Ask Ramon for a price" : "Pedir precio", "<div></div>");
+    const body = m.querySelector(".body"), h2 = m.querySelector("header h2");
+    const pill = (attr, v, label, on) => `<button type="button" class="pill" ${attr}="${esc(v)}" aria-pressed="${on ? "true" : "false"}">${esc(label)}</button>`;
+    const lab = (t2) => `<div class="f" style="font-size:13px;font-weight:600">${t2}</div>`;
+    async function readShot(i, file) {
+      const msg = body.querySelector(`#qMsg${i}`); if (msg) msg.textContent = en ? "Reading the screenshot…" : "Leyendo la captura…";
+      try {
+        const blob = await shrink(file);
+        const att = await uploadBlob(blob, { name: file.name || "screenshot.jpg", kind: "photo", client_id: uid(), parent_kind: "room_item" });
+        const p = st.products[i]; p.shot = att.id;
+        try { const r = await api("product", { project_id: S.project.id, attachment_id: att.id }); if (r.readable) Object.assign(p, { name: p.name || r.name, store: p.store || r.store, price: r.price, unit: r.unit, model: r.model, color: r.color }); if (st.kind == null && r.kind) st.kind = r.kind; }
+        catch (e) { p.readNote = e.message; }
+      } catch (e) { toast(en ? "The screenshot didn't save. Try again." : "La captura no se guardó."); }
+      modalDirty = true; draw();
+    }
+    function productBlock(i) {
+      const p = st.products[i], label = st.products.length > 1 ? (i === 0 ? (en ? "Option A" : "Opción A") : (en ? "Option B" : "Opción B")) : "";
+      return `${label ? lab(label) : ""}<div class="grid2"><label class="btn ghost" style="position:relative">${ic("cam", 20, 2)} ${en ? "Screenshot" : "Captura"}<input type="file" accept="image/*" data-shot="${i}" style="position:absolute;inset:0;opacity:0"></label><button type="button" class="btn ghost" data-pastelink="${i}">${ic("link", 20, 2)} ${en ? "Paste link" : "Pegar link"}</button></div>
+        <span class="small" id="qMsg${i}">${p.readNote ? esc(p.readNote) : ""}</span>${qProduct(p, p.shot && p.name ? (en ? "✓ Read from your screenshot" : "✓ Leído de la captura") : "")}
+        <label class="f">${en ? "Product name (optional)" : "Producto (opcional)"}<input class="in" data-pname="${i}" value="${esc(p.name || "")}" placeholder="${en ? "Or describe what you want" : "O describe lo que quieres"}"></label>
+        <label class="f">${en ? "Link (optional)" : "Link (opcional)"}<input class="in" data-plink="${i}" inputmode="url" value="${esc(p.link || "")}" placeholder="https://"></label>`;
+    }
+    function draw() {
+      const k = st.kind;
+      if (st.step === "kind") {
+        h2.textContent = en ? "Ask Ramon for a price" : "Pedir precio";
+        body.innerHTML = `<span class="muted">${en ? "What would you like priced? You'll get the questions that matter for it." : "¿Qué quieres cotizar?"}</span>
+          <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px">${Object.keys(QK).map((key) => `<button type="button" class="card" data-kind="${key}" style="padding:12px 6px;align-items:center;gap:6px;cursor:pointer;box-shadow:none"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#214B66" stroke-width="1.7" aria-hidden="true">${QICON[key]}</svg><span style="font-weight:600;font-size:13px;text-align:center">${esc(qLabel(key))}</span></button>`).join("")}</div>
+          <div class="small">${en ? "Not sure? Pick Something else and describe it. Screenshots help most." : "¿No sabes? Escoge Otra cosa y descríbelo."}</div>`;
+        body.querySelectorAll("[data-kind]").forEach((b) => (b.onclick = () => { st.kind = b.dataset.kind; st.step = "form"; modalDirty = true; draw(); }));
+        return;
+      }
+      if (st.step === "form") {
+        h2.textContent = qLabel(k) + (en ? " price" : "");
+        const qs = QQ[k] || [];
+        body.innerHTML = `${st.products.map((_, i) => productBlock(i)).join("")}
+          ${st.products.length < 2 ? `<button type="button" class="btn small ghost" id="qOptB" style="align-self:flex-start">+ ${en ? "Compare with a second option" : "Comparar con otra opción"}</button>` : ""}
+          ${lab(en ? "Where" : "Dónde")}<div class="chips">${S.D.rooms.map((r) => pill("data-qroom", r.id, r.name, st.rooms.includes(r.id))).join("")}</div>
+          ${qs.map((q) => {
+            const v = st.answers[q.k], label = en ? q.en : q.es;
+            if (q.type === "area") return `<div class="grid2" style="align-items:end"><label class="f">${label}<input class="in" data-qnum="${q.k}" inputmode="numeric" value="${v && v !== "measure" ? esc(String(v)) : ""}" ${v === "measure" ? "disabled" : ""}></label><button type="button" class="pill" data-qmeasure="${q.k}" aria-pressed="${v === "measure" ? "true" : "false"}" style="min-height:48px">${en ? "Measure it for me" : "Que lo midan"}</button></div>`;
+            if (q.type === "number") return `<label class="f">${label}<input class="in" data-qnum="${q.k}" inputmode="numeric" value="${v ? esc(String(v)) : ""}"></label>`;
+            if (q.type === "text") return `<label class="f">${label}<input class="in" data-qtext="${q.k}" value="${esc(v || "")}" placeholder="${esc(q.ph || "")}"></label>`;
+            const on = (o) => (q.multi ? (v || []).includes(o) : v === o);
+            return `${lab(label)}<div class="chips">${q.opts.map((o) => pill("data-qopt", q.k + "|" + o[0], en ? o[1] : o[2], on(o[0]))).join("")}</div>${q.noteEn && v === "new" ? `<div class="small">${en ? q.noteEn : "Un lugar nuevo puede necesitar cableado o plomería nuevos."}</div>` : ""}`;
+          }).join("")}
+          ${lab(k === "other" ? (en ? "Describe what you want" : "Describe lo que quieres") : (en ? "Your own details" : "Tus detalles"))}
+          ${st.extras.length ? `<div class="list">${st.extras.map((e, i) => `<div class="item" style="cursor:default"><div class="grow"><span class="small">${esc(e[0])}</span><span class="ttl">${esc(e[1])}</span></div><button type="button" class="iconbtn" data-qrm="${i}" aria-label="${en ? "Remove detail" : "Quitar"}">${ic("x", 18, 2)}</button></div>`).join("")}</div>` : ""}
+          ${k === "other" ? `<textarea class="in" id="qNote" rows="3">${esc(st.note)}</textarea>` : `<div class="grid2"><input class="in" id="qXk" placeholder="${en ? "Detail (e.g. Finish)" : "Detalle"}"><input class="in" id="qXv" placeholder="${en ? "What you want" : "Lo que quieres"}"></div><button type="button" class="btn ghost small" id="qXadd">+ ${en ? "Add this detail" : "Agregar detalle"}</button>`}
+          <button class="btn primary" id="qNext">${en ? "Next: review" : "Siguiente: revisar"}</button>`;
+        bindForm(); return;
+      }
+      // review
+      h2.textContent = en ? "Review your request" : "Revisar";
+      const fake = { category: k, answers: Object.assign({ rooms: st.rooms }, st.answers) };
+      body.innerHTML = `<section class="card" style="gap:6px"><div class="rowh"><b>${esc(qLabel(k))}</b><button type="button" class="btn small ghost" id="qEdit">${en ? "Edit" : "Editar"}</button></div>
+          ${st.products.map((p, i) => qProduct(p, st.products.length > 1 ? (i ? "Option B" : "Option A") : "")).join("")}${qTable(qRows(fake))}${st.extras.map((e) => qTable([[e[0], e[1]]])).join("")}${st.note ? `<span class="small" style="color:var(--ink)">${esc(st.note)}</span>` : ""}</section>
+        <label class="btn ghost small" style="position:relative">${ic("cam", 20, 2)} ${st.space.length ? (en ? `${st.space.length} photo(s) of the space added` : `${st.space.length} foto(s) agregadas`) : (en ? "Add a photo of the space (optional)" : "Foto del lugar (opcional)")}<input type="file" id="qSpace" accept="image/*" multiple style="position:absolute;inset:0;opacity:0"></label>
+        ${lab(en ? "When" : "Cuándo")}<div class="chips">${pill("data-qtime", "now", en ? "With the current work" : "Con el trabajo de ahora", st.timing === "now")}${pill("data-qtime", "later", en ? "Later, just a price for now" : "Después, solo precio", st.timing === "later")}</div>
+        <label class="f">${en ? "We'd like to stay under (optional)" : "Presupuesto (opcional)"}<input class="in" id="qBudget" inputmode="decimal" placeholder="$" value="${esc(st.budget)}"></label>
+        <button class="btn primary" id="qSend">${en ? "Send to Ramon" : "Mandar a Ramon"}</button>
+        <div class="small">${en ? "Ramon answers with a price installed, what's included and any extra days, usually within 2 days. He may ask to measure first. Nothing changes until you approve." : "Ramon contesta con precio instalado, qué incluye y días extra. Nada cambia hasta que lo aprueben."}</div>`;
+      body.querySelector("#qEdit").onclick = () => { st.step = "form"; draw(); };
+      body.querySelector("#qSpace").onchange = (e) => { st.space = [...e.target.files].slice(0, 6); draw(); };
+      body.querySelectorAll("[data-qtime]").forEach((b) => (b.onclick = () => { st.timing = b.dataset.qtime; draw(); }));
+      body.querySelector("#qBudget").oninput = (e) => (st.budget = e.target.value);
+      body.querySelector("#qSend").onclick = (e) => saving(e.target, send);
+    }
+    function takeLink(i, txt) {
+      if (!String(txt || "").trim()) { st.products[i].link = null; return; }
+      const p = parseStoreLink(txt); if (!p) { toast(en ? "That doesn't look like a web link." : "Eso no parece un link."); return; }
+      Object.assign(st.products[i], { link: p.url, store: st.products[i].store || p.store, name: st.products[i].name || p.name, item_no: p.item_no }); modalDirty = true; draw();
+    }
+    function bindForm() {
+      body.querySelectorAll("[data-shot]").forEach((inp) => (inp.onchange = () => { const f = inp.files[0]; if (f) readShot(Number(inp.dataset.shot), f); }));
+      body.querySelectorAll("[data-pastelink]").forEach((b) => (b.onclick = async () => {
+        const i = Number(b.dataset.pastelink); let txt = "";
+        try { txt = await navigator.clipboard.readText(); } catch (e) {}
+        if (!txt) { const f = body.querySelector(`[data-plink="${i}"]`); if (f) f.focus(); toast(en ? "Long-press the Link box and tap Paste." : "Deja presionado el cuadro de Link y toca Pegar."); return; }
+        takeLink(i, txt);
+      }));
+      body.querySelectorAll("[data-plink]").forEach((inp) => (inp.onchange = () => takeLink(Number(inp.dataset.plink), inp.value)));
+      body.querySelectorAll("[data-pname]").forEach((inp) => (inp.oninput = () => (st.products[Number(inp.dataset.pname)].name = inp.value)));
+      const ob = body.querySelector("#qOptB"); if (ob) ob.onclick = () => { st.products.push({}); draw(); };
+      body.querySelectorAll("[data-qroom]").forEach((b) => (b.onclick = () => { const id = b.dataset.qroom; st.rooms = st.rooms.includes(id) ? st.rooms.filter((x) => x !== id) : st.rooms.concat(id); draw(); }));
+      body.querySelectorAll("[data-qopt]").forEach((b) => (b.onclick = () => {
+        const [qk, v] = b.dataset.qopt.split("|"); const q = (QQ[st.kind] || []).find((x) => x.k === qk);
+        if (q.multi) { const cur = st.answers[qk] || []; st.answers[qk] = cur.includes(v) ? cur.filter((x) => x !== v) : cur.concat(v); } else st.answers[qk] = st.answers[qk] === v ? undefined : v;
+        modalDirty = true; draw();
+      }));
+      body.querySelectorAll("[data-qnum]").forEach((inp) => (inp.oninput = () => { const n = parseFloat(inp.value.replace(/[^0-9.]/g, "")); st.answers[inp.dataset.qnum] = isFinite(n) && n > 0 ? n : undefined; }));
+      body.querySelectorAll("[data-qtext]").forEach((inp) => (inp.oninput = () => (st.answers[inp.dataset.qtext] = inp.value.trim() || undefined)));
+      body.querySelectorAll("[data-qmeasure]").forEach((b) => (b.onclick = () => { const kk = b.dataset.qmeasure; st.answers[kk] = st.answers[kk] === "measure" ? undefined : "measure"; draw(); }));
+      body.querySelectorAll("[data-qrm]").forEach((b) => (b.onclick = () => { st.extras.splice(Number(b.dataset.qrm), 1); draw(); }));
+      const xa = body.querySelector("#qXadd"); if (xa) xa.onclick = () => { const a = val(m, "qXk"), b2 = val(m, "qXv"); if (!b2) { toast(en ? "Write what you want for this detail." : "Escribe el detalle."); return; } st.extras.push([a || (en ? "Detail" : "Detalle"), b2]); draw(); };
+      const nt = body.querySelector("#qNote"); if (nt) nt.oninput = () => (st.note = nt.value);
+      body.querySelector("#qNext").onclick = () => {
+        const desc = st.products.some((p) => p.name || p.link || p.shot) || st.extras.length || st.note.trim();
+        if (!desc) { toast(en ? "Add a screenshot, a link, a name or a detail so Ramon knows what to price." : "Agrega una captura, link o detalle."); return; }
+        if (!st.rooms.length) { toast(en ? "Pick where it goes." : "Escoge dónde."); return; }
+        st.step = "review"; draw();
+      };
+    }
+    async function send() {
+      const p0 = st.products[0] || {};
+      const title = `${en ? "Price for" : "Precio para"}: ${(p0.name || qLabel(st.kind)).slice(0, 80)}`;
+      const notes = [st.extras.map((e) => `${e[0]}: ${e[1]}`).join("\n"), st.note.trim()].filter(Boolean).join("\n") || null;
+      const answers = Object.assign({}, st.answers, { rooms: st.rooms, timing: st.timing, budget_cents: st.budget ? toCents(st.budget) : null, extras: st.extras,
+        products: st.products.filter((p) => p.name || p.link || p.shot).map((p) => ({ name: p.name || null, store: p.store || null, price: p.price != null ? p.price : null, unit: p.unit || null, model: p.model || null, color: p.color || null, item_no: p.item_no || null, link: safeLink(p.link), shot: p.shot || null })) });
+      const links = answers.products.map((p) => p.link).filter(Boolean);
+      const row = { project_id: S.project.id, room_id: st.rooms[0], title, notes, created_by: S.email, kind: "quote", category: st.kind, answers, links };
+      const r = await sb.from("room_items").insert(row).select().single();
+      if (r.error) throw /kind|category|answers|links/.test(r.error.message || "") ? new Error(en ? "This needs a quick database update first (ask Marc)." : "Falta una actualización (pregúntale a Marc).") : r.error;
+      if (st.space.length) await uploadPhotos(st.space, "room_item", r.data.id);
+      notify("room_item_added", r.data.id); trItem(r.data.id);
+    }
+    draw();
+  }
+
+  function modalQuoteView(x) {
+    const en = L() === "en", st = QST[x.status] || QST.open, a = x.answers || {};
+    const ch = x.change_id ? (S.D.changes || []).find((c) => c.id === x.change_id) : null;
+    openModal(itemText(x, "title"), `<div class="small">${esc(qLabel(x.category))} · ${en ? "asked by" : "pidió"} ${esc(nameOf(x.created_by))} · ${esc(fWhen(x.created_at))}</div>
+      <span class="chip ${st[0]}" style="align-self:flex-start">${esc(en ? st[1] : st[2])}</span>
+      ${(a.products || []).map((p, i) => qProduct(p, (a.products || []).length > 1 ? (i ? (en ? "Option B" : "Opción B") : (en ? "Option A" : "Opción A")) : "")).join("")}
+      <section class="card" style="gap:6px">${qTable(qRows(x)) || `<span class="small">—</span>`}${x.notes ? `<span class="small" style="color:var(--ink);white-space:pre-wrap">${esc(itemText(x, "notes"))}</span>` : ""}</section>
+      ${isTr(x, "notes") ? `<details class="small"><summary>${en ? "Translated · see original" : "Traducido · ver original"}</summary><div style="white-space:pre-wrap;margin-top:6px">${esc(x.notes || "")}</div></details>` : ""}
+      ${photosOf("room_item", x.id).length ? thumbs(photosOf("room_item", x.id)) : ""}
+      ${x.response ? `<div class="small"><b>${en ? "Ramon:" : "Respuesta:"}</b> ${esc(itemText(x, "response"))}</div>` : ""}
+      ${ch ? `<button class="btn ghost" id="qCh">${en ? "Open change" : "Ver cambio"} #${ch.number}</button>` : ""}
+      ${isTeam() && !x.change_id && x.status !== "not_doing" ? `<div class="grid2"><button class="btn ghost" id="qMeasure">${en ? "I need to measure" : "Necesito medir"}</button><button class="btn primary" id="qPrice">${en ? "Give a price" : "Dar precio"}</button></div>
+        <button class="btn ghost small" id="qAsk">${en ? "Ask a question in the room chat" : "Preguntar en el chat del cuarto"}</button>
+        <button class="btn ghost small" id="qNo">${en ? "We won't do this (explain)" : "No se recomienda (explicar)"}</button>` : ""}
+      ${isTeam() && ch && ch.status === "approved" && (a.products || []).length && moneyReady() ? `<button class="btn ghost small" id="qList">+ ${en ? "Add to the shopping list" : "Agregar a la lista de compras"}</button>` : ""}`, (m) => {
+      const on = (id, fn) => { const b = m.querySelector("#" + id); if (b) b.onclick = fn; };
+      on("qCh", async () => { closeModal(true); const th = await threadFor("room", x.room_id); if (th) go("chat/" + th.id); });
+      on("qPrice", () => { closeModal(true); modalQuotePrice(x); });
+      on("qAsk", async () => { closeModal(true); const th = await threadFor("room", x.room_id); if (th) go("chat/" + th.id); });
+      on("qMeasure", (e) => saving(e.target, async () => { const r = await sb.from("room_items").update({ status: "measure", response: en ? "I'll come measure before giving a price." : "Voy a medir antes de dar el precio." }).eq("id", x.id); if (r.error) throw r.error; notify("room_item_answered", x.id); trItem(x.id); }));
+      on("qNo", () => openModal(en ? "Why not?" : "¿Por qué no?", `<label class="f">${en ? "Short reason for the family" : "Razón corta para la familia"}<textarea class="in" id="nR" rows="3"></textarea></label><button class="btn primary" id="save">${t("save")}</button>`, (m2) => (m2.querySelector("#save").onclick = (e) => saving(e.target, async () => {
+        if (!val(m2, "nR")) throw new Error(en ? "Write a short reason." : "Escribe una razón corta.");
+        const r = await sb.from("room_items").update({ status: "not_doing", response: val(m2, "nR") }).eq("id", x.id); if (r.error) throw r.error; notify("room_item_answered", x.id); trItem(x.id);
+      }))));
+      on("qList", (e) => saving(e.target, async () => {
+        for (const p of a.products || []) { const r = await sb.from("materials").insert({ project_id: S.project.id, name: p.name || itemText(x, "title"), store: p.store, link: p.link || null, item_no: p.item_no || null, status: "to_buy" }); if (r.error) throw r.error; }
+      }));
+    });
+  }
+
+  // Ramon prices a request: a normal change order that also says what's included, what's not and how long the price is good.
+  function modalQuotePrice(x) {
+    const en = L() === "en", a = x.answers || {}, p0 = (a.products || [])[0] || {};
+    const inc = QINC[x.category] || QINC.other;
+    const defOn = (i) => !/Moving furniture|Leveling|Wallpaper|Plumbing changes|New wiring|Dimmer|Mover muebles|Nivelar|papel|plomería|Cableado/i.test(inc[i][0]);
+    const scope = [p0.name ? `${p0.name}${p0.store ? " (" + p0.store + ")" : ""}` : itemText(x, "title"), qRows(Object.assign({}, x)).map(([k, v]) => `${k}: ${v}`).join(". ")].filter(Boolean).join(". ");
+    const good = addDays(today(), 14);
+    openModal(en ? "Give a price" : "Dar precio", `<label class="f">${en ? "Title the family sees" : "Título (la familia lo ve)"}<input class="in" id="kT" value="${esc((p0.name || qLabel(x.category)) + (en ? "" : ""))}"></label>
+      <label class="f">${en ? "What you'll do" : "Qué se va a hacer"}<textarea class="in" id="kS" rows="3">${esc(scope)}</textarea></label>
+      <div class="grid2"><label class="f">${en ? "Price installed ($)" : "Precio instalado ($)"}<input class="in" id="kP" inputmode="decimal"></label><label class="f">${en ? "Extra days" : "Días extra"}<input class="in" id="kD" type="number" value="0"></label></div>
+      <div class="f" style="font-size:13px;font-weight:600">${en ? "What's included? Anything unchecked shows as Not included." : "¿Qué incluye? Lo que no marques sale como No incluye."}</div>
+      <div class="list" id="kInc">${inc.map((r, i) => `<label class="check">${esc(en ? r[0] : r[1])}<input type="checkbox" data-i="${i}" ${defOn(i) ? "checked" : ""}></label>`).join("")}</div>
+      <div class="grid2"><input class="in" id="kAdd" placeholder="${en ? "Add a line" : "Agregar punto"}"><button type="button" class="btn ghost small" id="kAddB" style="min-height:48px">+ ${en ? "Add" : "Agregar"}</button></div>
+      <label class="f">${en ? "Price good until" : "Precio válido hasta"}<input class="in" type="date" id="kV" value="${good}"></label>
+      ${moneyReady() ? `<label class="f">🔒 ${en ? "Your cost ($, team only)" : "Tu costo ($, solo el equipo)"}<input class="in" id="kC" inputmode="decimal"></label>` : ""}
+      <button class="btn primary" id="save">${en ? "Send for approval" : "Mandar para aprobar"}</button>
+      <div class="small">${en ? "The family sees it in English and approves it like any change. Work starts only after they approve." : "La familia lo ve en inglés y lo aprueba como cualquier cambio. No se empieza hasta que lo aprueben."}</div>`, (m) => {
+      const extra = [];
+      m.querySelector("#kAddB").onclick = () => { const v = val(m, "kAdd"); if (!v) return; extra.push(v); const l = document.createElement("label"); l.className = "check"; l.innerHTML = `${esc(v)}<input type="checkbox" data-x="${extra.length - 1}" checked>`; m.querySelector("#kInc").appendChild(l); m.querySelector("#kAdd").value = ""; };
+      m.querySelector("#save").onclick = (e) => saving(e.target, async () => {
+        const pr = val(m, "kP"), dy = val(m, "kD");
+        if (pr === "" || !(toCents(pr) > 0)) throw new Error(en ? "Enter the price installed." : "Escribe el precio instalado.");
+        const includes = [], excludes = [];
+        m.querySelectorAll("#kInc input[type=checkbox]").forEach((c) => { const txt = c.dataset.x != null ? extra[Number(c.dataset.x)] : inc[Number(c.dataset.i)][0]; (c.checked ? includes : excludes).push(txt); });
+        const n = ((S.D.changes || []).reduce((mx, c) => Math.max(mx, c.number), 0) || 0) + 1;
+        const c = await sb.from("changes").insert({ project_id: S.project.id, number: n, title: val(m, "kT") || itemText(x, "title"), current_version: 1, status: "sent" }).select().single(); if (c.error) throw c.error;
+        const ver = { change_id: c.data.id, project_id: S.project.id, version: 1, scope: val(m, "kS") || val(m, "kT"), price_cents: toCents(pr), days_impact: Number(dy) || 0, room_ids: (a.rooms || [x.room_id]).filter(Boolean), includes, excludes, valid_until: val(m, "kV") || null };
+        let cv = await sb.from("change_versions").insert(ver).select().single();
+        if (cv.error && /includes|excludes|valid_until/.test(cv.error.message || "")) { delete ver.includes; delete ver.excludes; delete ver.valid_until; cv = await sb.from("change_versions").insert(ver).select().single(); }
+        if (cv.error) throw cv.error;
+        if (val(m, "kC")) await upsert("change_costs", { change_version_id: cv.data.id, project_id: S.project.id, materials_cents: toCents(val(m, "kC")) }, "change_version_id");
+        await translateNow({ change_version_id: cv.data.id });
+        const th = await threadFor("room", x.room_id) || await threadFor("general");
+        const mr = await sb.from("messages").insert({ project_id: S.project.id, thread_id: th.id, kind: "approval", body: val(m, "kT"), lang: L(), meta: { change_id: c.data.id }, client_id: uid() }).select().single(); if (mr.error) throw mr.error;
+        const u = await sb.from("room_items").update({ status: "priced", change_id: c.data.id }).eq("id", x.id); if (u.error) throw u.error;
+        notify("change_needs_approval", c.data.id);
+      });
+    });
   }
 
   /* --------------------------- Files and money */
@@ -1907,9 +2166,11 @@
     const ch = S.D.changes.find((c) => c.id === id); const cv = S.D.changeVersions.find((x) => x.change_id === id && x.version === Number(ver));
     if (!ch || !cv) return;
     if (cv.price_cents == null || cv.days_impact == null) { toast(L() === "en" ? "Ramon is still pricing this." : "Falta precio y tiempo."); return; }
+    if (cv.valid_until && cv.valid_until < today()) { toast(L() === "en" ? "This price expired. Ask Ramon for an updated price." : "Este precio ya venció."); return; }
     const tTitle = recText("change_version", cv.id, "title", ch.title), tScope = recText("change_version", cv.id, "scope", cv.scope);
     const orig = tTitle !== ch.title || tScope !== cv.scope ? ` [Original: ${ch.title} · ${cv.scope}]` : "";
-    const summary = `Change #${ch.number} v${ver}: ${tTitle} · +${fMoney(cv.price_cents)} · ${cv.days_impact || 0} days · ${tScope}${orig}`;
+    const incl = (cv.includes || []).length ? ` · Included: ${cv.includes.join("; ")}` : "", excl = (cv.excludes || []).length ? ` · Not included: ${cv.excludes.join("; ")}` : "";
+    const summary = `Change #${ch.number} v${ver}: ${tTitle} · +${fMoney(cv.price_cents)} · ${cv.days_impact || 0} days · ${tScope}${incl}${excl}${cv.valid_until ? " · price good until " + cv.valid_until : ""}${orig}`;
     openModal(t("approve"), `<div class="card"><b>${esc(tTitle)}</b><span class="muted">${esc(summary)}</span></div><div class="small">${t("decision_note")}</div><button class="btn primary" id="save">${t("approve")}</button>`, (m) => {
       m.querySelector("#save").onclick = (e) => saving(e.target, async () => {
         const r = await sb.rpc("approve_record", { p_kind: "change", p_record: id, p_version: Number(ver), p_decision: "approved", p_summary: summary, p_device: navigator.userAgent.slice(0, 180) });
@@ -2211,6 +2472,7 @@
       case "edit-visit": modalEditVisit(S.D.visits.find((x) => x.id === id)); break;
       case "add-room": modalRoom(); break;
       case "add-room-item": modalRoomItem(id); break;
+      case "quote-request": modalQuoteRequest(id); break;
       case "post-update": modalUpdate(id || null); break;
       case "room-item": modalRoomItem(null, (S.D.roomItems || []).find((x) => x.id === id)); break;
       case "edit-room": modalRoom(S.D.rooms.find((x) => x.id === id)); break;

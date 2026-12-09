@@ -11,10 +11,11 @@ import * as pushKey from "../functions/api/push-key.js";
 import * as health from "../functions/api/health.js";
 import * as version from "../functions/api/version.js";
 import * as receipt from "../functions/api/receipt.js";
+import * as product from "../functions/api/product.js";
 
 const ROUTES = {
   "/api/upload": upload, "/api/file": file, "/api/translate": translate, "/api/people": people,
-  "/api/notify": notify, "/api/cron": cron, "/api/push-key": pushKey, "/api/health": health, "/api/version": version, "/api/receipt": receipt,
+  "/api/notify": notify, "/api/cron": cron, "/api/push-key": pushKey, "/api/health": health, "/api/version": version, "/api/receipt": receipt, "/api/product": product,
 };
 
 export default {
