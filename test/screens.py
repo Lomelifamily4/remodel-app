@@ -166,6 +166,16 @@ with sync_playwright() as p:
             pg.goto("http://127.0.0.1:8799/#print/schedule"); pg.wait_for_timeout(500); shot("print-schedule")
             pg.goto("http://127.0.0.1:8799/#log"); pg.wait_for_timeout(500); shot("log")
         pg.click("nav.tabs [data-tab=rooms]"); pg.wait_for_timeout(200); shot("rooms-punch")
+        if role == "lead":
+            pg.goto("http://127.0.0.1:8799/#people"); pg.wait_for_timeout(400)
+            pb = pg.inner_text("main")
+            if "Agregar subcontratista" not in pb or "Tus subcontratistas" not in pb: errors.append("lead: no subcontractor page")
+            if pg.locator("#pRole").input_value() != "sub": errors.append("lead: role not fixed to sub")
+            pg.click("details >> nth=0"); pg.click("details >> nth=1"); pg.wait_for_timeout(150); shot("subs-page")
+            pg.fill("#pName", "Omar"); pg.fill("#pEmail", "omar.crew@gmail.com"); pg.click("[data-act=invite]"); pg.wait_for_timeout(300)
+            if pg.locator("#cSend").count():
+                pg.click("#cSend"); pg.wait_for_timeout(500)
+            pg.goto("http://127.0.0.1:8799/#rooms"); pg.wait_for_timeout(400)
         pg.click("main [data-go^='room/']:has-text('Guest bath')"); pg.wait_for_timeout(300); shot("room-page")
         if role == "decision" and "Today we sanded and primed" not in pg.inner_text("main"): errors.append("decision: room update not shown in English")
         if role == "lead" and "Hoy lijamos" not in pg.inner_text("main"): errors.append("lead: update not in Spanish")

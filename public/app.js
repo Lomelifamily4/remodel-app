@@ -432,7 +432,7 @@
   function pageTitle() {
     if (S.page.type === "visit") { const v = S.D.visits.find((x) => x.id === S.page.id); const a = v && S.D.activities.find((x) => x.id === v.activity_id); return actLabel(a); }
     if (S.page.type === "room") return roomName(S.page.id) || t("room");
-    if (S.page.type === "people") return t("people");
+    if (S.page.type === "people") return S.role === "lead" ? (L() === "en" ? "Subcontractors" : "Subcontratistas") : t("people");
     if (S.page.type === "log") return L() === "en" ? "Daily log" : "Bitácora diaria";
     return "";
   }
@@ -1068,7 +1068,34 @@
   const fWhen = (iso) => iso ? new Date(iso).toLocaleString(locale(), { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "";
 
   /* --------------------------- People (owner) */
+  // Project lead: add and manage subcontractors only, with the steps spelled out.
+  function pageSubs() {
+    const en = L() === "en", subs = S.D.members.filter((m) => m.role === "sub");
+    const step = (n, txt) => `<div style="display:flex;gap:10px;align-items:flex-start"><span class="chip c-info" style="min-width:28px;justify-content:center">${n}</span><span style="line-height:1.45">${txt}</span></div>`;
+    const list = subs.map((m) => { const exp = m.status === "invited" && m.invite_expires_at && new Date(m.invite_expires_at) < new Date();
+      const work = S.D.activities.filter((a) => (a.sub_emails || []).includes(m.email)).map((a) => a.title);
+      return `<div class="item" style="flex-wrap:wrap"><div class="grow"><span class="ttl">${esc(m.name || m.email)}</span><span class="small">${esc(m.email)} · ${m.language === "en" ? "English" : "Español"}</span>
+        <span class="small" style="color:${work.length ? "var(--ink)" : "var(--warn)"};font-weight:${work.length ? 400 : 600}">${work.length ? (en ? "Linked to: " : "Ligado a: ") + esc(work.join(", ")) : "! " + (en ? "Not linked to any work yet (step 3)" : "Todavía no está ligado a ningún trabajo (paso 3)")}</span></div>
+        <span class="chip ${m.status === "active" ? "c-ok" : m.status === "removed" ? "c-mute" : exp ? "c-err" : "c-warn"}">${m.status === "active" ? (en ? "Signed in" : "Ya entró") : m.status === "removed" ? t("removed") : exp ? (en ? "Expired" : "Vencido") : (en ? "Invited" : "Invitado")}</span>
+        ${m.status !== "active" && m.status !== "removed" ? `<button class="btn small ghost" data-act="resend" data-email="${esc(m.email)}">${t("resend")}</button>` : ""}${m.status !== "removed" ? `<button class="btn small ghost" data-act="edit-person" data-email="${esc(m.email)}" aria-label="${esc(m.name || m.email)}">…</button>` : ""}</div>`; }).join("");
+    return `<section class="card" style="gap:10px"><h2>${en ? "Add a subcontractor" : "Agregar subcontratista"}</h2>
+      <div class="small" style="font-size:14px;color:var(--ink)">${en ? "Four steps. The sub can't see anything until step 3." : "Cuatro pasos. El subcontratista no ve nada hasta el paso 3."}</div>
+      ${step(1, en ? "<b>Fill in their name and email</b> below and pick their language. Use the email of the person who will tap \"On the way\" and answer chat, usually the crew leader." : "<b>Escribe su nombre y correo</b> abajo y elige su idioma. Usa el correo de quien va a tocar \"En camino\" y contestar el chat, normalmente el jefe de la cuadrilla.")}
+      ${step(2, en ? "<b>Tap Send invite.</b> They get an email with a Sign in button and a 6-digit code. No password." : "<b>Toca Enviar invitación.</b> Les llega un correo con botón para entrar y un código de 6 dígitos. Sin contraseña.")}
+      ${step(3, en ? "<b>Link them to their work.</b> Open the work (Schedule, or the room's Scheduled work), tick their name under \"Subcontractor logins\", and tap Save. That's what lets them see it." : "<b>Lígalos a su trabajo.</b> Abre el trabajo (en Agenda o en Trabajo agendado del cuarto), marca su nombre en \"Subcontratistas\" y toca Guardar. Eso es lo que les deja verlo.")}
+      ${step(4, en ? "<b>Ask them to sign in</b> from the email and add the app to their home screen. Their status here changes to \"Signed in\"." : "<b>Pídeles que entren</b> desde el correo y agreguen la app a su pantalla de inicio. Aquí su estado cambia a \"Ya entró\".")}
+      <div class="grid2"><label class="f">${t("name")}<input class="in" id="pName" autocomplete="off" placeholder="${en ? "Omar (crew leader)" : "Omar (jefe de cuadrilla)"}"></label><label class="f">${t("email")}<input class="in" id="pEmail" type="email" autocomplete="off"></label></div>
+      <input type="hidden" id="pRole" value="sub"><input type="checkbox" id="pMoney" hidden>
+      <div class="seg" role="group" aria-label="${esc(t("language"))}"><button data-act="plang" data-l="en" aria-pressed="${(S.inviteLang || "es-MX-SON") === "en"}">English</button><button data-act="plang" data-l="es-MX-SON" aria-pressed="${(S.inviteLang || "es-MX-SON") === "es-MX-SON"}">Español</button></div>
+      <button class="btn primary" data-act="invite">${en ? "Send invite" : "Enviar invitación"}</button>
+      <details class="small"><summary style="font-size:14px;font-weight:600;color:var(--ink)">${en ? "What the subcontractor can see and do" : "Qué puede ver y hacer el subcontratista"}</summary>
+        <div style="line-height:1.5;margin-top:8px">${en ? "<b>Can:</b> see only the work you link them to: dates, arrival window, the room, prep notes and the finish chosen. Tap On the way, Running late, Arrived and Done for today (the family sees it). Add photos to their visits. Chat with you, Marc and Mario in a private crew chat, translated. See punch items you assign to them.<br><b>Can't:</b> see money, the family's chat, the Job board, other trades' work, the family's schedule or their requests. They can't approve or change anything." : "<b>Puede:</b> ver solo el trabajo al que lo ligues: fechas, horario de llegada, el cuarto, la preparación y el acabado elegido. Tocar En camino, Voy tarde, Ya llegamos y Terminamos por hoy (la familia lo ve). Subir fotos de sus visitas. Hablar contigo, Marc y Mario en un chat privado del equipo, con traducción. Ver los pendientes que le asignes.<br><b>No puede:</b> ver dinero, el chat de la familia, el Pizarrón, el trabajo de otros, la agenda de la familia ni sus pedidos. No puede aprobar ni cambiar nada."}</div></details>
+      <details class="small"><summary style="font-size:14px;font-weight:600;color:var(--ink)">${en ? "What you can do as project lead" : "Qué puedes hacer como encargado"}</summary>
+        <div style="line-height:1.5;margin-top:8px">${en ? "Add subcontractors, resend their invite, fix a typo in their email before they sign in, and remove them (that ends their access right away; their messages and photos stay on record). Link or unlink them on any work. Marc gets an email each time you add or remove someone. To add anyone else (family, admins), ask Marc." : "Agregar subcontratistas, reenviar su invitación, corregir su correo antes de que entren y quitarlos (se les corta el acceso de inmediato; sus mensajes y fotos quedan guardados). Ligarlos o desligarlos de cualquier trabajo. A Marc le llega un correo cada vez que agregas o quitas a alguien. Para agregar a otra persona (familia, administradores), pídeselo a Marc."}</div></details></section>
+      <section class="card"><h2>${en ? "Your subcontractors" : "Tus subcontratistas"}</h2><div class="list">${list || `<div class="empty">${en ? "None yet." : "Ninguno todavía."}</div>`}</div></section>`;
+  }
   function pagePeople() {
+    if (S.role === "lead") return pageSubs();
     if (!isOwner()) return `<section class="card"><div class="empty">${t("owner_only")}</div></section>`;
     const roles = ["decision", "lead", "admin", "sub", "viewer"];
     const people = S.D.members.map((m) => {
@@ -1425,7 +1452,7 @@
         <label class="check">${t("quiet_hours")}<input type="checkbox" id="sQuiet" ${me.quiet_hours !== false ? "checked" : ""}></label></section>
       <div class="small">${L() === "en" ? "Urgent items always reach you: crew problems, payments, changes waiting for approval, and questions asked to you. Everything still shows in the app." : "Lo urgente siempre te llega: problemas del equipo, pagos, cambios por aprobar y preguntas para ti. Todo sigue en la app."}</div>
       <button class="btn primary" id="save">${t("save")}</button>
-      ${isOwner() ? `<button class="btn ghost" id="people">${ic("people", 20)} ${t("people")}</button>` : ""}
+      ${isOwner() ? `<button class="btn ghost" id="people">${ic("people", 20)} ${t("people")}</button>` : S.role === "lead" ? `<button class="btn ghost" id="people">${ic("people", 20)} ${L() === "en" ? "Subcontractors" : "Subcontratistas"}</button>` : ""}
       <button class="btn ghost" id="push">${L() === "en" ? "Turn on alerts on this phone" : "Activar avisos en este teléfono"}</button>
       <div class="small">${esc(S.email)} · ${esc(t(S.role))}</div><div class="small" id="appVer">${L() === "en" ? "App version: checking…" : "Versión: revisando…"}</div><button class="btn ghost" id="out" style="color:var(--err);border-color:var(--err)">${t("sign_out")}</button>`, (m) => {
       let lang = L();
@@ -1812,7 +1839,7 @@
       case "invite": {
         const name = document.getElementById("pName").value.trim();
         let email = document.getElementById("pEmail").value.trim().toLowerCase();
-        const lang = S.inviteLang || "en", role = document.getElementById("pRole").value, money = document.getElementById("pMoney").checked, en = L() === "en";
+        const lang = S.inviteLang || (S.role === "lead" ? "es-MX-SON" : "en"), role = document.getElementById("pRole").value, money = document.getElementById("pMoney").checked, en = L() === "en";
         if (!/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(email)) { toast(en ? "Enter a valid email." : "Correo no válido."); break; }
         if (S.D.members.some((x) => x.email === email)) { toast(en ? "That email is already on the list." : "Ese correo ya está en la lista."); break; }
         const sug = emailSuggest(email);
@@ -1827,7 +1854,7 @@
             if (S.D.members.some((x) => x.email === email)) throw new Error(en ? "That email is already on the list." : "Ese correo ya está en la lista.");
             const r = await api("people", { action: "invite", project_id: S.project.id, name, email, role, language: lang, sees_money: money });
             if (r.emailed === false) toast(r.message || "Email not sent");
-            ["pName", "pEmail"].forEach((i) => { const f = document.getElementById(i); if (f) f.value = ""; }); S.inviteLang = "en";
+            ["pName", "pEmail"].forEach((i) => { const f = document.getElementById(i); if (f) f.value = ""; }); S.inviteLang = undefined;
           });
         });
         break;
@@ -1836,8 +1863,8 @@
       case "edit-person": {
         const p = S.D.members.find((x) => x.email === el.dataset.email); if (!p) break;
         const canFix = p.status !== "active";
-        openModal(p.name || p.email, `${canFix ? `<label class="f">${t("email")}<input class="in" id="eEmail" type="email" value="${esc(p.email)}" autocomplete="off"></label><div class="small">${L() === "en" ? "Fix a typo here. Saving sends a new invite to the corrected address." : "Corrige el correo aquí. Al guardar se manda otra invitación."}</div>` : ""}<label class="f">${t("role")}<select class="in" id="eRole">${["decision", "lead", "admin", "viewer"].map((r) => `<option value="${r}" ${p.role === r ? "selected" : ""}>${esc(t(r))}</option>`).join("")}</select></label>
-          <label class="check">${t("sees_money")}<input type="checkbox" id="eMoney" ${p.sees_money ? "checked" : ""}></label>
+        openModal(p.name || p.email, `${canFix ? `<label class="f">${t("email")}<input class="in" id="eEmail" type="email" value="${esc(p.email)}" autocomplete="off"></label><div class="small">${L() === "en" ? "Fix a typo here. Saving sends a new invite to the corrected address." : "Corrige el correo aquí. Al guardar se manda otra invitación."}</div>` : ""}<label class="f">${t("role")}<select class="in" id="eRole">${(isOwner() ? ["decision", "lead", "admin", "sub", "viewer"] : ["sub"]).map((r) => `<option value="${r}" ${p.role === r ? "selected" : ""}>${esc(t(r))}</option>`).join("")}</select></label>
+          ${p.role === "sub" ? `<input type="checkbox" id="eMoney" hidden>` : `<label class="check">${t("sees_money")}<input type="checkbox" id="eMoney" ${p.sees_money ? "checked" : ""}></label>`}
           <button class="btn primary" id="save">${t("save")}</button><button class="btn ghost" id="rm" style="color:var(--err);border-color:var(--err)">${t("remove")}</button>
           <div class="small">${L() === "en" ? "Removing ends access right away. Their messages and approvals stay on record." : "Quitar termina el acceso de inmediato. Sus mensajes quedan guardados."}</div>`, (m) => {
           m.querySelector("#save").onclick = (e) => saving(e.target, async () => {

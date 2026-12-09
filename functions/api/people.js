@@ -1,4 +1,5 @@
-// POST /api/people  Owner only (Marc). Add, update, resend or remove people on a project.
+// POST /api/people  The owner (Marc) manages everyone. The project lead (Ramon) can add and manage subcontractors only;
+// the owner gets an email each time he does.
 //   {action:"invite", project_id, name, email, role, language, sees_money}
 //   {action:"resend", project_id, email}
 //   {action:"update", project_id, email, role, sees_money}
@@ -18,22 +19,23 @@ async function ensureAuthUser(env, email) {
 }
 
 const ROLE_LABEL = {
-  en: { admin: "an admin", lead: "the project lead", decision: "a decision-maker", viewer: "a viewer" },
-  "es-MX-SON": { admin: "administrador", lead: "encargado del proyecto", decision: "responsable", viewer: "solo para ver" },
+  en: { admin: "an admin", lead: "the project lead", decision: "a decision-maker", viewer: "a viewer", sub: "a subcontractor" },
+  "es-MX-SON": { admin: "administrador", lead: "encargado del proyecto", decision: "responsable", viewer: "solo para ver", sub: "subcontratista" },
 };
 
 async function sendInvite(env, project, m, inviterName, appUrl) {
   const es = m.language === "es-MX-SON";
   const first = String(m.name || "").trim().split(/\s+/)[0] || (es ? "Hola" : "there");
+  const subLines = m.role === "sub" ? (es ? `Aquí verás solo tu trabajo en esta obra: fechas, horario de llegada, el cuarto y el acabado elegido. Toca En camino, Ya llegamos y Terminamos por hoy, sube fotos y habla con el equipo en tu chat.` : `You'll see only your work on this job: dates, arrival window, the room and the finish chosen. Tap On the way, Arrived and Done for today, add photos, and chat with the team.`) : null;
   const lines = es ? [
     `Hola ${first},`,
-    `${inviterName} te agregó a la app de la ${project.name === "Jamison Remodel" ? "Remodelación Jamison" : project.name} como ${ROLE_LABEL["es-MX-SON"][m.role] || m.role}. Aquí verás la agenda, el chat con la familia y los cambios y pagos.`,
+    `${inviterName} te agregó a la app de la ${project.name === "Jamison Remodel" ? "Remodelación Jamison" : project.name} como ${ROLE_LABEL["es-MX-SON"][m.role] || m.role}. ${subLines || "Aquí verás la agenda, el chat con la familia y los cambios y pagos."}`,
     `1. Toca Iniciar sesión. 2. Escribe este correo (${m.email}). 3. Escribe el código de 6 dígitos que te mandamos. No necesitas contraseña.`,
     `Agrégala a tu pantalla de inicio para recibir avisos. En iPhone: abre el enlace en Safari, toca Compartir y luego Agregar a inicio. En Android: ábrelo en Chrome, toca el menú y luego Instalar app.`,
     `Esta invitación vence en 7 días.`,
   ] : [
     `Hi ${first},`,
-    `${inviterName} added you to the ${project.name} app as ${ROLE_LABEL.en[m.role] || m.role}. It's where you'll see the schedule, confirm when the crew can come in, chat with the team, and approve changes and payments.`,
+    `${inviterName} added you to the ${project.name} app as ${ROLE_LABEL.en[m.role] || m.role}. ${subLines || "It's where you'll see the schedule, confirm when the crew can come in, chat with the team, and approve changes and payments."}`,
     `1. Tap Sign in. 2. Enter this email address (${m.email}). 3. Type the 6-digit code we email you. No password needed.`,
     `Add it to your home screen to get alerts. On iPhone, open the link in Safari, tap Share, then Add to Home Screen. On Android, open it in Chrome, tap the menu, then Install app.`,
     `This invite expires in 7 days.`,
@@ -48,18 +50,32 @@ export async function onRequestPost({ request, env }) {
   if (!isUuid(body.project_id)) return json({ ok: false, code: "bad_request" }, 400);
   const who = await caller(env, bearer(request), body.project_id);
   if (!who) return json({ ok: false, code: "not_granted", message: "Sign in again." }, 401);
-  if (who.role !== "owner") return json({ ok: false, code: "owner_only", message: "Only the owner manages people." }, 403);
+  const isLead = who.role === "lead";
+  if (who.role !== "owner" && !isLead) return json({ ok: false, code: "owner_only", message: "Only the owner manages people." }, 403);
   const P = body.project_id;
   const email = String(body.email || "").trim().toLowerCase();
   if (!okEmail(email)) return json({ ok: false, code: "bad_email", message: "That email address doesn't look right." }, 400);
   const project = (await db(env, "GET", `projects?id=eq.${P}&select=id,name`))[0];
   const existing = (await db(env, "GET", `members?project_id=eq.${P}&email=eq.${encodeURIComponent(email)}&select=*`))[0];
   if (existing && existing.role === "owner") return json({ ok: false, code: "owner_locked", message: "The owner can't be changed here." }, 400);
+  // The project lead can only add and manage subcontractors.
+  if (isLead) {
+    const newRole = body.action === "invite" ? String(body.role || "") : existing ? existing.role : "";
+    if ((existing && existing.role !== "sub") || newRole !== "sub" || (body.action === "update" && body.role && body.role !== "sub")) return json({ ok: false, code: "lead_subs_only", message: "As project lead you can add subcontractors only. Ask Marc for anyone else." }, 403);
+  }
   const me = (await db(env, "GET", `members?project_id=eq.${P}&email=eq.${encodeURIComponent(who.email)}&select=name`))[0];
   const inviter = (me && me.name) || "Marc";
   const appUrl = env.APP_URL || new URL(request.url).origin;
   const filt = `members?project_id=eq.${P}&email=eq.${encodeURIComponent(email)}`;
 
+  const tellOwner = async (what) => {
+    if (!isLead) return;
+    try {
+      const owners = await db(env, "GET", `members?project_id=eq.${P}&role=eq.owner&status=neq.removed&select=email`);
+      const line = `${inviter} ${what} ${body.name || (existing && existing.name) || email} (${email}) as a subcontractor on ${project.name}. They can only see the work they're linked to. You can remove them any time in Settings, then People.`;
+      for (const o of owners || []) await sendEmail(env, { to: o.email, subject: `${inviter} ${what} a subcontractor`, text: line, html: emailHtml([line], { url: appUrl + "/#people", label: "Open People" }) });
+    } catch (e) {}
+  };
   try {
     if (body.action === "invite") {
       const role = String(body.role || "decision");
@@ -71,6 +87,7 @@ export async function onRequestPost({ request, env }) {
       else await db(env, "POST", "members", [Object.assign({ project_id: P, email }, row)], { Prefer: "return=minimal" });
       const account = await ensureAuthUser(env, email);
       const sent = await sendInvite(env, project, Object.assign({ email }, row), inviter, appUrl);
+      await tellOwner("added");
       return json({ ok: true, account, emailed: sent.ok, message: sent.ok ? undefined : "Saved, but the invite email didn't send: " + sent.error });
     }
     if (!existing) return json({ ok: false, code: "not_found", message: "That person isn't on this project." }, 404);
@@ -103,6 +120,7 @@ export async function onRequestPost({ request, env }) {
     if (body.action === "remove") {
       if (email === who.email) return json({ ok: false, code: "self", message: "You can't remove yourself." }, 400);
       await db(env, "PATCH", filt, { status: "removed", removed_at: new Date().toISOString() }, { Prefer: "return=minimal" });
+      await tellOwner("removed");
       return json({ ok: true });
     }
     return json({ ok: false, code: "bad_action" }, 400);
