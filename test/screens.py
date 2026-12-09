@@ -139,6 +139,15 @@ with sync_playwright() as p:
                 n = pg.evaluate("window.__CALLS.filter(c => c[0]==='room_items' && c[1]==='insert').length")
                 if n != 1: errors.append(f"owner: room item insert {n}")
                 if "room_item" not in UP: errors.append("owner: room item photo not uploaded")
+            # job board: post a whole-job update from home
+            pg.goto("http://127.0.0.1:8799/#project"); pg.wait_for_timeout(400)
+            if "Job board" not in pg.inner_text("main"): errors.append("owner: no job board")
+            if "Today we sanded and primed" not in pg.inner_text("main"): errors.append("owner: room update not on job board")
+            pg.click("[data-act=post-update]"); pg.wait_for_timeout(200)
+            pg.fill("#uT", "Painters start the exterior Wednesday at 8. Please move cars off the driveway."); shot("post-update")
+            pg.click("#modal #save"); pg.wait_for_timeout(700)
+            last = pg.evaluate("JSON.stringify(window.__CALLS.filter(c => c[0]==='messages' && c[1]==='insert').slice(-1))")
+            if '"update":true' not in last.replace(" ", ""): errors.append("owner: update not saved as update " + last[:160])
             print("owner uploads:", UP)
             for need in ["visit", "room", "selection", "punch"]:
                 if need not in UP: errors.append(f"owner: no {need} upload")
@@ -146,6 +155,8 @@ with sync_playwright() as p:
             pg.goto("http://127.0.0.1:8799/#log"); pg.wait_for_timeout(500); shot("log")
         pg.click("nav.tabs [data-tab=rooms]"); pg.wait_for_timeout(200); shot("rooms-punch")
         pg.click("main [data-go^='room/']:has-text('Guest bath')"); pg.wait_for_timeout(300); shot("room-page")
+        if role == "decision" and "Today we sanded and primed" not in pg.inner_text("main"): errors.append("decision: room update not shown in English")
+        if role == "lead" and "Hoy lijamos" not in pg.inner_text("main"): errors.append("lead: update not in Spanish")
         if role in ("decision", "lead"):
             if role == "decision" and not pg.locator("[data-act=add-room-item]").count(): errors.append("decision: can't add room item")
             pg.click("[data-act=room-item] >> nth=0"); pg.wait_for_timeout(250); shot("room-item-view")

@@ -32,8 +32,9 @@
     access_responses: [{ id: id(), project_id: P, visit_id: V1, version_id: "vv2", email: "annabel@x.com", response: "confirmed", created_at: new Date().toISOString() }],
     household_blocks: [{ id: id(), project_id: P, room_id: null, starts_on: d(5), ends_on: d(5), reason: "Family party" }],
     tasks: [{ id: id(), project_id: P, title: "Clear living room furniture", owner_email: ME, created_by: "ramon@x.com", status: "open", due_on: d(0), created_at: new Date().toISOString() }],
-    threads: [{ id: TH, project_id: P, kind: "general", ref_id: null }],
+    threads: [{ id: TH, project_id: P, kind: "general", ref_id: null }, { id: "thr2", project_id: P, kind: "room", ref_id: R2 }],
     messages: [
+      { id: "up1", project_id: P, thread_id: "thr2", author_email: "ramon@x.com", kind: "text", body: "Hoy lijamos y pusimos primer en las paredes. Mañana va la primera mano de color. Favor de no tocar las paredes hasta las 4.", lang: "es-MX-SON", meta: { update: true }, translations: { en: "Today we sanded and primed the walls. Tomorrow the first coat of color goes on. Please don't touch the walls until 4." }, created_at: new Date(Date.now() - 600e3).toISOString(), attachment_ids: [] },
       { id: id(), project_id: P, thread_id: TH, author_email: "ramon@x.com", kind: "text", body: "Mañana ponemos el drywall en la yarda a las ocho", lang: "es-MX-SON", translations: { en: "Tomorrow we're putting the drywall in the yard at 8:00", flagged: ["yarda"] }, created_at: new Date(Date.now() - 3600e3).toISOString(), attachment_ids: [], meta: {} },
       { id: id(), project_id: P, thread_id: TH, author_email: ME, kind: "text", body: "Sounds good, thanks!", lang: "en", translations: {}, created_at: new Date(Date.now() - 1800e3).toISOString(), attachment_ids: [], meta: {}, edited_at: new Date().toISOString() },
       { id: id(), project_id: P, thread_id: TH, author_email: "ramon@x.com", kind: "approval", body: "Replace cracked subfloor", lang: "es-MX-SON", translations: {}, created_at: new Date().toISOString(), attachment_ids: [], meta: { change_id: CH }, needs_answer_from: "annabel@x.com" },

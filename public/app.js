@@ -492,7 +492,7 @@
       <div style="height:8px;border-radius:999px;background:var(--line2)" role="img" aria-label="${p}%"><div style="width:${Math.max(p, 2)}%;height:8px;border-radius:999px;background:var(--ok)"></div></div></section>`;
   }
   function viewProject() {
-    return heroCard() + quickButtons() + flagsCard(3) + myTasksCard() + weekMini() + progressCard();
+    return heroCard() + quickButtons() + updatesCard(null) + flagsCard(3) + myTasksCard() + weekMini() + progressCard();
   }
 
   /* --------------------------- Schedule */
@@ -716,6 +716,45 @@
   const isTr = (x, f) => itemText(x, f) !== (x[f] || "");
   const trItem = (id) => api("translate", { room_item_id: id }).then(() => loadAll()).catch(() => {});
   const ITEM_ST = { open: ["c-warn", "Waiting for Ramon", "Esperando a Ramon"], scheduled: ["c-info", "On the schedule", "En la agenda"], done: ["c-ok", "✓ Done", "✓ Hecho"], not_doing: ["c-mute", "Not doing", "No se hará"] };
+  // Updates: Ramon explains in plain words what the crew is doing. Saved in the room's chat (one record), translated, shown up top.
+  function updatesFor(roomId) {
+    const ths = S.D.threads.filter((x) => roomId ? x.kind === "room" && x.ref_id === roomId : x.kind === "room" || x.kind === "general");
+    const ids = new Set(ths.map((x) => x.id));
+    return S.D.messages.filter((m) => ids.has(m.thread_id) && m.meta && m.meta.update).sort((a, b) => b.created_at.localeCompare(a.created_at));
+  }
+  function updatesCard(r) {
+    const en = L() === "en", list = updatesFor(r ? r.id : null).slice(0, r ? 5 : 4);
+    const roomOf = (m) => { const th = S.D.threads.find((x) => x.id === m.thread_id); const rm = th && S.D.rooms.find((x) => x.id === th.ref_id); return rm ? rm.name : ""; };
+    return `<section class="card"><div class="rowh"><h2>${en ? (r ? "Updates" : "Job board") : (r ? "Actualizaciones" : "Pizarrón")}</h2>${isTeam() ? `<button class="btn small primary" data-act="post-update" data-id="${r ? r.id : ""}">+ ${en ? "Update" : "Actualización"}</button>` : ""}</div>
+      ${!r ? `<div class="small">${en ? "What the crew did, what's next, and anything you need to know, in plain words." : "Lo que hizo el equipo, lo que sigue y lo que deben saber, en palabras sencillas."}</div>` : ""}
+      ${list.map((m) => { const ph = S.D.attachments.filter((a) => a.parent_kind === "message" && a.parent_id === m.id && (a.kind === "photo" || a.kind === "video")); const shown = msgText(m), orig = m.body || "";
+        return `<div style="display:flex;flex-direction:column;gap:6px;padding:10px 0;border-top:1px solid var(--line)">
+          <span class="small"><b style="color:var(--ink)">${esc(first(m.author_email))}</b>${!r && roomOf(m) ? " · " + esc(roomOf(m)) : ""} · ${esc(fWhen(m.created_at))}</span>
+          <div style="white-space:pre-wrap;font-size:16px;line-height:1.45">${esc(shown)}</div>
+          ${ph.length ? thumbs(ph) : ""}
+          ${shown !== orig && orig ? `<details class="small"><summary>${en ? "Translated · see original" : "Traducido · ver original"}</summary><div style="white-space:pre-wrap;margin-top:6px">${esc(orig)}</div></details>` : ""}
+          ${!r && roomOf(m) ? `<button class="btn ghost small" data-go="room/${esc((S.D.threads.find((x) => x.id === m.thread_id) || {}).ref_id || "")}" style="align-self:flex-start">${en ? "Open room" : "Abrir cuarto"}</button>` : ""}
+        </div>`; }).join("") || `<div class="empty">${en ? "No updates yet." : "Sin actualizaciones todavía."}</div>`}
+      ${r && list.length ? `<div class="small">${en ? "Questions? Reply in the room thread below." : "¿Preguntas? Contesta en el chat del cuarto abajo."}</div>` : ""}</section>`;
+  }
+  function modalUpdate(roomId) {
+    const en = L() === "en";
+    openModal(en ? "Post an update" : "Publicar actualización", `<label class="f">${en ? "What did the crew do, and what's next?" : "¿Qué hizo el equipo y qué sigue?"}<textarea class="in" id="uT" rows="6" placeholder="${en ? "Today we sanded and primed the front wall. Tomorrow the first coat of color. Please keep the dog inside until 2 PM." : "Hoy lijamos y pusimos primer en la pared de enfrente. Mañana la primera mano de color. Favor de tener al perro adentro hasta las 2."}"></textarea></label>
+      <div class="small">${en ? "Write it like you'd explain it in person. Tap the microphone on your keyboard to talk instead of typing. The family sees it in English." : "Escríbelo como se lo explicarías en persona. Puedes tocar el micrófono del teclado para hablar en vez de escribir. La familia lo ve en inglés."}</div>
+      <label class="f">${en ? "Photos (optional)" : "Fotos (opcional)"}<input class="in" type="file" id="uPh" accept="image/*,video/*" multiple></label>
+      <button class="btn primary" id="save">${en ? "Post update" : "Publicar"}</button>`, (m) => {
+      m.querySelector("#save").onclick = (e) => saving(e.target, async () => {
+        const text = val(m, "uT").trim();
+        if (!text) throw new Error(en ? "Write the update first." : "Escribe la actualización primero.");
+        const th = roomId ? await threadFor("room", roomId) : await threadFor("general"); if (!th) throw new Error(t("not_saved"));
+        const r = await sb.from("messages").insert({ project_id: S.project.id, thread_id: th.id, author_email: S.email, kind: "text", body: text, lang: L(), meta: { update: true }, client_id: uid() }).select().single();
+        if (r.error) throw r.error;
+        const ph = [...(m.querySelector("#uPh").files || [])]; if (ph.length) await uploadPhotos(ph, "message", r.data.id);
+        await translateNow({ message_id: r.data.id });
+        notify("update_posted", r.data.id);
+      });
+    });
+  }
   function roomItemsCard(r) {
     const en = L() === "en", items = (S.D.roomItems || []).filter((x) => x.room_id === r.id);
     const order = { open: 0, scheduled: 1, done: 2, not_doing: 3 };
@@ -780,6 +819,7 @@
     const flags = [r.daily_use && t("used_daily"), r.must_empty && t("must_empty"), r.only_bathroom && t("only_bath"), r.sleepers && t("sleepers")].filter(Boolean);
     return `<section class="card"><div class="rowh" style="align-items:center">${roomIcon(r.type, 34)}<div class="grow" style="flex:1;margin-left:10px"><h2 style="font-size:18px">${esc(r.name)}</h2><span class="small">${esc((r.work_types || []).map(workLabel).join(" · "))}</span></div>${canDecide() ? `<button class="btn small ghost" data-act="edit-room" data-id="${r.id}">${L() === "en" ? "Edit" : "Editar"}</button>` : ""}</div>
       ${flags.length ? `<div class="chips">${flags.map((f) => `<span class="chip c-mute">${esc(f)}</span>`).join("")}</div>` : ""}</section>
+      ${updatesCard(r)}
       ${roomItemsCard(r)}
       <section class="card"><h2>${L() === "en" ? "Scheduled work" : "Trabajo agendado"}</h2><div class="list">${acts.map((a) => `<button class="item" data-act="activity" data-id="${a.id}"><div class="grow"><span class="ttl">${esc(a.title)}</span><span class="small">${esc(fDate(a.start_date))} – ${esc(fDate(a.end_date))}</span></div><span class="chip ${statusChip(a.status)}">${esc(t(a.status))}</span></button>`).join("") || `<div class="empty">—</div>`}</div></section>
       ${selectionsCard(r.id)}
@@ -1653,6 +1693,7 @@
       case "edit-visit": modalEditVisit(S.D.visits.find((x) => x.id === id)); break;
       case "add-room": modalRoom(); break;
       case "add-room-item": modalRoomItem(id); break;
+      case "post-update": modalUpdate(id || null); break;
       case "room-item": modalRoomItem(null, (S.D.roomItems || []).find((x) => x.id === id)); break;
       case "edit-room": modalRoom(S.D.rooms.find((x) => x.id === id)); break;
       case "room-photo": { const i = document.createElement("input"); i.type = "file"; i.accept = "image/*,video/*"; i.multiple = true; i.onchange = () => pickAndSend([...i.files].slice(0, 10), { room: id }); i.click(); break; }
