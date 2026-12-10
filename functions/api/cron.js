@@ -12,7 +12,7 @@ const HOURLY = ["approvals", "payments", "payment_schedule", "contract", "messag
   "changes", "change_versions", "members", "tasks", "household_blocks", "activities", "rooms"];
 const ALL = HOURLY.concat(["projects", "threads", "message_edits", "message_reads", "attachments", "glossary", "selections", "selection_versions",
   "invoices", "costs", "documents", "punch_items", "flag_reviews", "outbox", "audit_log",
-  "work_budgets", "materials", "change_costs", "option_costs", "sub_agreements", "crew", "crew_rates", "crew_logs"]);
+  "work_budgets", "materials", "change_costs", "option_costs", "sub_agreements", "crew", "crew_rates", "crew_logs", "message_reactions"]);
 
 function same(a, b) { a = String(a || ""); b = String(b || ""); if (!a || a.length !== b.length) return false; let d = 0; for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i); return d === 0; }
 function pacific() {

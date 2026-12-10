@@ -180,7 +180,7 @@ with sync_playwright() as p:
         if role == "lead" and "Hoy lijamos" not in pg.inner_text("main"): errors.append("lead: update not in Spanish")
         if role in ("decision", "lead"):
             if role == "decision" and not pg.locator("[data-act=add-room-item]").count(): errors.append("decision: can't add room item")
-            pg.click("[data-act=room-item] >> nth=0"); pg.wait_for_timeout(250); shot("room-item-view")
+            pg.click("[data-act=room-item][data-id=ri1]"); pg.wait_for_timeout(250); shot("room-item-view")
             if role == "lead" and not pg.locator("#iSched").count(): errors.append("lead: no Add to schedule")
             pg.click("#modal [data-x]"); pg.wait_for_timeout(150)
         pg.click("[data-act=sel]"); pg.wait_for_timeout(200); shot("selection")

@@ -58,6 +58,7 @@
   const roomsText = (ids) => (ids || []).map(roomName).filter(Boolean).join(", ");
   function toast(msg) { const el = document.getElementById("toast"); el.textContent = msg; el.classList.add("on"); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove("on"), 2600); }
   const ICON = {
+    smile: '<circle cx="12" cy="12" r="9"/><path d="M8.5 14a4.5 4.5 0 0 0 7 0"/><path d="M9 9.5h.01M15 9.5h.01"/>',
     home: '<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
     link: '<path d="M10 14a4 4 0 0 0 6 0l3-3a4 4 0 0 0-6-6l-1 1"/><path d="M14 10a4 4 0 0 0-6 0l-3 3a4 4 0 0 0 6 6l1-1"/>',
     cal: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',
@@ -99,7 +100,7 @@
     flushing = true;
     try {
       for (const item of [...OUT].sort((a, b) => a.created - b.created)) {
-        try { await sendQueued(item); await IDB.del(item.client_id); OUT = OUT.filter((x) => x.client_id !== item.client_id); }
+        try { await Promise.race([sendQueued(item), new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), (item.files || []).length ? 600000 : 45000))]); await IDB.del(item.client_id); OUT = OUT.filter((x) => x.client_id !== item.client_id); }
         catch (e) { item.error = String(e.message || e); if (!navigator.onLine) break; }
       }
     } finally { flushing = false; }
@@ -269,6 +270,7 @@
     S.D.messages = (S.D.messages || []).slice().reverse();
     const ids = S.D.messages.map((m) => m.id);
     if (ids.length) { const r = await sb.from("message_reads").select("message_id,email,read_at").in("message_id", ids.slice(-200)); if (!r.error) S.D.reads = r.data; }
+    if (ids.length) { const r = await sb.from("message_reactions").select("id,message_id,email,emoji,created_at").in("message_id", ids.slice(-300)).is("removed_at", null); S.reactOk = !r.error; S.D.reactions = r.error ? [] : r.data; }
     S.loadedAt = Date.now();
     if (!failed) LS.set("ra-cache-" + S.project.id, S.D);
     render();
@@ -280,6 +282,7 @@
       chan = sb.channel("p-" + S.project.id)
         .on("postgres_changes", { event: "*", schema: "public", table: "messages", filter: "project_id=eq." + S.project.id }, () => softRefresh())
         .on("postgres_changes", { event: "*", schema: "public", table: "visits", filter: "project_id=eq." + S.project.id }, () => softRefresh())
+        .on("postgres_changes", { event: "*", schema: "public", table: "message_reactions", filter: "project_id=eq." + S.project.id }, () => softRefresh())
         .subscribe();
     } catch (e) {}
   }
@@ -929,6 +932,7 @@
       return `<div class="msg ${me ? "me" : ""}" data-mid="${m.id}">${me ? "" : `<div class="who">${esc(nameOf(m.author_email))}</div>`}${ctx}
         ${m.needs_answer_from && !m.answered_at ? `<span class="need">${t("needs_answer")}: ${esc(first(m.needs_answer_from))}</span>` : ""}
         ${media}${txt ? `<div>${txt}</div>` : ""}${card}
+        ${reactRow(m)}
         ${translated ? `<div class="meta">${t("translated_from")} ${(m.lang || "").startsWith("es") ? (L() === "en" ? "Spanish" : "español") : (L() === "en" ? "English" : "inglés")} · <a href="#" data-act="orig" data-id="${m.id}">${t("see_original")}</a></div>` : ""}
         <div class="meta">${esc(fAgo(m.created_at))}${m.edited_at ? " · " + t("edited") : ""}${me && seen.length ? " · " + t("seen_by") + " " + esc(seen.join(", ")) : ""}
         ${m.needs_answer_from === S.email && !m.answered_at ? ` · <a href="#" data-act="answered" data-id="${m.id}">${t("mark_answered")}</a>` : ""}${me && m.kind === "text" ? ` · <a href="#" data-act="edit-msg" data-id="${m.id}">${L() === "en" ? "Edit" : "Editar"}</a>` : ""}${isTeam() && m.kind !== "approval" && !(m.meta || {}).agreement_id ? (agrReady() ? ` · <a href="#" data-act="to-agree" data-id="${m.id}">${L() === "en" ? "Save as agreement" : "Guardar acuerdo"}</a>` : ` · <a href="#" data-act="to-change" data-id="${m.id}">${L() === "en" ? "Make a change" : "Hacer cambio"}</a>`) : ""}</div></div>`;
@@ -959,6 +963,54 @@
       : !ap && isTeam() && agrReady() && cv && cv.price_cents != null && cv.days_impact != null ? `<button class="btn small primary" data-act="agree-make" data-id="${ch.id}">${L() === "en" ? "Make the agreement to sign" : "Hacer el acuerdo para firmar"}</button>`
       : ap ? `<span class="small">${esc(nameOf(ap.email))} · ${esc(fAgo(ap.created_at))}</span>` : agrReady() && !isTeam() && cv && cv.price_cents != null ? `<span class="small">${L() === "en" ? "Ramon will send this for your signature." : "Ramon lo mandará para firmar."}</span>` : canDecide() && !isTeam() && cv && cv.price_cents != null && cv.days_impact != null ? `<div class="row"><button class="btn small primary" data-act="approve-change" data-id="${ch.id}" data-ver="${ch.current_version}">${t("approve")}</button><button class="btn small ghost" data-act="reply-to" data-id="${m.id}">${t("ask_question")}</button></div>` : ""}</div>`;
   }
+  /* --------------------------- reactions (👍 👎 😊). A reaction is never an agreement. */
+  const REACTS = ["👍", "👎", "😊"];
+  const MONEY_WORDS = /\$\s?\d|\d+\s?(dollars|dólares|dolares|bucks)|\b(price|cost|extra|charge|credit|change order|add(ed|ing)?|days?|weeks?|deadline|precio|costo|cobr|crédito|credito|cambio|agreg|días?|dias?|semanas?)\b/i;
+  function reactWho(list) { const n = list.map((r) => r.email === S.email ? (L() === "en" ? "You" : "Tú") : first(r.email)); return n.length <= 2 ? n.join(", ") : String(n.length); }
+  function reactRow(m) {
+    if (!S.reactOk || !m.id) return "";
+    const rs = (S.D.reactions || []).filter((r) => r.message_id === m.id), en = L() === "en";
+    const chips = REACTS.map((e) => { const l = rs.filter((r) => r.emoji === e); if (!l.length) return ""; const mine = l.some((r) => r.email === S.email);
+      return `<button class="react${mine ? " mine" : ""}" data-act="react" data-id="${m.id}" data-e="${e}" aria-pressed="${mine}" aria-label="${e} ${esc(l.map((r) => nameOf(r.email)).join(", "))}">${e} <span>${esc(reactWho(l))}</span></button>`; }).join("");
+    // Nudge for the team: someone gave a thumbs-up to something about price, dates or the work. Make it a real agreement.
+    const thumbs = rs.filter((r) => r.emoji === "👍" && r.email !== m.author_email);
+    const nudge = isTeam() && agrReady() && thumbs.length && m.kind !== "approval" && !(m.meta || {}).agreement_id && MONEY_WORDS.test(msgText(m) + " " + (m.body || ""))
+      && !(S.D.agreements || []).some((a) => a.source_id === m.id)
+      ? `<div class="react-nudge">👍 ${en ? "from" : "de"} ${esc(thumbs.map((r) => first(r.email)).join(", "))} ${en ? "is only a reaction, not an agreement." : "es solo una reacción, no un acuerdo."} <a href="#" data-act="to-agree" data-id="${m.id}">${en ? "Make it an agreement" : "Hacerlo acuerdo"}</a></div>` : "";
+    return `<div class="reacts">${chips}<button class="react add" data-act="react-pick" data-id="${m.id}" aria-label="${en ? "React" : "Reaccionar"}" aria-expanded="false">${ic("smile", 16, 2)}<span>+</span></button></div>
+      <div class="react-pick" id="rp-${m.id}" hidden><div class="row">${REACTS.map((e) => `<button class="react big${rs.some((r) => r.emoji === e && r.email === S.email) ? " mine" : ""}" data-act="react" data-id="${m.id}" data-e="${e}">${e}</button>`).join("")}</div>
+        <div class="small">${en ? "A reaction isn't an agreement. Agreements live in the Agreements tab." : "Una reacción no es un acuerdo. Los acuerdos están en la pestaña Acuerdos."}</div></div>${nudge}`;
+  }
+  let reacting = false;
+  async function toggleReaction(mid, emoji) {
+    if (reacting) return;
+    if (!navigator.onLine) { toast(L() === "en" ? "No signal. Try the reaction again when you're back online." : "Sin señal. Intenta otra vez cuando tengas señal."); return; }
+    reacting = true;
+    const mine = (S.D.reactions || []).find((r) => r.message_id === mid && r.emoji === emoji && r.email === S.email);
+    const before = (S.D.reactions || []).slice();
+    try {
+      if (mine) {
+        S.D.reactions = before.filter((r) => r !== mine); redrawReacts(mid);
+        const r = await sb.from("message_reactions").update({ removed_at: new Date().toISOString() }).eq("id", mine.id); if (r.error) throw r.error;
+      } else {
+        const tmp = { id: "tmp-" + uid(), message_id: mid, email: S.email, emoji }; S.D.reactions = before.concat([tmp]); redrawReacts(mid);
+        const r = await sb.from("message_reactions").insert({ message_id: mid, emoji, project_id: S.project.id }).select("id,message_id,email,emoji,created_at").single();
+        if (r.error && !/duplicate|unique/i.test(r.error.message)) throw r.error;
+        if (r.data) S.D.reactions = S.D.reactions.map((x) => x === tmp ? r.data : x);
+      }
+    } catch (e) { S.D.reactions = before; redrawReacts(mid); toast(t("not_saved")); }
+    finally { reacting = false; }
+  }
+  function redrawReacts(mid) {
+    const box = document.querySelector(`.msg[data-mid="${mid}"]`); const m = S.D.messages.find((x) => x.id === mid); if (!box || !m) return;
+    const wasOpen = !!(box.querySelector(".react-pick") && !box.querySelector(".react-pick").hidden);
+    box.querySelectorAll(".reacts,.react-pick,.react-nudge").forEach((el) => el.remove());
+    const tmp = document.createElement("div"); tmp.innerHTML = reactRow(m);
+    const meta = box.querySelector(":scope > .meta"); [...tmp.children].forEach((el) => box.insertBefore(el, meta));
+    if (wasOpen) { const p = box.querySelector(".react-pick"); if (p) p.hidden = false; }
+    box.querySelectorAll("[data-act]").forEach((b) => (b.onclick = (e) => { e.preventDefault(); act(b.dataset.act, b); }));
+  }
+
   function composeBar() {
     const draft = LS.get("ra-draft-" + S.chatThread, "");
     return `<div class="compose"><button class="iconbtn" data-act="attach" aria-label="${esc(t("photo"))}" style="color:var(--primary)">${ic("cam", 22, 2)}</button>
@@ -969,7 +1021,9 @@
       <input type="file" id="pick" accept="image/*,video/*" multiple hidden></div>`;
   }
   function afterChatRender() {
-    window.scrollTo(0, document.body.scrollHeight);
+    const key = S.chatThread + "|" + S.D.messages.length + "|" + OUT.length;
+    if (key !== S.chatKey) window.scrollTo(0, document.body.scrollHeight);
+    S.chatKey = key;
     const inp = document.getElementById("msg");
     if (inp) inp.oninput = () => LS.set("ra-draft-" + S.chatThread, inp.value);
     const readSet = new Set(S.D.reads.filter((r) => r.email === S.email).map((r) => r.message_id));
@@ -985,11 +1039,27 @@
     if (th) S.D.threads.push(th);
     return th;
   }
-  async function sendText(extra) {
+  // Same words, same chat, same person, in the last 15 minutes: ask before sending again (stops accidental double sends).
+  function recentSame(thId, body) {
+    if (!body) return null; const norm = (x) => String(x || "").trim().replace(/\s+/g, " ").toLowerCase(), b = norm(body), cut = Date.now() - 15 * 60e3;
+    return OUT.find((o) => o.thread_id === thId && norm(o.body) === b) || S.D.messages.find((m) => m.author_email === S.email && m.thread_id === thId && norm(m.body) === b && new Date(m.created_at).getTime() > cut);
+  }
+  async function sendText(extra, again) {
     const inp = document.getElementById("msg"); const body = (inp && inp.value.trim()) || "";
     if (!body && !(extra && extra.files && extra.files.length)) return;
     const th = S.chatThread === "all" ? (isSub() ? (S.D.threads.find((x) => x.kind === "crew") || (S.D.activities[0] ? await threadFor("crew", S.D.activities[0].id) : null)) : await threadFor("general")) : S.D.threads.find((x) => x.id === S.chatThread);
     if (!th) { toast(t("not_saved")); return; }
+    const dup = !again && !(extra && extra.files && extra.files.length) && recentSame(th.id, body);
+    if (dup) {
+      const en = L() === "en", mins = dup.created_at ? Math.max(1, Math.round((Date.now() - new Date(dup.created_at).getTime()) / 60e3)) : 0;
+      openModal(en ? "Already sent" : "Ya lo mandaste", `<p style="margin:0">${dup.created_at ? (en ? `You sent this same message ${mins} min ago.` : `Mandaste este mismo mensaje hace ${mins} min.`) : (en ? "This same message is still sending." : "Este mismo mensaje todavía se está mandando.")}</p>
+        <section class="card" style="gap:4px"><span>“${esc(body)}”</span></section>
+        <button class="btn primary" id="dNo">${en ? "Don't send it again" : "No mandarlo otra vez"}</button><button class="btn ghost" id="dYes">${en ? "Send it again" : "Mandarlo otra vez"}</button>`, (m) => {
+        m.querySelector("#dNo").onclick = () => { LS.set("ra-draft-" + S.chatThread, ""); const i = document.getElementById("msg"); if (i) i.value = ""; closeModal(true); };
+        m.querySelector("#dYes").onclick = () => { closeModal(true); sendText(extra, true); };
+      });
+      return;
+    }
     LS.set("ra-draft-" + S.chatThread, "");
     await queueMessage(Object.assign({ thread_id: th.id, kind: "text", body }, extra || {}, { needs_answer_from: S.askFrom || (extra && extra.needs_answer_from) || null }));
     S.askFrom = null;
@@ -2709,6 +2779,8 @@
       case "agreement": { const a = (S.D.agreements || []).find((x) => x.id === id); if (a) modalAgreementView(a); break; }
       case "agreement-send": { const a = (S.D.agreements || []).find((x) => x.id === id); if (a) modalSendAgreement(a); break; }
       case "agr-filter": S.agrFilter = el.dataset.k; render(); break;
+      case "react": toggleReaction(id, el.dataset.e); break;
+      case "react-pick": { const p = document.getElementById("rp-" + id); if (p) { p.hidden = !p.hidden; el.setAttribute("aria-expanded", String(!p.hidden)); } break; }
       case "to-agree": modalSaveAgreement({ msg: S.D.messages.find((x) => x.id === id) }); break;
       case "agr-new": modalSaveAgreement({ kind: el.dataset.k }); break;
       case "agree-make": { const ch = S.D.changes.find((c) => c.id === id); const cv = ch && S.D.changeVersions.find((v) => v.change_id === id && v.version === ch.current_version); if (cv) afterChangeCreated(id, cv, { number: ch.number, title: ch.title }); break; }

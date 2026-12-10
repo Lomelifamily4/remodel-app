@@ -44,6 +44,7 @@
       { id: id(), project_id: P, thread_id: TH, author_email: "ramon@x.com", kind: "approval", body: "Replace cracked subfloor", lang: "es-MX-SON", translations: {}, created_at: new Date().toISOString(), attachment_ids: [], meta: { change_id: CH }, needs_answer_from: "annabel@x.com" },
     ],
     message_reads: [],
+    message_reactions: [],
     attachments: [], flag_reviews: [], documents: [],
     contract: [{ project_id: P, total_cents: 2500000 }],
     payment_schedule: [{ id: PS1, project_id: P, n: 1, label: "Deposit", amount_cents: 100000, approved_at: new Date().toISOString() }, { id: PS2, project_id: P, n: 2, label: "After painting", amount_cents: 800000, approved_at: new Date().toISOString() }],
@@ -85,7 +86,7 @@
       then(res, rej) {
         window.__CALLS.push([table, op, payload]);
         let out;
-        if (op === "insert" || op === "upsert") { const arr = (Array.isArray(payload) ? payload : [payload]).map((x) => Object.assign({ id: id(), created_at: new Date().toISOString() }, x)); DB[table] = (DB[table] || []).concat(arr); out = single ? arr[0] : arr; }
+        if (op === "insert" || op === "upsert") { const arr = (Array.isArray(payload) ? payload : [payload]).map((x) => Object.assign({ id: id(), created_at: new Date().toISOString() }, table === "message_reactions" ? { email: ME } : {}, x)); DB[table] = (DB[table] || []).concat(arr); out = single ? arr[0] : arr; }
         else if (op === "update") { const hit = rows().filter((r) => filters.every((f) => f(r))); hit.forEach((r) => Object.assign(r, payload)); out = hit; }
         else { const hit = rows().filter((r) => filters.every((f) => f(r))); out = single ? hit[0] || null : hit; }
         return Promise.resolve({ data: out, error: null }).then(res, rej);
