@@ -58,6 +58,11 @@
   const roomsText = (ids) => (ids || []).map(roomName).filter(Boolean).join(", ");
   function toast(msg) { const el = document.getElementById("toast"); el.textContent = msg; el.classList.add("on"); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove("on"), 2600); }
   const ICON = {
+    brief: '<path d="M4 8h16v11H4z"/><path d="M9 8V5h6v3"/><path d="M4 13h16"/>',
+    clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+    cart: '<path d="M3 4h2l2.5 11h11L21 7H6.5"/><circle cx="9" cy="19" r="1.5"/><circle cx="17" cy="19" r="1.5"/>',
+    tag: '<path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="7.5" r="1.5"/>',
+    chev: '<path d="M9 6l6 6-6 6"/>',
     smile: '<circle cx="12" cy="12" r="9"/><path d="M8.5 14a4.5 4.5 0 0 0 7 0"/><path d="M9 9.5h.01M15 9.5h.01"/>',
     home: '<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
     link: '<path d="M10 14a4 4 0 0 0 6 0l3-3a4 4 0 0 0-6-6l-1 1"/><path d="M14 10a4 4 0 0 0-6 0l-3 3a4 4 0 0 0 6 6l1-1"/>',
@@ -402,6 +407,7 @@
     else if (a === "print" && b === "schedule") { S.page = { type: "print-schedule" }; }
     else if (a === "log") { S.page = { type: "log" }; }
     else if ((a === "money" || a === "compras") && isTeam()) { S.tab = "files"; S.page = { type: a }; }
+    else if (["agreements", "docs", "subs"].includes(a)) { S.tab = "files"; S.page = isTeam() ? { type: a } : null; }
   }
   window.addEventListener("hashchange", () => { routeFromHash(); render(); window.scrollTo(0, 0); });
   const go = (hash) => { if (location.hash === "#" + hash) { routeFromHash(); render(); } else location.hash = hash; };
@@ -410,7 +416,8 @@
   function render() {
     if (!S.project) return;
     if (S.page && S.page.type === "print-schedule") { $app.innerHTML = printSchedule(); bind(); return; }
-    const tabs = isSub() ? [["project", "home"], ["schedule", "cal"], ["rooms", "grid"], ["chat", "chat"]] : [["project", "home"], ["schedule", "cal"], ["rooms", "grid"], ["chat", "chat"], ["files", "file"]];
+    const tabs = isSub() ? [["project", "home"], ["schedule", "cal"], ["rooms", "grid"], ["chat", "chat"]] : [["project", "home"], ["schedule", "cal"], ["rooms", "grid"], ["chat", "chat"], ["files", isTeam() ? "brief" : "file"]];
+    let officeN = 0; try { officeN = isTeam() ? officeTodo().length : 0; } catch (e) {}
     const unread = unreadCount();
     setBadge(unread);
     let body = "";
@@ -421,6 +428,9 @@
       else if (S.page && S.page.type === "log") body = pageLog();
       else if (S.page && S.page.type === "money") body = isTeam() ? pageMoney() : "";
       else if (S.page && S.page.type === "compras") body = isTeam() ? pageCompras() : "";
+      else if (S.page && S.page.type === "agreements") body = agreementsSection() + filesPayments();
+      else if (S.page && S.page.type === "docs") body = filesDocs();
+      else if (S.page && S.page.type === "subs") body = isTeam() ? pageSubs() : "";
       else body = ({ project: viewProject, schedule: viewSchedule, rooms: viewRooms, chat: viewChat, files: viewFiles }[S.tab] || viewProject)();
     } catch (e) { console.error(e); body = `<div class="card"><b>Something went wrong showing this screen.</b><span class="muted">${esc(e.message)}</span></div>`; }
     // Keep whatever the person is typing when the screen refreshes in the background.
@@ -440,7 +450,7 @@
         <button class="iconbtn" data-act="settings" aria-label="${esc(t("settings"))}">${ic("gear")}</button></header>
       <main>${!S.online ? `<div class="banner">${esc(t("offline"))}</div>` : ""}${body}</main>
       ${S.tab === "chat" && !S.page ? composeBar() : ""}
-      <nav class="tabs" aria-label="Tabs">${tabs.map(([k, i]) => `<button data-tab="${k}" ${S.tab === k && !S.page ? 'aria-current="page"' : ""}>${ic(i, 22, S.tab === k ? 2 : 1.8)}${esc(t(k))}${k === "chat" && unread ? `<span class="dot">${unread > 9 ? "9+" : unread}</span>` : ""}</button>`).join("")}</nav>
+      <nav class="tabs" aria-label="Tabs">${tabs.map(([k, i]) => `<button data-tab="${k}" ${S.tab === k && !S.page ? 'aria-current="page"' : ""}>${ic(i, 22, S.tab === k ? 2 : 1.8)}${esc(k === "files" && isTeam() ? officeName() : t(k))}${k === "chat" && unread ? `<span class="dot">${unread > 9 ? "9+" : unread}</span>` : ""}${k === "files" && officeN ? `<span class="dot" aria-label="${officeN} ${L() === "en" ? "waiting on you" : "te tocan"}">${officeN > 9 ? "9+" : officeN}</span>` : ""}</button>`).join("")}</nav>
     </div>`;
     bind();
     Object.keys(keep).forEach((id) => { const el = document.getElementById(id); if (!el) return; if (el.type === "checkbox") el.checked = keep[id]; else el.value = keep[id]; });
@@ -455,6 +465,9 @@
     if (S.page.type === "log") return L() === "en" ? "Daily log" : "Bitácora diaria";
     if (S.page.type === "money") return L() === "en" ? "Job money" : "Dinero de la obra";
     if (S.page.type === "compras") return L() === "en" ? "Shopping list" : "Lista de compras";
+    if (S.page.type === "agreements") return L() === "en" ? "Agreements & payments" : "Acuerdos y pagos";
+    if (S.page.type === "docs") return L() === "en" ? "Documents" : "Documentos";
+    if (S.page.type === "subs") return L() === "en" ? "Subcontractors" : "Subcontratistas";
     return "";
   }
 
@@ -1875,7 +1888,119 @@
   }
 
   /* --------------------------- Files and money */
+  /* --------------------------- Office: the team's hub (owner, admin, lead). The family, designer and subs keep "Agreements". */
+  const officeName = () => (L() === "en" ? "Office" : "Oficina");
+  // Everything across the app that is waiting on the team, newest first within each kind.
+  function officeTodo() {
+    const en = L() === "en", out = [];
+    (S.D.roomItems || []).filter((x) => x.kind === "quote" && ["open", "measure"].includes(x.status || "open") && !x.change_id && !x.archived_at)
+      .forEach((x) => out.push({ chip: ["c-warn", en ? "Price" : "Precio"], title: `${first(x.created_by)} ${en ? "asked for a price" : "pidió precio"}: ${itemText(x, "title").replace(/^\s*(price for|precio para)\s*:\s*/i, "")}`,
+        sub: `${fAgo(x.created_at)}${x.category ? " · " + qLabel(x.category) : ""}${x.status === "measure" ? " · " + (en ? "you're measuring" : "vas a medir") : ""}`, act: "room-item", id: x.id, btn: en ? "Price it" : "Dar precio" }));
+    (S.D.agreements || []).filter((a) => a.status === "draft").forEach((a) => out.push({ chip: ["c-warn", en ? "Send" : "Mandar"], title: `A-${a.number} · ${a.title || ""}${a.amount_cents ? " · " + (a.amount_cents > 0 ? "+" : "") + fMoney(a.amount_cents) : ""}`,
+      sub: a.level === 2 ? (en ? "Needs your signature, then the family's" : "Falta tu firma y luego la de la familia") : (en ? "Send it so the family can confirm" : "Mándalo para que la familia confirme"), act: "agreement-send", id: a.id, btn: en ? "Sign & send" : "Firmar y mandar" }));
+    (S.D.payments || []).filter((p) => p.status === "sent").forEach((p) => out.push({ chip: ["c-info", en ? "Payment" : "Pago"], title: `${first(p.sent_by || "")} ${en ? "says they sent" : "dice que mandó"} ${fMoney(p.sent_amount_cents != null ? p.sent_amount_cents : p.amount_cents)}`,
+      sub: `${p.sent_ref ? p.sent_ref + " · " : ""}${p.sent_at ? fAgo(p.sent_at) : ""}`, act: "pay-received", id: p.id, btn: en ? "Got it" : "Recibido" }));
+    S.D.messages.filter((m) => m.needs_answer_from === S.email && !m.answered_at).forEach((m) => out.push({ chip: ["c-warn", en ? "Answer" : "Contestar"], title: `${first(m.author_email)}: “${msgText(m).slice(0, 70)}${msgText(m).length > 70 ? "…" : ""}”`,
+      sub: `${en ? "Chat" : "Chat"} · ${fAgo(m.created_at)}`, go: "chat/" + m.thread_id }));
+    if (moneyReady()) {
+      const J = jobTotals(), miss = missingLaborDays();
+      if (miss.length) out.push({ chip: ["c-mute", en ? "Hours" : "Horas"], title: miss.length === 1 ? (en ? "A work day has no crew hours" : "Un día sin horas del equipo") : (en ? `${miss.length} work days have no crew hours` : `${miss.length} días sin horas del equipo`),
+        sub: `${actLabel(miss[0].act)} · ${fDate(miss[0].cur.visit_date)}`, act: "labor-day", id: miss[0].v.id });
+      if (J.unlinked.length) out.push({ chip: ["c-mute", en ? "Link" : "Ligar"], title: en ? nOf(J.unlinked.length, "receipt isn't linked to work", "receipts aren't linked to work") : nOf(J.unlinked.length, "recibo sin trabajo", "recibos sin trabajo"), sub: fM(J.unlinkedCents), act: "link-costs" });
+      J.works.filter((r) => r.w.over).forEach((r) => out.push({ chip: ["c-err", en ? "Over" : "Pasado"], title: `${r.a.title} ${en ? "is over budget" : "pasó el presupuesto"}`, sub: `${en ? "Spent + still to pay" : "Gastado + por pagar"} ${fM(r.w.A + r.w.C)} · ${en ? "budget" : "presupuesto"} ${fM(r.w.B)}`, act: "work-money", id: r.a.id }));
+      const noPrice = MX().mats.filter((m) => !m.archived_at && ["ordered", "backordered"].includes(m.status) && !m.est_cents);
+      if (noPrice.length) out.push({ chip: ["c-mute", en ? "Price" : "Precio"], title: en ? nOf(noPrice.length, "ordered item has no price", "ordered items have no price") : nOf(noPrice.length, "pedido sin precio", "pedidos sin precio"), sub: noPrice.slice(0, 2).map((m) => m.name).join(", "), go: "compras" });
+    }
+    return out;
+  }
+  function officeRow(x) {
+    const target = x.go ? `data-go="${esc(x.go)}"` : `data-act="${x.act}"${x.id ? ` data-id="${x.id}"` : ""}`;
+    const head = `<div class="rowh" style="gap:8px;align-items:flex-start"><span class="ttl" style="flex:1">${esc(x.title)}</span><span class="chip ${x.chip[0]}">${esc(x.chip[1])}</span></div>${x.sub ? `<span class="small">${esc(x.sub)}</span>` : ""}`;
+    return x.btn ? `<div class="item" style="flex-direction:column;align-items:stretch;gap:4px;cursor:default">${head}<button class="btn small primary" style="min-height:40px;align-self:flex-start;margin-top:4px" ${target}>${esc(x.btn)}</button></div>`
+      : `<button class="item" style="flex-direction:column;align-items:stretch;gap:4px" ${target}>${head}</button>`;
+  }
+  function officeTile(icon, title, sub, attrs, primary) {
+    return `<button class="otile${primary ? " primary" : ""}" ${attrs}>${ic(icon, 26, 2)}<b>${esc(title)}</b>${sub ? `<span>${esc(sub)}</span>` : ""}</button>`;
+  }
+  // Today's crew visit that still needs hours (subs log nothing), else the oldest missing day.
+  function hoursTarget() {
+    if (!moneyReady()) return { label: "" };
+    const en = L() === "en", td = today(), logs = MX().logs;
+    const todays = visitRows().filter((r) => r.act && r.cur.visit_date === td && r.v.crew_status !== "canceled" && !(r.act.sub_emails || []).length);
+    const open = todays.find((r) => !logs.some((l) => l.activity_id === r.act.id && l.work_day === td));
+    if (open) return { id: open.v.id, label: en ? "Today: not logged" : "Hoy: sin registrar" };
+    const miss = missingLaborDays();
+    if (miss.length) return { id: miss[0].v.id, label: en ? nOf(miss.length, "day missing", "days missing") : nOf(miss.length, "día falta", "días faltan") };
+    return { label: todays.length ? (en ? "Today: logged ✓" : "Hoy: registrado ✓") : (en ? "No crew day today" : "Hoy no hay día de equipo") };
+  }
+  function viewOffice() {
+    const en = L() === "en", todo = officeTodo(), ready = moneyReady();
+    const quotes = (S.D.roomItems || []).filter((x) => x.kind === "quote" && ["open", "measure"].includes(x.status || "open") && !x.change_id && !x.archived_at);
+    const toBuy = ready ? MX().mats.filter((m) => !m.archived_at && m.status === "to_buy") : [];
+    const stores = [...new Set(toBuy.map((m) => m.store).filter(Boolean))];
+    const hrs = hoursTarget();
+    const tiles = `<div class="otiles">
+      ${officeTile("cam", "+ " + (en ? "Receipt" : "Recibo"), en ? "AI reads every line" : "La IA lee cada línea", 'data-act="add-cost"', true)}
+      ${ready ? officeTile("clock", en ? "Crew hours" : "Horas del equipo", hrs.label, 'data-act="office-hours"') : ""}
+      ${ready ? officeTile("cart", en ? "Shopping list" : "Lista de compras", toBuy.length ? `${toBuy.length} ${en ? "to buy" : "por comprar"}${stores.length ? " · " + stores.slice(0, 2).join(", ") : ""}` : (en ? "Nothing to buy" : "Nada por comprar"), 'data-go="compras"') : ""}
+      ${officeTile("tag", en ? "Price or change" : "Precio o cambio", quotes.length ? (en ? nOf(quotes.length, "request waiting", "requests waiting") : nOf(quotes.length, "pedido esperando", "pedidos esperando")) : (en ? "New change order" : "Nuevo cambio"), 'data-act="office-price"')}</div>`;
+    const SHOW = 5;
+    const waiting = `<section class="card"><h2>${en ? "Waiting on you" : "Te toca"}${todo.length ? " · " + todo.length : ""}</h2>
+      ${todo.length ? `<div class="list">${todo.slice(0, SHOW).map(officeRow).join("")}</div>${todo.length > SHOW ? `<details><summary class="small">${en ? "Show all" : "Ver todos"} (${todo.length})</summary><div class="list">${todo.slice(SHOW).map(officeRow).join("")}</div></details>` : ""}`
+        : `<b>✓ ${en ? "Nothing is waiting on you." : "No te toca nada."}</b>`}</section>`;
+    let money = "";
+    if (ready) {
+      const J = jobTotals(), from = addDays(today(), -6);
+      const week = MX().costs.filter((c) => (c.spent_on || "") >= from).reduce((t2, c) => t2 + costAmt(c), 0) + MX().logs.filter((l) => l.work_day >= from).reduce((t2, l) => t2 + Number(l.cost_cents || 0), 0);
+      const used = J.budget ? Math.round((J.spent / J.budget) * 100) + "%" : "—";
+      const pct = J.rev.revenue ? Math.round((J.profit / J.rev.revenue) * 100) : 0;
+      const bar = (v, max) => `<div style="height:8px;border-radius:4px;background:var(--line);overflow:hidden"><div style="height:100%;width:${Math.min(100, max ? Math.round((v / max) * 100) : 0)}%;background:${v > max && max ? "var(--err)" : "var(--primary)"}"></div></div>`;
+      const works = J.works.filter((r) => r.w.B || r.w.A || r.w.C).sort((x, y) => (y.w.over - x.w.over) || ((y.w.A + y.w.C) - (x.w.A + x.w.C))).slice(0, 3);
+      money = `<section class="hero">${seesProfit() ? `<div class="lbl">${en ? "Projected profit" : "Ganancia proyectada"}</div><div class="big" style="font-size:30px">${fM(J.profit)} <span style="font-size:15px;font-weight:600">${pct}%</span></div>` : `<div class="lbl">${en ? "Projected cost" : "Costo proyectado"}</div><div class="big" style="font-size:30px">${fM(J.projected)}</div>`}
+        <div class="grid2" style="grid-template-columns:repeat(3,minmax(0,1fr));font-size:12px;color:#DCE7EE">
+          <div>${en ? "Spent last 7 days" : "Gastado 7 días"}<br><b style="color:#fff;font-size:14px">${fM(week)}</b></div>
+          <div>${en ? "Budget used" : "Presupuesto usado"}<br><b style="color:#fff;font-size:14px">${used}</b></div>
+          <div>${en ? "Still to collect" : "Por cobrar"}<br><b style="color:#fff;font-size:14px">${fM(Math.max(0, J.rev.revenue - J.rev.received))}</b></div></div></section>
+        <section class="card"><div class="rowh"><h2>${en ? "Job money" : "Dinero de la obra"}</h2><button class="btn small ghost" data-go="money">${en ? "See all" : "Ver todo"}</button></div>
+          <div class="list">${works.map((r) => `<button class="item" data-act="work-money" data-id="${r.a.id}"><div class="grow" style="gap:4px"><span class="ttl">${esc(r.a.title)} ${r.w.over ? `<span class="chip c-err">${en ? "Over" : "Pasado"}</span>` : ""}</span>${bar(r.w.A + r.w.C, r.w.B)}<span class="small">${en ? "Spent" : "Gastado"} ${fM(r.w.A)}${r.w.C ? ` · ${en ? "still to pay" : "por pagar"} ${fM(r.w.C)}` : ""} · ${en ? "budget" : "presupuesto"} ${r.w.B ? fM(r.w.B) : "—"}</span></div></button>`).join("") || `<span class="muted">${en ? "No budgets or costs yet." : "Aún no hay presupuestos ni gastos."}</span>`}</div></section>`;
+    } else money = `<section class="card"><b>${en ? "Job money isn't turned on yet." : "Dinero de la obra aún no está activo."}</b></section>`;
+    // Everything else
+    const ags = (S.D.agreements || []), drafts = ags.filter((a) => a.status === "draft").length, sentPays = (S.D.payments || []).filter((p) => p.status === "sent").length;
+    const subsList = ready ? MX().agrees : [];
+    const owed = subsList.reduce((t2, g) => t2 + Math.max(0, Number(g.agreed_cents || 0) - MX().costs.filter((c) => c.agreement_id === g.id).reduce((u, c) => u + costAmt(c), 0)), 0);
+    const area = (title, sub, attrs, badge) => `<button class="item" ${attrs}><div class="grow"><span class="ttl">${esc(title)}${badge ? ` <span class="chip c-warn">${badge}</span>` : ""}</span><span class="small">${esc(sub)}</span></div>${ic("chev", 18, 2)}</button>`;
+    const rem = (() => { const total = (S.D.contract && S.D.contract.total_cents) || 0; const r = revenueParts(); return total ? r.revenue - r.received : null; })();
+    const areas = `<section class="card"><h2>${en ? "Everything else" : "Todo lo demás"}</h2><div class="list">
+      ${area(en ? "Agreements & payments" : "Acuerdos y pagos", `${ags.filter((a) => a.status !== "draft").length} ${en ? "agreements" : "acuerdos"} · ${en ? "payment plan" : "plan de pagos"}${rem != null ? ` · ${en ? "balance" : "saldo"} ${fMoney(rem)}` : ""}`, 'data-go="agreements"', drafts + sentPays || "")}
+      ${ready ? area(en ? "Subcontractors" : "Subcontratistas", subsList.length ? `${subsList.length} ${en ? "agreements" : "acuerdos"}${owed ? ` · ${fM(owed)} ${en ? "still to pay" : "por pagar"}` : ""}` : (en ? "Sub agreements and payments" : "Acuerdos y pagos a subs"), 'data-go="subs"') : ""}
+      ${ready ? area(canRates() ? (en ? "Crew & rates" : "Equipo y tarifas") : (en ? "Crew" : "Equipo"), `${(S.D.crew || []).filter((c) => c.active !== false).length} ${en ? "people" : "personas"}`, 'data-act="crew-rates"') : ""}
+      ${area(en ? "Documents (vault)" : "Documentos (archivo)", `${S.D.documents.length} ${en ? "files" : "archivos"} · ${en ? "contract, plans, uploads" : "contrato, planos, archivos"}`, 'data-go="docs"')}
+      ${area(en ? "Daily log" : "Bitácora diaria", en ? "Everything that happened, by day" : "Todo lo que pasó, por día", 'data-go="log"')}
+      ${ready ? area(en ? "For the bookkeeper" : "Para contabilidad", en ? "Download spreadsheet (CSV)" : "Descargar hoja (CSV)", 'data-act="export-csv"') : ""}</div></section>`;
+    return tiles + waiting + money + areas + `<div class="small">🔒 ${en ? "Team only. The family, designer and subcontractors never see this tab; theirs says Agreements." : "Solo el equipo. La familia, la diseñadora y los subcontratistas nunca ven esta pestaña; la de ellos dice Acuerdos."}</div>`;
+  }
+  function modalOfficePrice() {
+    const en = L() === "en";
+    const quotes = (S.D.roomItems || []).filter((x) => x.kind === "quote" && ["open", "measure"].includes(x.status || "open") && !x.change_id && !x.archived_at);
+    openModal(en ? "Price or change" : "Precio o cambio", `${quotes.length ? `<section class="card"><h2>${en ? "The family asked for a price" : "La familia pidió precio"}</h2><div class="list">${quotes.map((x) => `<button class="item" data-q="${x.id}"><div class="grow"><span class="ttl">${esc(itemText(x, "title"))}</span><span class="small">${esc(first(x.created_by))} · ${esc(fAgo(x.created_at))}${x.room_id ? " · " + esc(roomName(x.room_id)) : ""}</span></div>${ic("chev", 18, 2)}</button>`).join("")}</div></section>` : ""}
+      <button class="btn ${quotes.length ? "ghost" : "primary"}" id="newChg">+ ${en ? "New change order" : "Nuevo cambio"}</button>
+      <div class="small">${en ? "A change order lists the work, the price and the effect on the schedule. It becomes an agreement the family signs." : "Un cambio dice el trabajo, el precio y cómo cambia la agenda. Se vuelve un acuerdo que la familia firma."}</div>`, (m) => {
+      m.querySelectorAll("[data-q]").forEach((b) => (b.onclick = () => { closeModal(true); const x = (S.D.roomItems || []).find((r) => r.id === b.dataset.q); if (x) modalQuoteView(x); }));
+      m.querySelector("#newChg").onclick = () => { closeModal(true); modalChange(); };
+    });
+  }
+  function pageSubs() {
+    const en = L() === "en"; if (!moneyReady()) return pageMoney();
+    const rows = MX().agrees.map((g) => { const a = S.D.activities.find((x) => x.id === g.activity_id); const paid = MX().costs.filter((c) => c.agreement_id === g.id).reduce((t2, c) => t2 + costAmt(c), 0);
+      return `<button class="item" data-act="sub-agree" data-id="${g.id}"><div class="grow"><span class="ttl">${esc(g.sub_name || "—")}${a ? " · " + esc(a.title) : ""}</span><span class="small">${en ? "Agreed" : "Acordado"} ${fM(g.agreed_cents)} · ${en ? "paid" : "pagado"} ${fM(paid)} · <b>${en ? "still to pay" : "por pagar"} ${fM(Math.max(0, Number(g.agreed_cents || 0) - paid))}</b></span></div>${ic("chev", 18, 2)}</button>`; }).join("");
+    return `<div class="small">🔒 ${en ? "Team only." : "Solo el equipo."}</div><section class="card"><h2>${en ? "Sub agreements" : "Acuerdos con subs"}</h2><div class="list">${rows || `<span class="muted">${en ? "None yet." : "Todavía no hay."}</span>`}</div>
+      <div class="small">${en ? "To add one, open the piece of work in Job money and tap Add sub agreement. To give a sub the app, use People in Settings." : "Para agregar uno, abre el trabajo en Dinero de la obra. Para darle la app a un sub, usa Personas en Ajustes."}</div></section>`;
+  }
   function viewFiles() {
+    if (isTeam()) return viewOffice();
+    return agreementsSection() + filesPayments() + filesDocs();
+  }
+  function filesPayments() {
     let money = "";
     if (S.seesMoney) {
       const total = (S.D.contract && S.D.contract.total_cents) || 0;
@@ -1898,19 +2023,11 @@
       const aps = S.D.approvals;
       if (aps.length) money += `<section class="card"><h2>${t("approvals")}</h2><div class="list">${aps.slice().reverse().map((a) => `<div class="item"><div class="grow"><span class="ttl">${esc(a.summary)}</span><span class="small">${a.decision === "approved" ? "✓" : "✕"} ${esc(nameOf(a.email))} · ${esc(fAgo(a.created_at))} · v${a.version ?? ""} · #${esc((a.hash || "").slice(0, 8))}</span></div></div>`).join("")}</div></section>`;
     }
+    return money;
+  }
+  function filesDocs() {
     const docs = S.D.documents.map((d) => `<a class="item" href="${fileUrl(d.attachment_id)}" target="_blank" rel="noopener" style="text-decoration:none;color:inherit">${ic("file", 22)}<div class="grow"><span class="ttl">${esc(d.title)}</span><span class="small">${esc(d.kind)}${!d.published ? " · " + t("private_team") : ""}</span></div></a>`).join("");
-    let costs = "";
-    if (isTeam()) {
-      const total = S.D.costs.reduce((a, c) => a + Number(c.total_cents || 0), 0);
-      const byTrade = {}; costParts().forEach((p) => (byTrade[p.trade] = (byTrade[p.trade] || 0) + p.cents));
-      costs = `<section class="card"><div class="rowh"><h2>${L() === "en" ? "Job costs" : "Costos"} · ${t("private_team")}</h2><button class="btn small ghost" data-act="add-cost">+ ${L() === "en" ? "Receipt" : "Recibo"}</button></div>
-        <div class="rowh"><span class="muted">${L() === "en" ? "Total spent" : "Total gastado"}</span><b>${fMoney(total)}</b></div>
-        <div class="chips">${Object.entries(byTrade).map(([k, v]) => `<span class="chip c-mute">${esc(workLabel(k))} ${fMoney(v)}</span>`).join("")}</div>
-        <div class="list">${S.D.costs.slice(0, 8).map((c) => `<div class="item" style="cursor:default"><div class="grow"><span class="ttl">${esc(c.vendor || "—")}</span><span class="small">${c.spent_on ? esc(fDate(c.spent_on)) : ""}${c.trade ? " · " + esc(workLabel(c.trade)) : ""}${c.room_id ? " · " + esc(roomName(c.room_id)) : ""}${c.change_id ? " · " + (L() === "en" ? "change order" : "cambio") : ""}</span></div><b>${fMoney(c.total_cents)}</b>${c.attachment_id ? `<a href="${fileUrl(c.attachment_id)}" target="_blank" rel="noopener" aria-label="Receipt photo">${ic("file", 20)}</a>` : ""}</div>`).join("") || `<div class="empty">—</div>`}</div>
-        <div class="small">${L() === "en" ? "Only Marc, Mario and Ramon can see this. Never shown to the family." : "Solo el equipo lo ve."}</div></section>`;
-    }
-    const logBtn = (isTeam() ? `<button class="btn primary" data-go="money">${L() === "en" ? "Job money: budget, materials, labor" : "Dinero de la obra: presupuesto, materiales, mano de obra"}</button>` : "") + (isTeam() ? `<button class="btn ghost" data-go="log">${L() === "en" ? "Daily log" : "Bitácora diaria"}</button>` : "");
-    return agreementsSection() + money + costs + logBtn + `<section class="card"><div class="rowh"><h2>${t("documents")}</h2>${isTeam() ? `<button class="btn small ghost" data-act="add-doc">${t("upload_doc")}</button>` : ""}</div><div class="list">${docs || `<div class="empty">—</div>`}</div></section>`;
+    return `<section class="card"><div class="rowh"><h2>${t("documents")}</h2>${isTeam() ? `<button class="btn small ghost" data-act="add-doc">${t("upload_doc")}</button>` : ""}</div><div class="list">${docs || `<div class="empty">—</div>`}</div></section>`;
   }
   function paymentCard(p) {
     const sch = S.D.schedule.find((x) => x.id === p.schedule_id) || {};
@@ -2763,6 +2880,9 @@
       case "chg-cost": modalCostFor("chg", id); break;
       case "opt-cost": modalCostFor("opt", id); break;
       case "crew-rates": modalCrew(); break;
+      case "office-hours": { const h = hoursTarget(); if (h.id) modalLaborDay(h.id); else toast(h.label || "—"); break; }
+      case "office-price": modalOfficePrice(); break;
+      case "sub-agree": { const g = MX().agrees.find((x) => x.id === id); if (g) modalAgreement(g, S.D.activities.find((x) => x.id === g.activity_id)); break; }
       case "labor-day": modalLaborDay(id); break;
       case "link-costs": modalLinkCosts(); break;
       case "export-csv": exportCsv(); break;

@@ -77,11 +77,11 @@ with sync_playwright() as p:
             shot("7-needs-signature"); pg.click("#modal #save"); pg.wait_for_timeout(300)
             if pg.locator("#modal #cTitle").count() < 1: errors.append("lead: signed path didn't open a change order")
             pg.evaluate("document.getElementById('modal') && document.getElementById('modal').remove()")
-            pg.goto("http://127.0.0.1:8796/#files"); pg.wait_for_timeout(500)
+            pg.goto("http://127.0.0.1:8796/#agreements"); pg.wait_for_timeout(500)
             pg.click("main [data-act=agr-new][data-k=final_signoff]"); pg.wait_for_timeout(250)
             if "garantía" not in pg.input_value("#modal #gS"): errors.append("lead: final sign-off template empty")
             pg.evaluate("document.getElementById('modal') && document.getElementById('modal').remove()")
-            pg.goto("http://127.0.0.1:8796/#files"); pg.wait_for_timeout(500); shot("2-lead-agreements")
+            pg.goto("http://127.0.0.1:8796/#agreements"); pg.wait_for_timeout(500); shot("2-lead-agreements")
             if "A-1" not in pg.inner_text("main"): errors.append("lead: agreement not listed")
         if role == "decision":
             pg.goto("http://127.0.0.1:8796/#files"); pg.wait_for_timeout(500); shot("3-family-tab")
