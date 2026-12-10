@@ -1,0 +1,91 @@
+# Family views: Your turn on the home, counts, Agreements tab without repeats, rooms that need a choice, Heads-up wording.
+import sys, os, json, threading, http.server, functools
+from playwright.sync_api import sync_playwright
+ROOT = os.path.join(os.path.dirname(__file__), "..")
+PUB = os.path.join(ROOT, "public")
+class H(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def do_GET(self):
+        if self.path.startswith("/vendor/supabase.js"):
+            self.send_response(200); self.send_header("content-type","application/javascript"); self.end_headers()
+            self.wfile.write(open(os.path.join(ROOT,"test","mock-supabase.js"),"rb").read()); return
+        if self.path.startswith("/config.js"):
+            self.send_response(200); self.send_header("content-type","application/javascript"); self.end_headers()
+            self.wfile.write(b'window.RA_CONFIG={supabaseUrl:"https://x.supabase.co",supabaseAnonKey:"k"};'); return
+        return super().do_GET()
+srv = http.server.ThreadingHTTPServer(("127.0.0.1", 8793), functools.partial(H, directory=PUB))
+threading.Thread(target=srv.serve_forever, daemon=True).start()
+errors = []; shots = []
+JPG = "/tmp/ra-test.jpg"
+if not os.path.exists(JPG):
+    from PIL import Image; Image.new("RGB", (40, 40), (200, 180, 160)).save(JPG)
+OUT = sys.argv[1] if len(sys.argv) > 1 else "/tmp/ra-family"; os.makedirs(OUT, exist_ok=True)
+with sync_playwright() as p:
+    b = p.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--no-sandbox"])
+    for role, me, lang in [("decision","annabel@x.com","en"),("decision","annabel@x.com","es-MX-SON"),("lead","ramon@x.com","es-MX-SON")]:
+        ctx = b.new_context(viewport={"width":390,"height":844}, device_scale_factor=2)
+        ctx.add_init_script(f"window.__ROLE='{role}';window.__ME='{me}';window.__LANG='{lang}';localStorage.clear();")
+        ctx.route("**/api/**", lambda r: r.fulfill(status=200, content_type="application/json", body='{"ok":true}'))
+        ctx.route("https://fonts.googleapis.com/**", lambda r: r.fulfill(status=200, content_type="text/css", body=""))
+        pg = ctx.new_page()
+        pg.on("console", lambda m, role=role: errors.append(f"{role} console: {m.text}") if m.type == "error" else None)
+        pg.on("pageerror", lambda e, role=role: errors.append(f"{role} pageerror: {e}"))
+        pg.goto("http://127.0.0.1:8793/"); pg.wait_for_function("window.RA && window.RA.S.D && window.RA.S.D.visits && window.RA.S.D.visits.length > 0", timeout=10000); pg.wait_for_timeout(600); pg.evaluate("window.RA.render()"); pg.wait_for_timeout(200)
+        en = lang == "en"; tag = f"{role}-{lang[:2]}"
+        def shot(name, full=False):
+            f = f"{OUT}/{tag}-{name}.png"; pg.screenshot(path=f, full_page=full); shots.append(f)
+        main = lambda: pg.locator("main").inner_text()
+        if role == "lead":
+            assert "Mis tareas" in main() or "My tasks" in main(), "team lost My tasks"
+            assert "Aviso" not in main(), "team sees family wording"
+            ctx.close(); continue
+        body = main()
+        yt = "Your turn" if en else "Te toca"
+        assert yt in body, "Your turn missing"
+        assert ("My tasks" if en else "Mis tareas") not in body, "My tasks still shown to family"
+        for w in (["A-1 · New LVP flooring", "Review & sign", "A-2", "Review & confirm", "I sent it", "Choose: Guest bath tile", "See options"] if en else ["Revisar y firmar", "Elige: Guest bath tile"]):
+            if w not in pg.evaluate("document.querySelector('main').textContent"): errors.append(f"{tag}: missing {w}")
+        cards = pg.locator("main > section h2").all_inner_texts()
+        assert cards[0].startswith(yt) or cards[1].startswith(yt), f"Your turn not near the top: {cards[:3]}"
+        if en:
+            assert "Heads-up" in body and "To review" not in body, "Heads-up wording: " + body[:900]
+            assert "Decision needed soon" not in body, "decision warning should be in Your turn"
+        dot = pg.locator("nav.tabs [data-tab=files] .dot")
+        assert dot.count() == 1 and int(dot.inner_text()) >= 2, "no count on Agreements tab"
+        shot("home"); shot("home-full", True)
+        if en:
+            if pg.locator("main details summary").count(): pg.locator("main details summary").first.click(); pg.wait_for_timeout(150)
+            pg.locator("main [data-act=agreement]").first.click(); pg.wait_for_timeout(300); assert pg.locator("#modal").count() == 1, "sign didn't open"; pg.click("#modal [data-x]"); pg.wait_for_timeout(200)
+            pg.locator("main [data-act=pay-sent]").first.dispatch_event("click"); pg.wait_for_timeout(300); assert pg.locator("#modal").count() == 1, "pay didn't open"; pg.click("#modal [data-x]"); pg.wait_for_timeout(200)
+            if pg.locator("#modal [data-d=y]").count(): pg.click("#modal [data-d=y]")
+            pg.locator("main [data-act=sel]").first.dispatch_event("click"); pg.wait_for_timeout(300); assert pg.locator("#modal").count() == 1, "choose didn't open"; pg.click("#modal [data-x]"); pg.wait_for_timeout(200)
+            # schedule: heads-ups live on the home only
+            pg.click("nav.tabs [data-tab=schedule]"); pg.wait_for_timeout(300)
+            assert "Heads-up" not in main() and "To review" not in main(), "warnings repeated on Schedule"
+            # agreements tab: deposit in Waiting for you, nothing twice
+            pg.click("nav.tabs [data-tab=files]"); pg.wait_for_timeout(300)
+            t = main()
+            assert t.count("A-1 · New LVP flooring") == 1 and t.count("A-2 · Crew uses the side gate") == 1, "agreement listed twice"
+            first_card = pg.locator("main > section").first.inner_text()
+            assert "Waiting for you" in first_card and "Deposit" in first_card, "deposit not in Waiting for you"
+            assert t.count("I sent it") == 1, "pay button twice"
+            shot("agreements")
+            # rooms
+            pg.click("nav.tabs [data-tab=rooms]"); pg.wait_for_timeout(300)
+            assert "1 to choose" in main(), "room doesn't flag the choice"
+            shot("rooms")
+            pg.locator("main [data-go^='room/']:has-text('Guest bath')").first.click(); pg.wait_for_timeout(300)
+            hs = pg.locator("main > section h2").all_inner_texts()
+            assert hs.index("Finish decisions") < hs.index("Updates"), f"decisions not first: {hs}"
+            shot("room")
+            # all caught up
+            pg.evaluate("""() => { const D = window.__DB; D.agreements.forEach((a) => { a.status = 'complete'; }); D.payments.forEach((p) => { p.status = 'received'; });
+              D.selections.forEach((s) => { s.chosen_option = (s.options || [{}])[0].key || 'a'; }); D.tasks.forEach((x) => { x.status = 'done'; }); D.messages.forEach((m) => { m.answered_at = new Date().toISOString(); });
+              (D.visit_responses || []).length; return window.RA.loadAll(); }""")
+            pg.wait_for_timeout(300); pg.click("nav.tabs [data-tab=project]"); pg.wait_for_timeout(300)
+            if "all caught up" not in main(): print("note: not all cleared:", [x for x in main().split("\n") if x][:12])
+        ctx.close()
+    b.close()
+srv.shutdown()
+if errors: print("\n".join(errors)); sys.exit(1)
+print(f"OK, {len(shots)} screenshots")

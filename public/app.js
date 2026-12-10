@@ -418,8 +418,9 @@
     if (S.page && S.page.type === "print-schedule") { $app.innerHTML = printSchedule(); bind(); return; }
     const tabs = isSub() ? [["project", "home"], ["schedule", "cal"], ["rooms", "grid"], ["chat", "chat"]] : [["project", "home"], ["schedule", "cal"], ["rooms", "grid"], ["chat", "chat"], ["files", isTeam() ? "brief" : "file"]];
     let officeN = 0; try { officeN = isTeam() ? officeTodo().length : 0; } catch (e) {}
+    let famN = 0, famAg = 0; try { const ft = familyTodo(); famN = ft.length; famAg = ft.filter((x) => ["agreement", "pay-sent"].includes(x.act) || x.go === "files").length; } catch (e) {}
     const unread = unreadCount();
-    setBadge(unread);
+    setBadge(unread + famN);
     let body = "";
     try {
       if (S.page && S.page.type === "visit") body = pageVisit();
@@ -450,7 +451,7 @@
         <button class="iconbtn" data-act="settings" aria-label="${esc(t("settings"))}">${ic("gear")}</button></header>
       <main>${!S.online ? `<div class="banner">${esc(t("offline"))}</div>` : ""}${body}</main>
       ${S.tab === "chat" && !S.page ? composeBar() : ""}
-      <nav class="tabs" aria-label="Tabs">${tabs.map(([k, i]) => `<button data-tab="${k}" ${S.tab === k && !S.page ? 'aria-current="page"' : ""}>${ic(i, 22, S.tab === k ? 2 : 1.8)}${esc(k === "files" && isTeam() ? officeName() : t(k))}${k === "chat" && unread ? `<span class="dot">${unread > 9 ? "9+" : unread}</span>` : ""}${k === "files" && officeN ? `<span class="dot" aria-label="${officeN} ${L() === "en" ? "waiting on you" : "te tocan"}">${officeN > 9 ? "9+" : officeN}</span>` : ""}</button>`).join("")}</nav>
+      <nav class="tabs" aria-label="Tabs">${tabs.map(([k, i]) => `<button data-tab="${k}" ${S.tab === k && !S.page ? 'aria-current="page"' : ""}>${ic(i, 22, S.tab === k ? 2 : 1.8)}${esc(k === "files" && isTeam() ? officeName() : t(k))}${k === "chat" && unread ? `<span class="dot">${unread > 9 ? "9+" : unread}</span>` : ""}${k === "files" && famAg ? `<span class="dot" aria-label="${famAg} ${L() === "en" ? "waiting on you" : "te tocan"}">${famAg}</span>` : ""}${k === "files" && officeN ? `<span class="dot" aria-label="${officeN} ${L() === "en" ? "waiting on you" : "te tocan"}">${officeN > 9 ? "9+" : officeN}</span>` : ""}</button>`).join("")}</nav>
     </div>`;
     bind();
     Object.keys(keep).forEach((id) => { const el = document.getElementById(id); if (!el) return; if (el.type === "checkbox") el.checked = keep[id]; else el.value = keep[id]; });
@@ -507,8 +508,8 @@
       <div class="small" style="margin-top:-4px">${isSub() ? (L() === "en" ? "The family and Ramon see it in the app." : "La familia y Ramon lo ven en la app.") : L() === "en" ? "The family sees it here and you get a text ready to send." : "La familia lo ve aquí y se abre un texto listo para enviar."}</div>`;
   }
   function flagsCard(limit) {
-    const fl = computeFlags(); if (!fl.length) return "";
-    return `<section class="card" style="gap:8px"><div class="rowh"><h2>${t("flags")} · ${fl.length}</h2></div>${fl.slice(0, limit || 99).map((f) => `
+    const fl = computeFlags().filter((f) => !(isFamily() && f.key.startsWith("sel:"))); if (!fl.length) return "";
+    return `<section class="card" style="gap:8px"><div class="rowh"><h2>${isFamily() ? (L() === "en" ? "Heads-up" : "Aviso") : t("flags")} · ${fl.length}</h2></div>${fl.slice(0, limit || 99).map((f) => `
       <div class="flag ${f.sev === "err" ? "" : "warn"}"><b>${f.sev === "err" ? "⚠ " : "! "}${esc(f.title)}</b><div class="muted" style="color:var(--ink)">${esc(f.body)}</div>
       ${isTeam() ? `<button class="btn small ghost" style="align-self:flex-start;min-height:36px" data-act="flag-ok" data-k="${esc(f.key)}">${t("ok_as_is")}</button>` : ""}</div>`).join("")}</section>`;
   }
@@ -534,8 +535,46 @@
     return `<section class="card" style="gap:8px"><div class="rowh"><h2>${t("progress")}</h2><b>${p}%</b></div>
       <div style="height:8px;border-radius:999px;background:var(--line2)" role="img" aria-label="${p}%"><div style="width:${Math.max(p, 2)}%;height:8px;border-radius:999px;background:var(--ok)"></div></div></section>`;
   }
+  /* --------------------------- Your turn: everything waiting on the family (or designer), in one list on their home. */
+  const isFamily = () => !isTeam() && !isSub();
+  function familyTodo() {
+    if (!isFamily()) return [];
+    const en = L() === "en", out = [], fam = canDecide();
+    const hero = nextVisit();
+    if (fam && agrReady()) (S.D.agreements || []).filter(waitingOnMe).sort((a, b) => a.number - b.number).forEach((a) => out.push({ rank: 1,
+      chip: ["c-warn", a.level === 2 ? (en ? "Sign" : "Firmar") : (en ? "Confirm" : "Confirmar")], title: `A-${a.number} · ${a.title}`,
+      sub: `${a.amount_cents ? (a.amount_cents > 0 ? "+" : "−") + fMoney(Math.abs(a.amount_cents)) + " · " : ""}${a.level === 2 ? (en ? "Needs your signature" : "Falta tu firma") : (en ? "One tap to confirm" : "Un toque para confirmar")}`,
+      act: "agreement", id: a.id, btn: a.level === 2 ? (en ? "Review & sign" : "Revisar y firmar") : (en ? "Review & confirm" : "Revisar y confirmar") }));
+    if (fam) (S.D.payments || []).filter((p) => p.status === "requested").forEach((p) => { const sch = S.D.schedule.find((x) => x.id === p.schedule_id) || {};
+      out.push({ rank: 2, chip: ["c-warn", en ? "Pay" : "Pagar"], title: `${sch.label || t("payments")} · ${fMoney(p.amount_cents)}`, sub: `${en ? "Pay" : "Pagar a"} ${S.project.branding_business || "Ramon Rodriguez"} ${en ? "by Zelle, then tap I sent it" : "por Zelle y toca Ya lo mandé"}`, act: "pay-sent", id: p.id, btn: t("i_sent_it") }); });
+    if (fam) (S.D.selections || []).filter((x) => !x.chosen_option && !x.archived_at).sort((a, b) => (a.need_by || "9").localeCompare(b.need_by || "9")).forEach((x) => { const by = x.need_by ? addDays(x.need_by, -(x.lead_days || 0)) : null;
+      out.push({ rank: by && by <= addDays(today(), 3) ? 0 : 3, chip: [by && by <= addDays(today(), 3) ? "c-err" : "c-warn", en ? "Choose" : "Elegir"], title: `${en ? "Choose" : "Elige"}: ${x.title}${x.room_id ? " · " + roomName(x.room_id) : ""}`,
+        sub: by ? `${en ? "Choose by" : "Elige antes del"} ${fDate(by)}${x.lead_days ? ` · ${x.lead_days} ${en ? "days to arrive" : "días en llegar"}` : ""}` : "", act: "sel", id: x.id, btn: en ? "See options" : "Ver opciones" }); });
+    if (fam) visitRows().filter((r) => r.cur.visit_date >= today() && r.cur.visit_date <= addDays(today(), 7) && r.v.crew_status !== "canceled" && accessState(r).state === "needed" && !(hero && hero.v.id === r.v.id))
+      .sort((a, b) => a.cur.visit_date.localeCompare(b.cur.visit_date)).forEach((r) => out.push({ rank: 2, chip: ["c-warn", en ? "Access" : "Acceso"], title: `${en ? "Confirm access" : "Confirma acceso"}: ${actLabel(r.act)}`,
+        sub: `${fDate(r.cur.visit_date)}${r.cur.arrive_from ? " · " + (en ? "arrives " : "llegan ") + fTime(r.cur.arrive_from) + (r.cur.arrive_to ? "–" + fTime(r.cur.arrive_to) : "") : ""}`, act: "confirm", id: r.v.id, ver: r.v.current_version, btn: t("confirm_access"), go2: "visit/" + r.v.id }));
+    S.D.messages.filter((m) => m.needs_answer_from === S.email && !m.answered_at).forEach((m) => out.push({ rank: 2, chip: ["c-warn", en ? "Answer" : "Contestar"], title: `${first(m.author_email)} ${en ? "asked you" : "te preguntó"}: “${msgText(m).slice(0, 70)}${msgText(m).length > 70 ? "…" : ""}”`, sub: fAgo(m.created_at), go: "chat/" + m.thread_id }));
+    if (fam && S.seesMoney && S.D.schedule.length && S.D.schedule.some((x) => !x.approved_at)) out.push({ rank: 2, chip: ["c-warn", en ? "Approve" : "Aprobar"], title: en ? "Approve the payment schedule" : "Aprueba el plan de pagos", sub: en ? "How and when payments are due" : "Cómo y cuándo se paga", go: "files" });
+    S.D.tasks.filter((x) => isMyTask(x) && x.status !== "done").forEach((x) => out.push({ rank: x.due_on && x.due_on <= today() ? 1 : 4, chip: [x.due_on && x.due_on < today() ? "c-err" : "c-mute", x.due_on && x.due_on < today() ? (en ? "Late" : "Atrasado") : (en ? "Task" : "Tarea")], title: x.title, sub: `${en ? "From" : "De"} ${first(x.created_by)}${x.due_on ? " · " + t("due") + " " + fDate(x.due_on) : ""}`, act: "task", id: x.id }));
+    return out.sort((a, b) => a.rank - b.rank);
+  }
+  function todoRow(x) {
+    const target = x.go ? `data-go="${esc(x.go)}"` : `data-act="${x.act}"${x.id ? ` data-id="${x.id}"` : ""}${x.ver != null ? ` data-ver="${x.ver}"` : ""}`;
+    const head = `<div class="rowh" style="gap:8px;align-items:flex-start"><span class="ttl" style="flex:1">${esc(x.title)}</span><span class="chip ${x.chip[0]}">${esc(x.chip[1])}</span></div>${x.sub ? `<span class="small">${esc(x.sub)}</span>` : ""}`;
+    return x.btn ? `<div class="item" style="flex-direction:column;align-items:stretch;gap:4px;cursor:default">${head}<div class="row" style="gap:8px;margin-top:4px"><button class="btn small primary" style="min-height:40px" ${target}>${esc(x.btn)}</button>${x.go2 ? `<button class="btn small ghost" style="min-height:40px" data-go="${esc(x.go2)}">${L() === "en" ? "Details" : "Detalles"}</button>` : ""}</div></div>`
+      : `<button class="item" style="flex-direction:column;align-items:stretch;gap:4px" ${target}>${head}</button>`;
+  }
+  function yourTurnCard() {
+    const en = L() === "en", todo = familyTodo(), SHOW = 4;
+    const add = canDecide() ? `<button class="btn small ghost" data-act="add-task">${t("add_task")}</button>` : "";
+    if (!todo.length) return `<section class="card"><div class="rowh"><h2>${en ? "Your turn" : "Te toca"}</h2>${add}</div><b>✓ ${en ? "You're all caught up. Nothing is waiting on you." : "Estás al día. No te toca nada."}</b></section>`;
+    return `<section class="card" style="border:2px solid var(--primary)"><div class="rowh"><h2>${en ? "Your turn" : "Te toca"} · ${todo.length}</h2>${add}</div>
+      <div class="small">${en ? "These keep the job moving. Ramon sees when they're done." : "Esto mantiene la obra avanzando. Ramon ve cuando lo completas."}</div>
+      <div class="list">${todo.slice(0, SHOW).map(todoRow).join("")}</div>${todo.length > SHOW ? `<details><summary class="small">${en ? "Show all" : "Ver todos"} (${todo.length})</summary><div class="list">${todo.slice(SHOW).map(todoRow).join("")}</div></details>` : ""}</section>`;
+  }
   function viewProject() {
     if (isSub()) return heroCard() + quickButtons() + subWorkCard() + weekMini();
+    if (isFamily()) return heroCard() + yourTurnCard() + updatesCard(null) + flagsCard(3) + weekMini() + progressCard();
     return heroCard() + quickButtons() + updatesCard(null) + flagsCard(3) + myTasksCard() + weekMini() + progressCard();
   }
 
@@ -590,7 +629,7 @@
           ${r.v.crew_status === "canceled" ? `<span class="chip c-err">✕</span>` : acc.state === "needed" ? `<span class="chip c-warn">! ${t("access")}</span>` : acc.state === "confirmed" ? `<span class="chip c-ok">✓</span>` : acc.state === "suggested" ? `<span class="chip c-warn">↻</span>` : ""}</button>`;
       }).join("")}</div></section>`).join("") : `<section class="card"><div class="empty">${t("none_scheduled")}</div></section>`;
     }
-    return toggle + nav + flagsCard(3) + content + (canDecide() ? `<button class="btn ghost" data-act="block">${t("add_unavailable")}</button>` : "") +
+    return toggle + nav + (isFamily() ? "" : flagsCard(3)) + content + (canDecide() ? `<button class="btn ghost" data-act="block">${t("add_unavailable")}</button>` : "") +
       `<button class="btn ghost" data-go="print/schedule">${L() === "en" ? "Export PDF (2-week schedule)" : "Exportar PDF (2 semanas)"}</button>`;
   }
 
@@ -650,7 +689,8 @@
     const list = S.D.rooms.map((r) => {
       const acts = S.D.activities.filter((a) => (a.room_ids || []).includes(r.id));
       const done = acts.length ? Math.round(acts.reduce((s, a) => s + (a.status === "complete" ? 100 : a.progress || 0), 0) / acts.length) : 0;
-      return `<button class="item" data-go="room/${r.id}">${roomIcon(r.type, 28)}<div class="grow"><span class="ttl">${esc(r.name)}</span><span class="small">${esc((r.work_types || []).map(workLabel).join(" · "))}</span></div><span class="chip ${done === 100 ? "c-ok" : "c-mute"}">${done}%</span></button>`;
+      const pick = isSub() ? 0 : S.D.selections.filter((x) => x.room_id === r.id && !x.chosen_option && !x.archived_at).length;
+      return `<button class="item" data-go="room/${r.id}">${roomIcon(r.type, 28)}<div class="grow"><span class="ttl">${esc(r.name)}${pick ? ` <span class="chip c-warn">! ${pick} ${L() === "en" ? "to choose" : (pick === 1 ? "por elegir" : "por elegir")}</span>` : ""}</span><span class="small">${esc((r.work_types || []).map(workLabel).join(" · "))}</span></div><span class="chip ${done === 100 ? "c-ok" : "c-mute"}">${done}%</span></button>`;
     }).join("");
     return `<div class="rowh"><h2 style="font-size:17px">${t("rooms")}</h2>${canDecide() ? `<button class="btn small primary" data-act="add-room">+ ${t("add_room")}</button>` : ""}</div>
       <section class="card"><div class="list">${list || `<div class="empty">${L() === "en" ? "No rooms yet." : "Todavía no hay cuartos."}</div>`}</div></section>${punchCard()}`;
@@ -873,15 +913,17 @@
   }
   function pageRoom() {
     const r = S.D.rooms.find((x) => x.id === S.page.id); if (!r) return "";
+    const needPick = !isSub() && S.D.selections.some((x) => x.room_id === r.id && !x.chosen_option && !x.archived_at);
     const acts = S.D.activities.filter((a) => (a.room_ids || []).includes(r.id));
     const photos = S.D.attachments.filter((a) => (a.parent_kind === "room" && a.parent_id === r.id) && (a.kind === "photo" || a.kind === "video"));
     const flags = [r.daily_use && t("used_daily"), r.must_empty && t("must_empty"), r.only_bathroom && t("only_bath"), r.sleepers && t("sleepers")].filter(Boolean);
     return `<section class="card"><div class="rowh" style="align-items:center">${roomIcon(r.type, 34)}<div class="grow" style="flex:1;margin-left:10px"><h2 style="font-size:18px">${esc(r.name)}</h2><span class="small">${esc((r.work_types || []).map(workLabel).join(" · "))}</span></div>${canDecide() ? `<button class="btn small ghost" data-act="edit-room" data-id="${r.id}">${L() === "en" ? "Edit" : "Editar"}</button>` : ""}</div>
       ${flags.length ? `<div class="chips">${flags.map((f) => `<span class="chip c-mute">${esc(f)}</span>`).join("")}</div>` : ""}</section>
+      ${needPick ? selectionsCard(r.id) : ""}
       ${isSub() ? "" : updatesCard(r)}
       ${isSub() ? "" : roomItemsCard(r)}
       <section class="card"><h2>${L() === "en" ? "Scheduled work" : "Trabajo agendado"}</h2><div class="list">${acts.map((a) => `<button class="item" data-act="activity" data-id="${a.id}"><div class="grow"><span class="ttl">${esc(a.title)}</span><span class="small">${esc(fDate(a.start_date))} – ${esc(fDate(a.end_date))}</span>${scopeText(a) ? `<span class="small" style="color:var(--ink)">${esc(scopeText(a))}</span>` : ""}</div><span class="chip ${statusChip(a.status)}">${esc(t(a.status))}</span></button>`).join("") || `<div class="empty">—</div>`}</div></section>
-      ${selectionsCard(r.id)}
+      ${needPick ? "" : selectionsCard(r.id)}
       <section class="card"><div class="rowh"><h2>${L() === "en" ? "Photos" : "Fotos"}</h2><button class="btn small ghost" data-act="room-photo" data-id="${r.id}">+ ${t("photo")}</button></div>
         ${thumbs(photos, r.name)}
         <div class="small">${L() === "en" ? "Adding a photo never marks work complete." : "Subir una foto no marca el trabajo como terminado."}</div></section>
@@ -1792,13 +1834,14 @@
     if (!agrReady()) return "";
     const en = L() === "en", list = (S.D.agreements || []).filter((a) => a.status !== "draft" || isTeam()).slice().sort((x, y) => y.number - x.number);
     const wait = list.filter(waitingOnMe), f = S.agrFilter || "all";
-    const shown = list.filter((a) => a.status !== "draft" && (f === "all" || (f === "signed" && a.level === 2) || (f === "confirmed" && a.level === 1)));
+    const payDue = canDecide() && !isTeam() ? (S.D.payments || []).filter((p) => p.status === "requested") : [];
+    const shown = list.filter((a) => a.status !== "draft" && !wait.includes(a) && (f === "all" || (f === "signed" && a.level === 2) || (f === "confirmed" && a.level === 1)));
     const drafts = isTeam() ? list.filter((a) => a.status === "draft") : [];
     const item = (a) => `<button class="item" data-act="agreement" data-id="${a.id}"><div class="grow"><span class="ttl">A-${a.number} · ${esc(a.title)}</span><span class="small">${a.amount_cents ? (a.amount_cents > 0 ? "+" : "−") + fMoney(Math.abs(a.amount_cents)) + " · " : ""}${esc(fDate((a.completed_at || a.sent_at || a.created_at).slice(0, 10)))}</span></div>${agrChip(a)}</button>`;
-    return `${wait.length ? `<section class="card" style="border:2px solid var(--primary)"><div class="rowh"><h2>${en ? "Waiting for you" : "Pendiente"}</h2><span class="chip c-warn">${wait.length}</span></div><div class="list">${wait.map(item).join("")}</div></section>` : ""}
+    return `${wait.length || payDue.length ? `<section class="card" style="border:2px solid var(--primary)"><div class="rowh"><h2>${en ? "Waiting for you" : "Pendiente"}</h2><span class="chip c-warn">${wait.length + payDue.length}</span></div>${wait.length ? `<div class="list">${wait.map(item).join("")}</div>` : ""}${payDue.map((p) => paymentCard(p)).join("")}</section>` : ""}
       ${isTeam() ? `<div class="chips">${["final_signoff", "plan_approval", "other"].map((k) => `<button class="pill" data-act="agr-new" data-k="${k}">+ ${esc(AGR_TEMPLATES[k][en ? 0 : 1])}</button>`).join("")}</div>` : ""}
       ${drafts.length ? `<section class="card"><h2>${en ? "Not sent yet" : "Sin mandar"}</h2><div class="list">${drafts.map((a) => item(a).replace('data-act="agreement"', 'data-act="agreement-send"')).join("")}</div></section>` : ""}
-      ${list.length ? `<section class="card"><div class="rowh"><h2>${en ? "Agreements" : "Acuerdos"}</h2></div><div class="chips">${[["all", "All", "Todos"], ["signed", "Signed", "Firmados"], ["confirmed", "Confirmed", "Confirmados"]].map(([k, e2, s2]) => `<button class="pill" data-act="agr-filter" data-k="${k}" aria-pressed="${f === k}">${en ? e2 : s2}</button>`).join("")}</div><div class="list">${shown.map(item).join("") || `<span class="muted">${en ? "None yet." : "Ninguno."}</span>`}</div>
+      ${list.length ? `<section class="card"><div class="rowh"><h2>${en ? "Agreements" : "Acuerdos"}</h2></div><div class="chips">${[["all", "All", "Todos"], ["signed", "Signed", "Firmados"], ["confirmed", "Confirmed", "Confirmados"]].map(([k, e2, s2]) => `<button class="pill" data-act="agr-filter" data-k="${k}" aria-pressed="${f === k}">${en ? e2 : s2}</button>`).join("")}</div><div class="list">${shown.map(item).join("") || `<span class="muted">${wait.length ? (en ? "Nothing else yet. The ones waiting for you are above." : "Nada más por ahora. Los que te tocan están arriba.") : (en ? "None yet." : "Ninguno.")}</span>`}</div>
         <details class="small"><summary>${en ? "What do Signed and Confirmed mean?" : "¿Qué significa Firmado y Confirmado?"}</summary><div style="margin-top:6px;color:var(--ink)">${en ? "<b>Signed</b>: changes the price, the schedule or the work in the contract. Both sides sign, as California requires.<br><b>Confirmed</b>: something agreed that doesn't change the contract, saved so nobody has to remember it.<br>Plans, permits and receipts are saved in Documents below." : "<b>Firmado</b>: cambia precio, días o trabajo. Firman los dos.<br><b>Confirmado</b>: algo acordado que no cambia el contrato."}</div></details></section>` : ""}`;
   }
 
@@ -1850,7 +1893,8 @@
           const s2 = await sb.rpc("send_agreement", { p_id: r.data.id, p_name: S.myName || S.email, p_signature: null, p_device: navigator.userAgent.slice(0, 180) });
           if (s2.error || !(s2.data || {}).ok) throw s2.error || new Error(t("not_saved"));
           const th = m0 ? S.D.threads.find((x) => x.id === m0.thread_id) : await threadFor("general");
-          if (th) await sb.from("messages").insert({ project_id: S.project.id, thread_id: th.id, kind: "text", body: (en ? "Agreement to confirm: " : "Acuerdo para confirmar: ") + val(m, "gT"), lang: L(), meta: { agreement_id: r.data.id }, client_id: uid() });
+          if (th) { const nm = await sb.from("messages").insert({ project_id: S.project.id, thread_id: th.id, kind: "text", body: (en ? "Agreement to confirm: " : "Acuerdo para confirmar: ") + val(m, "gT"), lang: L(), meta: { agreement_id: r.data.id }, client_id: uid() }).select("id").single();
+            if (nm.data) await translateNow({ message_id: nm.data.id }); }
           notify("agreement_sent", r.data.id);
         });
       };
@@ -2009,7 +2053,7 @@
       const approvedAll = approvedChanges + chosenExtras;
       const paid = S.D.payments.filter((p) => p.status === "received").reduce((s, p) => s + Number(p.received_amount_cents || 0), 0);
       const remaining = total + approvedAll - paid;
-      const pending = S.D.payments.filter((p) => p.status !== "received");
+      const pending = S.D.payments.filter((p) => p.status !== "received" && !(agrReady() && canDecide() && !isTeam() && p.status === "requested"));
       const sch = S.D.schedule;
       const unapproved = sch.length && sch.some((x) => !x.approved_at);
       money = `<section class="hero">${HOUSE_ART}<div class="lbl">${t("remaining")}</div><div class="big" style="font-size:28px">${fMoney(remaining)}</div>
@@ -2027,7 +2071,7 @@
   }
   function filesDocs() {
     const docs = S.D.documents.map((d) => `<a class="item" href="${fileUrl(d.attachment_id)}" target="_blank" rel="noopener" style="text-decoration:none;color:inherit">${ic("file", 22)}<div class="grow"><span class="ttl">${esc(d.title)}</span><span class="small">${esc(d.kind)}${!d.published ? " · " + t("private_team") : ""}</span></div></a>`).join("");
-    return `<section class="card"><div class="rowh"><h2>${t("documents")}</h2>${isTeam() ? `<button class="btn small ghost" data-act="add-doc">${t("upload_doc")}</button>` : ""}</div><div class="list">${docs || `<div class="empty">—</div>`}</div></section>`;
+    return `<section class="card"><div class="rowh"><h2>${t("documents")}</h2>${isTeam() ? `<button class="btn small ghost" data-act="add-doc">${t("upload_doc")}</button>` : ""}</div><div class="list">${docs || `<div class="empty">${L() === "en" ? "Your contract, plans and signed agreement PDFs will show up here." : "Aquí van a aparecer el contrato, los planos y los PDFs de acuerdos firmados."}</div>`}</div></section>`;
   }
   function paymentCard(p) {
     const sch = S.D.schedule.find((x) => x.id === p.schedule_id) || {};
@@ -2231,7 +2275,7 @@
     return ids;
   }
   const photosOf = (kind, id) => S.D.attachments.filter((a) => a.parent_kind === kind && a.parent_id === id && (a.kind === "photo" || a.kind === "video"));
-  const thumbs = (list, alt) => `<div class="thumbs">${list.map((p) => p.kind === "video" ? `<video src="${fileUrl(p.id)}#t=0.1" controls preload="metadata" playsinline></video>` : `<img src="${fileUrl(p.id)}" alt="${esc(p.caption || alt || "")}" loading="lazy" data-act="view-photo" data-id="${p.id}">`).join("") || `<div class="empty">—</div>`}</div>`;
+  const thumbs = (list, alt) => `<div class="thumbs">${list.map((p) => p.kind === "video" ? `<video src="${fileUrl(p.id)}#t=0.1" controls preload="metadata" playsinline></video>` : `<img src="${fileUrl(p.id)}" alt="${esc(p.caption || alt || "")}" loading="lazy" data-act="view-photo" data-id="${p.id}">`).join("") || `<div class="empty">${L() === "en" ? "No photos yet." : "Todavía no hay fotos."}</div>`}</div>`;
   const photoCard = (kind, id, title) => `<section class="card"><div class="rowh"><h2>${esc(title || (L() === "en" ? "Photos" : "Fotos"))}</h2>${S.role !== "viewer" ? `<button class="btn small ghost" data-act="add-photo" data-pk="${kind}" data-id="${id}">+ ${t("photo")}</button>` : ""}</div>${thumbs(photosOf(kind, id))}</section>`;
   function bindPills(m) { m.querySelectorAll("[data-room],[data-work]").forEach((b) => (b.onclick = () => { b.setAttribute("aria-pressed", b.getAttribute("aria-pressed") !== "true"); modalDirty = true; })); }
 
