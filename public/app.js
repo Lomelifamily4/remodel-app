@@ -2042,7 +2042,61 @@
   }
   function viewFiles() {
     if (isTeam()) return viewOffice();
+    if (isFamily()) return familyFiles();
     return agreementsSection() + filesPayments() + filesDocs();
+  }
+  /* --------------------------- Family Agreements tab: their project record */
+  function familyHero(total, extras, paid, remaining) {
+    const en = L() === "en", ags = (S.D.agreements || []).filter((a) => a.status !== "draft");
+    const done = ags.filter((a) => a.status === "complete").length, chosen = (S.D.selections || []).filter((x) => x.chosen_option).length;
+    const stats = `<div class="grid2" style="grid-template-columns:repeat(3,minmax(0,1fr));font-size:12px;color:#DCE7EE">
+      <div>${en ? "Agreements" : "Acuerdos"}<br><b style="color:#fff;font-size:14px">${done}${ags.length > done ? ` <span style="font-weight:500;font-size:12px">+${ags.length - done} ${en ? "open" : "abiertos"}</span>` : ""}</b></div>
+      <div>${en ? "Choices made" : "Elecciones"}<br><b style="color:#fff;font-size:14px">${chosen}</b></div>
+      <div>${en ? "Documents" : "Documentos"}<br><b style="color:#fff;font-size:14px">${S.D.documents.length}</b></div></div>`;
+    if (!total) return `<section class="hero">${HOUSE_ART}<div class="lbl">${en ? "Your project record" : "El registro de tu proyecto"}</div>
+      <div class="big" style="font-size:22px;line-height:1.25;max-width:72%">${en ? "Everything you and Ramon agree on, in one place" : "Todo lo que acuerdas con Ramon, en un solo lugar"}</div>
+      <div style="font-size:13px;color:#DCE7EE;line-height:1.45">${en ? "Agreements, payments and documents are saved with names and times, so nobody has to remember who said what." : "Los acuerdos, pagos y documentos se guardan con nombres y horas, para que nadie tenga que acordarse de quién dijo qué."}</div>${stats}</section>`;
+    const all = total + extras, pct = all ? Math.min(100, Math.round((paid / all) * 100)) : 0;
+    const next = S.D.schedule.slice().sort((a, b) => a.n - b.n).find((x) => !S.D.payments.some((p) => p.schedule_id === x.id && p.status === "received"));
+    return `<section class="hero">${HOUSE_ART}<div class="lbl">${en ? "Your project" : "Tu proyecto"}</div>
+      <div class="big" style="font-size:28px">${fMoney(all)}</div>
+      <div style="height:10px;border-radius:5px;background:rgba(255,255,255,.18);overflow:hidden" role="img" aria-label="${pct}% ${en ? "paid" : "pagado"}"><div style="height:100%;width:${pct}%;background:#fff"></div></div>
+      <div style="font-size:13px;color:#DCE7EE">${fMoney(paid)} ${en ? "paid" : "pagado"} · <b style="color:#fff">${fMoney(remaining)} ${en ? "left" : "por pagar"}</b></div>
+      <div class="grid2" style="grid-template-columns:repeat(3,minmax(0,1fr));font-size:12px;color:#DCE7EE"><div>${t("contract")}<br><b style="color:#fff;font-size:14px">${fMoney(total)}</b></div><div>${t("changes")}<br><b style="color:#fff;font-size:14px">+${fMoney(extras)}</b></div><div>${t("paid")}<br><b style="color:#fff;font-size:14px">${fMoney(paid)}</b></div></div>
+      ${next ? `<div style="font-size:13px;color:#fff;border-top:1px solid rgba(255,255,255,.2);padding-top:8px">${en ? "Next payment" : "Siguiente pago"}: <b>${esc(next.label)} · ${fMoney(next.amount_cents)}</b>${next.trigger_note ? ` <span style="color:#DCE7EE">· ${esc(next.trigger_note)}</span>` : ""}</div>` : ""}</section>`;
+  }
+  // What happened, newest first: agreements sent and finished, payments, choices and documents.
+  function familyActivity() {
+    const en = L() === "en", ev = [];
+    (S.D.agreements || []).filter((a) => a.status !== "draft").forEach((a) => {
+      if (a.sent_at) { const who = a.created_by ? first(a.created_by) : (S.project.branding_business || "Ramon").split(" ")[0]; ev.push([a.sent_at, "📝", `${who} ${en ? "sent" : "mandó"} A-${a.number} · ${a.title}`, "agreement", a.id]); }
+      if (a.completed_at) ev.push([a.completed_at, "✓", `A-${a.number} ${a.level === 2 ? (en ? "signed by everyone" : "firmado por todos") : (en ? "confirmed" : "confirmado")}`, "agreement", a.id]); });
+    (S.D.payments || []).forEach((p) => { const sch = S.D.schedule.find((x) => x.id === p.schedule_id) || {}, lb = sch.label || t("payments");
+      if (p.requested_at) ev.push([p.requested_at, "💵", `${lb} ${en ? "requested" : "solicitado"} · ${fMoney(p.amount_cents)}`]);
+      if (p.sent_at) ev.push([p.sent_at, "↗", `${p.sent_by ? first(p.sent_by) + " " + (en ? "sent" : "mandó") : (en ? "Sent" : "Se mandó")} ${fMoney(p.sent_amount_cents)} · ${lb}`]);
+      if (p.received_at) ev.push([p.received_at, "✓", `${en ? "Ramon received" : "Ramon recibió"} ${fMoney(p.received_amount_cents)} · ${lb}`]); });
+    (S.D.approvals || []).forEach((a) => ev.push([a.created_at, a.decision === "approved" ? "✓" : "✕", `${first(a.email)}: ${a.summary || ""}`]));
+    S.D.documents.forEach((d) => ev.push([d.created_at, "📄", `${en ? "Added" : "Se agregó"}: ${d.title}`]));
+    return ev.filter((e) => e[0]).sort((a, b) => String(b[0]).localeCompare(String(a[0])));
+  }
+  function familyFiles() {
+    const en = L() === "en", hasAg = agrReady() && (S.D.agreements || []).some((a) => a.status !== "draft");
+    const waiting = agrReady() && ((S.D.agreements || []).some(waitingOnMe) || (canDecide() && (S.D.payments || []).some((p) => p.status === "requested")));
+    const calm = !waiting ? `<section class="card" style="flex-direction:row;align-items:center;gap:10px"><span class="chip c-ok">✓</span><b>${en ? "Nothing to sign or pay right now." : "No hay nada que firmar ni pagar ahorita."}</b></section>` : "";
+    const how = !hasAg && agrReady() ? `<section class="card"><h2>${en ? "How agreements work" : "Cómo funcionan los acuerdos"}</h2>
+      <div class="list">
+        <div class="item" style="cursor:default"><span class="chip c-warn">1</span><div class="grow"><span class="ttl">${en ? "Ramon sends it" : "Ramon lo manda"}</span><span class="small">${en ? "A change, a finish upgrade or anything worth writing down. You'll see it here and under Your turn." : "Un cambio, un acabado extra o algo que vale la pena dejar por escrito. Lo vas a ver aquí y en Te toca."}</span></div></div>
+        <div class="item" style="cursor:default"><span class="chip c-warn">2</span><div class="grow"><span class="ttl">${en ? "You review it" : "Lo revisas"}</span><span class="small">${en ? "What's included, what's not, the price and the effect on the schedule." : "Qué incluye, qué no, el precio y cómo cambia la agenda."}</span></div></div>
+        <div class="item" style="cursor:default"><span class="chip c-warn">3</span><div class="grow"><span class="ttl">${en ? "You sign or confirm" : "Firmas o confirmas"}</span><span class="small">${en ? "Price, schedule or contract changes get signatures. Smaller things are one tap. A PDF copy is saved for both of you." : "Los cambios de precio, agenda o contrato se firman. Lo demás es un toque. Se guarda un PDF para los dos."}</span></div></div>
+      </div></section>` : "";
+    const ev = familyActivity();
+    const act = ev.length ? `<section class="card"><h2>${en ? "Recent activity" : "Actividad reciente"}</h2><div class="list">${ev.slice(0, 6).map((e) => `<${e[3] ? `button data-act="${e[3]}" data-id="${e[4]}"` : `div style="cursor:default"`} class="item"><span aria-hidden="true" style="width:24px;text-align:center">${e[1]}</span><div class="grow"><span class="ttl" style="font-weight:600">${esc(e[2])}</span><span class="small">${esc(fAgo(e[0]))}</span></div></${e[3] ? "button" : "div"}>`).join("")}</div>
+      ${ev.length > 6 ? `<details><summary class="small">${en ? "Show all" : "Ver todo"} (${ev.length})</summary><div class="list">${ev.slice(6).map((e) => `<div class="item" style="cursor:default"><span aria-hidden="true" style="width:24px;text-align:center">${e[1]}</span><div class="grow"><span class="ttl" style="font-weight:600">${esc(e[2])}</span><span class="small">${esc(fAgo(e[0]))}</span></div></div>`).join("")}</div></details>` : ""}</section>` : "";
+    const pay = filesPayments();
+    // hero first, then anything waiting, then how it works / the list, then money details, history and documents
+    const heroEnd = pay.indexOf("</section>") + "</section>".length;
+    const hero = S.seesMoney ? pay.slice(0, heroEnd) : "", rest = S.seesMoney ? pay.slice(heroEnd) : "";
+    return hero + agreementsSection() + calm + how + rest + act + filesDocs();
   }
   function filesPayments() {
     let money = "";
@@ -2056,13 +2110,13 @@
       const pending = S.D.payments.filter((p) => p.status !== "received" && !(agrReady() && canDecide() && !isTeam() && p.status === "requested"));
       const sch = S.D.schedule;
       const unapproved = sch.length && sch.some((x) => !x.approved_at);
-      money = `<section class="hero">${HOUSE_ART}<div class="lbl">${t("remaining")}</div><div class="big" style="font-size:28px">${fMoney(remaining)}</div>
-        <div class="grid2" style="grid-template-columns:repeat(3,minmax(0,1fr));font-size:12px;color:#DCE7EE"><div>${t("contract")}<br><b style="color:#fff;font-size:14px">${fMoney(total)}</b></div><div>${t("changes")}<br><b style="color:#fff;font-size:14px">+${fMoney(approvedAll)}</b></div><div>${t("paid")}<br><b style="color:#fff;font-size:14px">${fMoney(paid)}</b></div></div></section>
+      money = (isFamily() ? familyHero(total, approvedAll, paid, remaining) : `<section class="hero">${HOUSE_ART}<div class="lbl">${t("remaining")}</div><div class="big" style="font-size:28px">${fMoney(remaining)}</div>
+        <div class="grid2" style="grid-template-columns:repeat(3,minmax(0,1fr));font-size:12px;color:#DCE7EE"><div>${t("contract")}<br><b style="color:#fff;font-size:14px">${fMoney(total)}</b></div><div>${t("changes")}<br><b style="color:#fff;font-size:14px">+${fMoney(approvedAll)}</b></div><div>${t("paid")}<br><b style="color:#fff;font-size:14px">${fMoney(paid)}</b></div></div></section>`) + `
         ${pending.map((p) => paymentCard(p)).join("")}
         <section class="card"><div class="rowh"><h2>${t("schedule_payments")}</h2>${isTeam() ? `<button class="btn small ghost" data-act="money-setup">${L() === "en" ? "Set up" : "Configurar"}</button>` : ""}</div>
           <div class="list">${sch.map((x) => { const pay = S.D.payments.filter((p) => p.schedule_id === x.id).slice(-1)[0];
             const st = !pay ? (isTeam() && x.approved_at ? `<button class="btn small primary" data-act="request-pay" data-id="${x.id}">${t("request_payment")}</button>` : `<span class="chip c-mute">${t("upcoming")}</span>`) : pay.status === "received" ? `<span class="chip c-ok">✓ ${t("reconciled")}</span>` : pay.status === "mismatch" ? `<span class="chip c-err">${t("mismatch")}</span>` : `<span class="chip c-warn">${t(pay.status)}</span>`;
-            return `<div class="item"><div class="grow"><span class="ttl">${x.n}. ${esc(x.label)}</span><span class="small">${fMoney(x.amount_cents)}${x.trigger_note ? " · " + esc(x.trigger_note) : ""}${pay && pay.sent_by ? " · " + t("sent") + ": " + esc(first(pay.sent_by)) : ""}${pay && pay.received_by ? " · " + t("received") + ": " + esc(first(pay.received_by)) : ""}</span></div>${st}</div>`; }).join("") || `<div class="empty">—</div>`}</div>
+            return `<div class="item"><div class="grow"><span class="ttl">${x.n}. ${esc(x.label)}</span><span class="small">${fMoney(x.amount_cents)}${x.trigger_note ? " · " + esc(x.trigger_note) : ""}${pay && pay.sent_by ? " · " + t("sent") + ": " + esc(first(pay.sent_by)) : ""}${pay && pay.received_by ? " · " + t("received") + ": " + esc(first(pay.received_by)) : ""}</span></div>${st}</div>`; }).join("") || `<div class="empty">${L() === "en" ? (isTeam() ? "No payment plan yet. Tap Set up." : "Ramon hasn't set up the payment plan yet. You'll see each payment and approve the plan here before anything is due.") : (isTeam() ? "Aún no hay plan de pagos." : "Ramon todavía no arma el plan de pagos. Aquí vas a ver cada pago y aprobar el plan antes de que se deba algo.")}</div>`}</div>
           ${unapproved && canDecide() && !isTeam() ? `<button class="btn primary" data-act="approve-schedule">${t("approve_schedule")}</button><div class="small">${t("decision_note")}</div>` : unapproved ? `<div class="small">${L() === "en" ? "Waiting for the family to approve the schedule." : "Esperando que la familia apruebe el plan."}</div>` : ""}</section>`;
       const aps = S.D.approvals;
       if (aps.length) money += `<section class="card"><h2>${t("approvals")}</h2><div class="list">${aps.slice().reverse().map((a) => `<div class="item"><div class="grow"><span class="ttl">${esc(a.summary)}</span><span class="small">${a.decision === "approved" ? "✓" : "✕"} ${esc(nameOf(a.email))} · ${esc(fAgo(a.created_at))} · v${a.version ?? ""} · #${esc((a.hash || "").slice(0, 8))}</span></div></div>`).join("")}</div></section>`;

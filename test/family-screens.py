@@ -65,11 +65,24 @@ with sync_playwright() as p:
             # agreements tab: deposit in Waiting for you, nothing twice
             pg.click("nav.tabs [data-tab=files]"); pg.wait_for_timeout(300)
             t = main()
-            assert t.count("A-1 · New LVP flooring") == 1 and t.count("A-2 · Crew uses the side gate") == 1, "agreement listed twice"
-            first_card = pg.locator("main > section").first.inner_text()
+            lines = [x.strip() for x in t.split("\n")]
+            assert lines.count("A-1 · New LVP flooring") == 1 and lines.count("A-2 · Crew uses the side gate") == 1, "agreement listed twice"
+            first_card = pg.locator("main > section:has-text('Waiting for you')").first.inner_text()
             assert "Waiting for you" in first_card and "Deposit" in first_card, "deposit not in Waiting for you"
             assert t.count("I sent it") == 1, "pay button twice"
-            shot("agreements")
+            for w in ["Your project", "paid", "left", "Recent activity"]:
+                assert w in t, f"agreements tab missing {w}"
+            assert "REMAINING BALANCE" not in t.upper() or "Your project" in t, "old hero"
+            shot("agreements"); shot("agreements-full", True)
+            # brand-new project: no contract, no plan, no agreements yet
+            pg.evaluate("""() => { const D = window.__DB; D.contract = []; D.payment_schedule = []; D.payments = []; D.agreements = []; D.documents = []; D.approvals = []; return window.RA.loadAll(); }""")
+            pg.wait_for_timeout(400); pg.evaluate("window.RA.S.D.contract = null; window.RA.render()"); pg.wait_for_timeout(200)
+            t2 = main()
+            for w in ["Your project record", "How agreements work", "Nothing to sign or pay right now", "hasn't set up the payment plan"]:
+                assert w in t2, f"empty state missing {w}: {t2[-700:]}"
+            assert "$0" not in t2, "still shows $0"
+            shot("agreements-new-project"); shot("agreements-new-project-full", True)
+            pg.goto("http://127.0.0.1:8793/"); pg.wait_for_function("window.RA && window.RA.S.D && window.RA.S.D.visits && window.RA.S.D.visits.length > 0", timeout=10000); pg.wait_for_timeout(500)
             # rooms
             pg.click("nav.tabs [data-tab=rooms]"); pg.wait_for_timeout(300)
             assert "1 to choose" in main(), "room doesn't flag the choice"
