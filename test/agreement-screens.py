@@ -86,7 +86,7 @@ with sync_playwright() as p:
         if role == "decision":
             pg.goto("http://127.0.0.1:8796/#files"); pg.wait_for_timeout(500); shot("3-family-tab")
             t = pg.inner_text("body")
-            if "Waiting for you" not in t or "Agreements" not in pg.inner_text("nav.tabs"): errors.append("decision: Agreements tab / waiting list missing")
+            if "Waiting for you" not in t or "Binder" not in pg.inner_text("nav.tabs"): errors.append("decision: Agreements tab / waiting list missing")
             pg.click("main [data-act=agreement][data-id=ag1]"); pg.wait_for_timeout(300); shot("4-review")
             t = pg.inner_text("#modal")
             for must in ["Underlayment", "Moving furniture", "$33,900", "Ramon Rodriguez"]:

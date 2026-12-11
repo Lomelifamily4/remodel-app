@@ -192,3 +192,5 @@ table.pt td{border-bottom:1px solid var(--line2);padding:7px 6px 7px 0;vertical-
 .otile.primary{background:var(--primary);border-color:var(--primary);color:#fff}
 .otile.primary span{color:#DCE7EE}
 .otile:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.otile.small{min-height:84px;padding:12px;gap:4px}
+.otile.small b{font-size:15px}

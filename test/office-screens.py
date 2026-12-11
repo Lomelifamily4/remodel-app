@@ -44,11 +44,11 @@ with sync_playwright() as p:
             assert tab.count() == 0, "sub has a 5th tab"; ctx.close(); continue
         label = tab.inner_text()
         if role == "decision":
-            assert "Agreements" in label, label
+            assert "Binder" in label, label
             tab.click(); pg.wait_for_timeout(300)
-            assert pg.locator(".otiles").count() == 0, "family sees the Office"
+            assert pg.locator(".otile[data-act=add-cost]").count() == 0, "family sees the Office"
             body = pg.locator("main").inner_text()
-            for w in ["Job money", "Waiting on you", "Projected", "Receipt", "Job costs"]:
+            for w in ["Job money", "Waiting on you", "Projected", "+ Receipt", "Job costs", "Crew hours"]:
                 assert w not in body, f"family sees {w}"
             assert "Agreements" in body and "Documents" in body, "family's agreements/docs missing"
             shot("agreements-tab"); ctx.close(); continue

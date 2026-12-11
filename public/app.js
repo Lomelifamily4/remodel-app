@@ -58,6 +58,10 @@
   const roomsText = (ids) => (ids || []).map(roomName).filter(Boolean).join(", ");
   function toast(msg) { const el = document.getElementById("toast"); el.textContent = msg; el.classList.add("on"); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove("on"), 2600); }
   const ICON = {
+    binder: '<path d="M6 3h12a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H6z"/><path d="M9 3v18"/><path d="M12 8h4M12 12h4"/>',
+    clip: '<path d="M20 12l-8 8a5 5 0 0 1-7-7l8-8a3.5 3.5 0 0 1 5 5l-8 8a2 2 0 0 1-3-3l7-7"/>',
+    ask: '<path d="M4 5h16v11H9l-5 4z"/><path d="M10 9a2 2 0 1 1 2 2v1"/><path d="M12 14h.01"/>',
+    pencil: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13 7l4 4"/>',
     brief: '<path d="M4 8h16v11H4z"/><path d="M9 8V5h6v3"/><path d="M4 13h16"/>',
     clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
     cart: '<path d="M3 4h2l2.5 11h11L21 7H6.5"/><circle cx="9" cy="19" r="1.5"/><circle cx="17" cy="19" r="1.5"/>',
@@ -416,7 +420,7 @@
   function render() {
     if (!S.project) return;
     if (S.page && S.page.type === "print-schedule") { $app.innerHTML = printSchedule(); bind(); return; }
-    const tabs = isSub() ? [["project", "home"], ["schedule", "cal"], ["rooms", "grid"], ["chat", "chat"]] : [["project", "home"], ["schedule", "cal"], ["rooms", "grid"], ["chat", "chat"], ["files", isTeam() ? "brief" : "file"]];
+    const tabs = isSub() ? [["project", "home"], ["schedule", "cal"], ["rooms", "grid"], ["chat", "chat"]] : [["project", "home"], ["schedule", "cal"], ["rooms", "grid"], ["chat", "chat"], ["files", isTeam() ? "brief" : "binder"]];
     let officeN = 0; try { officeN = isTeam() ? officeTodo().length : 0; } catch (e) {}
     let famN = 0, famAg = 0; try { const ft = familyTodo(); famN = ft.length; famAg = ft.filter((x) => ["agreement", "pay-sent"].includes(x.act) || x.go === "files").length; } catch (e) {}
     const unread = unreadCount();
@@ -976,7 +980,7 @@
       const me = m.author_email === S.email;
       if (m.kind === "system") return `<div class="msg sys">${esc(msgText(m))}</div>`;
       const atts = (m.attachment_ids || []).map((id) => S.D.attachments.find((a) => a.id === id) || { id, kind: "photo" });
-      const media = atts.map((a) => a.kind === "voice" ? `<audio controls preload="none" src="${fileUrl(a.id)}" style="width:220px"></audio>` : a.kind === "video" ? `<video controls preload="metadata" playsinline src="${fileUrl(a.id)}" style="max-width:100%;border-radius:10px"></video>` : `<img src="${fileUrl(a.id)}" alt="${esc(a.caption || t("photo"))}" loading="lazy" data-act="view-photo" data-id="${a.id}">`).join("");
+      const media = atts.map((a) => a.kind === "pdf" ? `<a class="btn small ghost" href="${fileUrl(a.id)}" target="_blank" rel="noopener" style="align-self:flex-start">${ic("file", 18, 2)} ${esc(a.caption || a.name || "PDF")}</a>` : a.kind === "voice" ? `<audio controls preload="none" src="${fileUrl(a.id)}" style="width:220px"></audio>` : a.kind === "video" ? `<video controls preload="metadata" playsinline src="${fileUrl(a.id)}" style="max-width:100%;border-radius:10px"></video>` : `<img src="${fileUrl(a.id)}" alt="${esc(a.caption || t("photo"))}" loading="lazy" data-act="view-photo" data-id="${a.id}">`).join("");
       const translated = !me && (m.lang || "en") !== L() && (m.translations || {})[L()];
       const flagged = ((m.translations || {}).flagged || []);
       let txt = esc(msgText(m));
@@ -1034,7 +1038,7 @@
       ? `<div class="react-nudge">👍 ${en ? "from" : "de"} ${esc(thumbs.map((r) => first(r.email)).join(", "))} ${en ? "is only a reaction, not an agreement." : "es solo una reacción, no un acuerdo."} <a href="#" data-act="to-agree" data-id="${m.id}">${en ? "Make it an agreement" : "Hacerlo acuerdo"}</a></div>` : "";
     return `<div class="reacts">${chips}<button class="react add" data-act="react-pick" data-id="${m.id}" aria-label="${en ? "React" : "Reaccionar"}" aria-expanded="false">${ic("smile", 16, 2)}<span>+</span></button></div>
       <div class="react-pick" id="rp-${m.id}" hidden><div class="row">${REACTS.map((e) => `<button class="react big${rs.some((r) => r.emoji === e && r.email === S.email) ? " mine" : ""}" data-act="react" data-id="${m.id}" data-e="${e}">${e}</button>`).join("")}</div>
-        <div class="small">${en ? "A reaction isn't an agreement. Agreements live in the Agreements tab." : "Una reacción no es un acuerdo. Los acuerdos están en la pestaña Acuerdos."}</div></div>${nudge}`;
+        <div class="small">${en ? `A reaction isn't an agreement. Agreements live in ${isTeam() ? "Office" : "the Binder"}.` : `Una reacción no es un acuerdo. Los acuerdos están en la ${isTeam() ? "Oficina" : "Carpeta"}.`}</div></div>${nudge}`;
   }
   let reacting = false;
   async function toggleReaction(mid, emoji) {
@@ -2021,7 +2025,7 @@
       ${area(en ? "Documents (vault)" : "Documentos (archivo)", `${S.D.documents.length} ${en ? "files" : "archivos"} · ${en ? "contract, plans, uploads" : "contrato, planos, archivos"}`, 'data-go="docs"')}
       ${area(en ? "Daily log" : "Bitácora diaria", en ? "Everything that happened, by day" : "Todo lo que pasó, por día", 'data-go="log"')}
       ${ready ? area(en ? "For the bookkeeper" : "Para contabilidad", en ? "Download spreadsheet (CSV)" : "Descargar hoja (CSV)", 'data-act="export-csv"') : ""}</div></section>`;
-    return tiles + waiting + money + areas + `<div class="small">🔒 ${en ? "Team only. The family, designer and subcontractors never see this tab; theirs says Agreements." : "Solo el equipo. La familia, la diseñadora y los subcontratistas nunca ven esta pestaña; la de ellos dice Acuerdos."}</div>`;
+    return tiles + waiting + money + areas + `<div class="small">🔒 ${en ? "Team only. The family, designer and subcontractors never see this tab; theirs is called Binder." : "Solo el equipo. La familia, la diseñadora y los subcontratistas nunca ven esta pestaña; la de ellos se llama Carpeta."}</div>`;
   }
   function modalOfficePrice() {
     const en = L() === "en";
@@ -2079,6 +2083,50 @@
     S.D.documents.forEach((d) => ev.push([d.created_at, "📄", `${en ? "Added" : "Se agregó"}: ${d.title}`]));
     return ev.filter((e) => e[0]).sort((a, b) => String(b[0]).localeCompare(String(a[0])));
   }
+  /* --------------------------- Send Ramon something (family's Binder): file, question, price, change */
+  const leadOf = () => (S.D.members || []).find((m) => m.role === "lead" && m.status !== "removed") || null;
+  const leadFirst = () => { const l = leadOf(); return l ? first(l.email) : (S.project.branding_business || "Ramon").split(" ")[0]; };
+  function sendRamonCard() {
+    const en = L() === "en", who = leadFirst();
+    const tile = (icon, title, sub, attrs) => `<button class="otile small" ${attrs}>${ic(icon, 24, 2)}<b>${esc(title)}</b><span>${esc(sub)}</span></button>`;
+    return `<section class="card"><h2>${en ? `Send ${who} something` : `Mándale algo a ${who}`}</h2>
+      <div class="otiles">
+        ${tile("clip", en ? "File or photo" : "Archivo o foto", en ? "Receipt, permit, HOA letter, a look you like" : "Recibo, permiso, carta, una idea", 'data-act="fam-send" data-k="file"')}
+        ${tile("ask", en ? "Ask a question" : "Hacer una pregunta", en ? `${who} gets a "needs an answer"` : `${who} lo ve como "falta contestar"`, 'data-act="fam-send" data-k="ask"')}
+        ${canDecide() ? tile("tag", en ? "Ask for a price" : "Pedir precio", en ? "Guided, with photos and links" : "Guiado, con fotos y links", 'data-act="quote-request"') : ""}
+        ${canDecide() ? tile("pencil", en ? "Request a change" : "Pedir un cambio", en ? "Something done differently" : "Algo diferente", 'data-act="fam-send" data-k="change"') : ""}
+      </div><div class="small">${en ? `It goes to ${who} in the project chat, translated, and stays on the record.` : `Le llega a ${who} en el chat del proyecto, traducido, y queda en el registro.`}</div></section>`;
+  }
+  function modalFamSend(k) {
+    const en = L() === "en", who = leadFirst(), lead = leadOf();
+    const th = S.D.threads.find((x) => x.kind === "general");
+    const title = { file: en ? `Send ${who} a file or photo` : `Mándale un archivo a ${who}`, ask: en ? `Ask ${who} a question` : `Pregúntale a ${who}`, change: en ? "Request a change" : "Pedir un cambio" }[k];
+    const rooms = S.D.rooms.map((r) => `<option value="${r.id}">${esc(r.name)}</option>`).join("");
+    openModal(title, `${k === "change" ? `<label class="f">${en ? "Which room? (optional)" : "¿Qué cuarto? (opcional)"}<select class="in" id="fsR"><option value="">${en ? "Whole house / not sure" : "Toda la casa / no sé"}</option>${rooms}</select></label>` : ""}
+      <label class="f">${k === "file" ? (en ? "Note (optional)" : "Nota (opcional)") : k === "ask" ? (en ? "Your question" : "Tu pregunta") : (en ? "What would you like done differently?" : "¿Qué te gustaría diferente?")}<textarea class="in" id="fsB" rows="${k === "file" ? 2 : 4}" placeholder="${k === "change" ? (en ? "e.g. Move the vanity light 6 inches left, or use matte black hardware instead of chrome" : "ej. Mover la luz del baño 15 cm a la izquierda") : ""}"></textarea></label>
+      <label class="btn ghost" style="position:relative">${ic("clip", 20, 2)} <span id="fsL">${k === "file" ? (en ? "Choose files (photos, videos or PDFs)" : "Elegir archivos (fotos, videos o PDFs)") : (en ? "Add a photo (optional)" : "Agregar foto (opcional)")}</span><input type="file" id="fsF" ${k === "file" ? 'accept="image/*,video/*,application/pdf" multiple' : 'accept="image/*"'} style="position:absolute;inset:0;opacity:0"></label>
+      ${k === "change" ? `<div class="small">${en ? `${who} will reply with a price and any change to the schedule. Nothing changes until you both agree in writing.` : `${who} te va a contestar con precio y si cambia la agenda. Nada cambia hasta que los dos lo acuerden por escrito.`}</div>` : ""}
+      <button class="btn primary" id="fsSend">${en ? `Send to ${who}` : `Mandar a ${who}`}</button>`, (m) => {
+      const fi = m.querySelector("#fsF");
+      fi.onchange = () => { modalDirty = true; m.querySelector("#fsL").textContent = fi.files.length ? `${fi.files.length} ${en ? (fi.files.length === 1 ? "file chosen" : "files chosen") : (fi.files.length === 1 ? "archivo" : "archivos")}` : ""; };
+      m.querySelector("#fsSend").onclick = (e) => saving(e.target, async () => {
+        const note = val(m, "fsB"), files = [...(fi.files || [])];
+        if (k === "file" && !files.length) throw new Error(en ? "Choose at least one file." : "Elige al menos un archivo.");
+        if (k !== "file" && !note) throw new Error(en ? "Write a few words first." : "Escribe algo primero.");
+        if (!th) throw new Error(t("not_saved"));
+        const list = [];
+        for (const f of files) {
+          if (/^video\//.test(f.type)) { if (f.size > 80 * 1024 * 1024) throw new Error(en ? "Video is too long (keep it under 60 seconds)." : "El video es muy largo."); list.push({ blob: f, name: f.name || "video.mp4", kind: "video" }); }
+          else if (f.type === "application/pdf") { if (f.size > 25 * 1024 * 1024) throw new Error(en ? "That PDF is too large (25 MB max)." : "El PDF es muy grande."); list.push({ blob: f, name: f.name || "file.pdf", kind: "pdf" }); }
+          else list.push({ blob: await shrink(f), name: "photo.jpg", kind: "photo" });
+        }
+        const room = k === "change" ? val(m, "fsR") : "";
+        const body = k === "change" ? `${en ? "Change request" : "Pido un cambio"}${room ? " · " + roomName(room) : ""}: ${note}` : note;
+        await queueMessage({ thread_id: th.id, kind: list.some((x) => x.kind === "video") ? "video" : list.length ? "photo" : "text", body, files: list,
+          needs_answer_from: k === "file" ? null : (lead ? lead.email : null), meta: k === "change" ? { change_request: true, room_id: room || null } : {} });
+      });
+    });
+  }
   function familyFiles() {
     const en = L() === "en", hasAg = agrReady() && (S.D.agreements || []).some((a) => a.status !== "draft");
     const waiting = agrReady() && ((S.D.agreements || []).some(waitingOnMe) || (canDecide() && (S.D.payments || []).some((p) => p.status === "requested")));
@@ -2096,7 +2144,7 @@
     // hero first, then anything waiting, then how it works / the list, then money details, history and documents
     const heroEnd = pay.indexOf("</section>") + "</section>".length;
     const hero = S.seesMoney ? pay.slice(0, heroEnd) : "", rest = S.seesMoney ? pay.slice(heroEnd) : "";
-    return hero + agreementsSection() + calm + how + rest + act + filesDocs();
+    return hero + agreementsSection() + calm + sendRamonCard() + how + rest + act + filesDocs();
   }
   function filesPayments() {
     let money = "";
@@ -2980,6 +3028,7 @@
       case "crew-rates": modalCrew(); break;
       case "office-hours": { const h = hoursTarget(); if (h.id) modalLaborDay(h.id); else toast(h.label || "—"); break; }
       case "office-price": modalOfficePrice(); break;
+      case "fam-send": modalFamSend(el.dataset.k); break;
       case "sub-agree": { const g = MX().agrees.find((x) => x.id === id); if (g) modalAgreement(g, S.D.activities.find((x) => x.id === g.activity_id)); break; }
       case "labor-day": modalLaborDay(id); break;
       case "link-costs": modalLinkCosts(); break;

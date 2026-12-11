@@ -25,7 +25,7 @@ with sync_playwright() as p:
     for role, me, lang in [("decision","annabel@x.com","en"),("decision","annabel@x.com","es-MX-SON"),("lead","ramon@x.com","es-MX-SON")]:
         ctx = b.new_context(viewport={"width":390,"height":844}, device_scale_factor=2)
         ctx.add_init_script(f"window.__ROLE='{role}';window.__ME='{me}';window.__LANG='{lang}';localStorage.clear();")
-        ctx.route("**/api/**", lambda r: r.fulfill(status=200, content_type="application/json", body='{"ok":true}'))
+        ctx.route("**/api/**", lambda r: r.fulfill(status=200, content_type="application/json", body=json.dumps({"ok": True, "attachment": {"id": "9b2f8c1e-0000-4000-8000-000000000001"}}) if "/api/upload" in r.request.url else '{"ok":true}'))
         ctx.route("https://fonts.googleapis.com/**", lambda r: r.fulfill(status=200, content_type="text/css", body=""))
         pg = ctx.new_page()
         pg.on("console", lambda m, role=role: errors.append(f"{role} console: {m.text}") if m.type == "error" else None)
@@ -51,7 +51,8 @@ with sync_playwright() as p:
             assert "Heads-up" in body and "To review" not in body, "Heads-up wording: " + body[:900]
             assert "Decision needed soon" not in body, "decision warning should be in Your turn"
         dot = pg.locator("nav.tabs [data-tab=files] .dot")
-        assert dot.count() == 1 and int(dot.inner_text()) >= 2, "no count on Agreements tab"
+        assert dot.count() == 1 and int(dot.inner_text()) >= 2, "no count on Binder tab"
+        assert ("Binder" if en else "Carpeta") in pg.inner_text("nav.tabs"), "tab name"
         shot("home"); shot("home-full", True)
         if en:
             if pg.locator("main details summary").count(): pg.locator("main details summary").first.click(); pg.wait_for_timeout(150)
@@ -83,6 +84,28 @@ with sync_playwright() as p:
             assert "$0" not in t2, "still shows $0"
             shot("agreements-new-project"); shot("agreements-new-project-full", True)
             pg.goto("http://127.0.0.1:8793/"); pg.wait_for_function("window.RA && window.RA.S.D && window.RA.S.D.visits && window.RA.S.D.visits.length > 0", timeout=10000); pg.wait_for_timeout(500)
+            pg.click("nav.tabs [data-tab=files]"); pg.wait_for_timeout(300); t = main()
+            assert "Binder" in pg.inner_text("nav.tabs"), "tab not renamed"
+            assert "Send Ramon something" in t, "Send Ramon card missing"
+            pg.locator("main section:has-text('Send Ramon something')").first.scroll_into_view_if_needed(); shot("send-ramon")
+            # ask a question -> project chat, needs an answer from Ramon
+            pg.click("main [data-act=fam-send][data-k=ask]"); pg.wait_for_timeout(250)
+            pg.fill("#modal #fsB", "Can the crew park in the driveway?"); pg.click("#modal #fsSend"); pg.wait_for_timeout(900)
+            sent = [c for c in pg.evaluate("window.__CALLS") if c[0] == "messages" and c[1] == "insert"]
+            assert sent and sent[-1][2]["needs_answer_from"] == "ramon@x.com" and "driveway" in sent[-1][2]["body"], f"question not sent right: {sent[-1:]}"
+            # request a change, with a room
+            pg.click("main [data-act=fam-send][data-k=change]"); pg.wait_for_timeout(250); shot("request-change")
+            pg.select_option("#modal #fsR", index=1); pg.fill("#modal #fsB", "Matte black hardware instead of chrome"); pg.click("#modal #fsSend"); pg.wait_for_timeout(900)
+            sent = [c for c in pg.evaluate("window.__CALLS") if c[0] == "messages" and c[1] == "insert"]
+            assert sent[-1][2]["body"].startswith("Change request · ") and sent[-1][2]["meta"].get("change_request"), f"change not sent right: {sent[-1]}"
+            # file: must choose a file
+            pg.click("main [data-act=fam-send][data-k=file]"); pg.wait_for_timeout(250)
+            pg.set_input_files("#modal #fsF", JPG); pg.fill("#modal #fsB", "HOA approval letter"); pg.click("#modal #fsSend"); pg.wait_for_timeout(1200)
+            sent = [c for c in pg.evaluate("window.__CALLS") if c[0] == "messages" and c[1] == "insert"]
+            assert sent[-1][2]["body"] == "HOA approval letter" and sent[-1][2]["kind"] == "photo", f"file not sent: {sent[-1]}"
+            pg.click("nav.tabs [data-tab=files]"); pg.wait_for_timeout(300)
+            pg.click("main [data-act=quote-request]"); pg.wait_for_timeout(300); assert pg.locator("#modal").count() == 1, "price request didn't open"
+            pg.evaluate("document.getElementById('modal') && document.getElementById('modal').remove()")
             # rooms
             pg.click("nav.tabs [data-tab=rooms]"); pg.wait_for_timeout(300)
             assert "1 to choose" in main(), "room doesn't flag the choice"
