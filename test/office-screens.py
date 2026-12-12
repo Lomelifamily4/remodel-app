@@ -84,7 +84,10 @@ with sync_playwright() as p:
             assert pg.locator("header.top [data-act=back]").count() == 1, "no back arrow"
             if go == "agreements":
                 assert pg.locator("main").inner_text().count("A-") >= 1, "agreements missing"; shot("agreements-page")
-            if go == "subs": shot("subs-page")
+            if go == "subs":
+                st = pg.locator("main").inner_text()
+                assert ("Sub agreements" in st or "Acuerdos con subs" in st), "Subcontractors page shows the wrong page: " + st[:200]
+                shot("subs-page")
             pg.click("header.top [data-act=back]"); pg.wait_for_timeout(300)
             assert pg.locator(".otiles").count() == 1, f"back from {go} didn't return to the Office"
         # a waiting-row action opens

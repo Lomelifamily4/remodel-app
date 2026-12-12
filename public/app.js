@@ -435,7 +435,7 @@
       else if (S.page && S.page.type === "compras") body = isTeam() ? pageCompras() : "";
       else if (S.page && S.page.type === "agreements") body = agreementsSection() + filesPayments();
       else if (S.page && S.page.type === "docs") body = filesDocs();
-      else if (S.page && S.page.type === "subs") body = isTeam() ? pageSubs() : "";
+      else if (S.page && S.page.type === "subs") body = isTeam() ? pageSubAgreements() : "";
       else body = ({ project: viewProject, schedule: viewSchedule, rooms: viewRooms, chat: viewChat, files: viewFiles }[S.tab] || viewProject)();
     } catch (e) { console.error(e); body = `<div class="card"><b>Something went wrong showing this screen.</b><span class="muted">${esc(e.message)}</span></div>`; }
     // Keep whatever the person is typing when the screen refreshes in the background.
@@ -2037,7 +2037,7 @@
       m.querySelector("#newChg").onclick = () => { closeModal(true); modalChange(); };
     });
   }
-  function pageSubs() {
+  function pageSubAgreements() {
     const en = L() === "en"; if (!moneyReady()) return pageMoney();
     const rows = MX().agrees.map((g) => { const a = S.D.activities.find((x) => x.id === g.activity_id); const paid = MX().costs.filter((c) => c.agreement_id === g.id).reduce((t2, c) => t2 + costAmt(c), 0);
       return `<button class="item" data-act="sub-agree" data-id="${g.id}"><div class="grow"><span class="ttl">${esc(g.sub_name || "—")}${a ? " · " + esc(a.title) : ""}</span><span class="small">${en ? "Agreed" : "Acordado"} ${fM(g.agreed_cents)} · ${en ? "paid" : "pagado"} ${fM(paid)} · <b>${en ? "still to pay" : "por pagar"} ${fM(Math.max(0, Number(g.agreed_cents || 0) - paid))}</b></span></div>${ic("chev", 18, 2)}</button>`; }).join("");
