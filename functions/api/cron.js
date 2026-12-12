@@ -6,13 +6,13 @@
 //   4. At 7 PM Pacific: reminds the project lead (in Spanish) about today's work days with no crew hours yet.
 //   5. Once a night (the 2 AM run, Pacific): a full backup of every table to R2.
 // Backups are written as JSON files under backups/ in the private R2 bucket. Nothing is ever deleted.
-import { json, db, sendEmail } from "../../lib/server.js";
+import { json, db, sendEmail, emailHtml } from "../../lib/server.js";
 
 const HOURLY = ["approvals", "payments", "payment_schedule", "contract", "messages", "visit_versions", "visits", "access_responses",
   "changes", "change_versions", "members", "tasks", "household_blocks", "activities", "rooms"];
 const ALL = HOURLY.concat(["projects", "threads", "message_edits", "message_reads", "attachments", "glossary", "selections", "selection_versions",
   "invoices", "costs", "documents", "punch_items", "flag_reviews", "outbox", "audit_log",
-  "work_budgets", "materials", "change_costs", "option_costs", "sub_agreements", "crew", "crew_rates", "crew_logs", "message_reactions"]);
+  "work_budgets", "materials", "change_costs", "option_costs", "sub_agreements", "crew", "crew_rates", "crew_logs", "message_reactions", "store_finds"]);
 
 function same(a, b) { a = String(a || ""); b = String(b || ""); if (!a || a.length !== b.length) return false; let d = 0; for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i); return d === 0; }
 function pacific() {
@@ -73,6 +73,32 @@ export async function laborReminder(env, day) {
   return "sent";
 }
 
+// One evening email to the project lead listing the family's new "please get this" store finds (never one email per item).
+export async function findsDigest(env, day) {
+  const marker = `reminders/finds-${day}.json`;
+  if (await env.FILES.head(marker)) return "already_sent";
+  const since = new Date(Date.now() - 24 * 3600e3).toISOString();
+  let finds; try { finds = await db(env, "GET", `store_finds?status=eq.requested&archived_at=is.null&requested_at=gte.${since}&select=project_id,name,qty,store,price_cents,created_by,room_id,list_name&order=requested_at`); } catch (e) { return "not_set_up"; }
+  if (!finds || !finds.length) return "none";
+  const appUrl = env.APP_URL || "https://remodel-app.marc-lomeli.workers.dev";
+  for (const pid of [...new Set(finds.map((f) => f.project_id))]) {
+    const proj = (await db(env, "GET", `projects?id=eq.${pid}&select=name,settings`))[0] || {};
+    if (((proj.settings || {}).finds_digest) === false) continue;
+    const mine = finds.filter((f) => f.project_id === pid);
+    const people = await db(env, "GET", `members?project_id=eq.${pid}&status=neq.removed&select=email,name,role`);
+    const nm = (e) => { const p = (people || []).find((x) => x.email === e); return String((p && p.name) || e || "").split(" ")[0]; };
+    const who = [...new Set(mine.map((f) => nm(f.created_by)))].join(" y ");
+    const lines = mine.map((f) => `• ${f.name}${f.qty && Number(f.qty) !== 1 ? " ×" + f.qty : ""}${f.store ? " · " + f.store : ""}${f.price_cents ? " · $" + (f.price_cents / 100).toFixed(2) : ""}`);
+    for (const m of (people || []).filter((x) => x.role === "lead")) {
+      await sendEmail(env, { to: m.email, subject: `${who}: ${mine.length} ${mine.length === 1 ? "cosa para comprar" : "cosas para comprar"}`,
+        text: `Hola ${nm(m.email)},\n\n${who} ${mine.length === 1 ? "agregó esto" : "agregaron esto"} hoy para que lo consigas:\n${lines.join("\n")}\n\nAbre la Lista de compras para agregarlo, pedir precio o decir que no: ${appUrl}/#compras`,
+        html: emailHtml([`Hola ${nm(m.email)},`, `${who} ${mine.length === 1 ? "agregó esto" : "agregaron esto"} hoy para que lo consigas:`, ...lines], { url: appUrl + "/#compras", label: "Abrir la lista de compras" }) });
+    }
+  }
+  await env.FILES.put(marker, JSON.stringify({ at: new Date().toISOString(), count: finds.length }));
+  return "sent";
+}
+
 export async function onRequestPost({ request, env }) {
   if (!env.CRON_TOKEN || !same(request.headers.get("x-cron-token"), env.CRON_TOKEN)) return json({ ok: false, code: "not_allowed" }, 403);
   if (!env.FILES || !env.SUPABASE_SERVICE_KEY) return json({ ok: false, code: "not_configured" }, 503);
@@ -81,6 +107,7 @@ export async function onRequestPost({ request, env }) {
   try { report.second_copies = await fixSecondCopies(env); } catch (e) { report.copies_error = String(e.message || e).slice(0, 200); }
   const { day, hour } = pacific();
   if (hour === "19") { try { report.labor_reminder = await laborReminder(env, day); } catch (e) { report.labor_error = String(e.message || e).slice(0, 200); } }
+  if (hour === "19") { try { report.finds_digest = await findsDigest(env, day); } catch (e) { report.finds_error = String(e.message || e).slice(0, 200); } }
   const url = new URL(request.url);
   const full = hour === "02" || url.searchParams.get("full") === "1";
   const tables = full ? ALL : HOURLY;

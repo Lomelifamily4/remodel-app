@@ -29,6 +29,15 @@
     out.store = base.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
     return out;
   }
-  root.parseStoreLink = parseStoreLink;
-  if (typeof module !== "undefined") module.exports = { parseStoreLink };
+  // A product link from what's printed on the shelf tag, so nobody has to type a web address.
+  function storeLinkFor(f) {
+    const store = String((f && f.store) || "").toLowerCase(), no = String((f && f.internet_no) || "").replace(/\D/g, "");
+    const words = encodeURIComponent(String((f && (f.model || f.name)) || "").trim().slice(0, 80));
+    if (/home ?depot/.test(store)) return no.length === 9 ? "https://www.homedepot.com/p/" + no : (no || words) ? "https://www.homedepot.com/s/" + (no || words) : null;
+    if (/lowe/.test(store)) return (no || words) ? "https://www.lowes.com/search?searchTerm=" + (no || words) : null;
+    if (/floor/.test(store)) return words ? "https://www.flooranddecor.com/search?q=" + words : null;
+    return null;
+  }
+  root.parseStoreLink = parseStoreLink; root.storeLinkFor = storeLinkFor;
+  if (typeof module !== "undefined") module.exports = { parseStoreLink, storeLinkFor };
 })(typeof window !== "undefined" ? window : globalThis);

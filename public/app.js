@@ -279,6 +279,7 @@
     S.D.messages = (S.D.messages || []).slice().reverse();
     const ids = S.D.messages.map((m) => m.id);
     if (ids.length) { const r = await sb.from("message_reads").select("message_id,email,read_at").in("message_id", ids.slice(-200)); if (!r.error) S.D.reads = r.data; }
+    if (!isSub()) { const r = await sb.from("store_finds").select("*").eq("project_id", S.project.id).is("archived_at", null).order("created_at", { ascending: false }); S.findsOk = !r.error; S.D.finds = r.error ? [] : r.data; if (S.findsOk && isTeam()) syncBoughtFinds(); }
     if (ids.length) { const r = await sb.from("message_reactions").select("id,message_id,email,emoji,created_at").in("message_id", ids.slice(-300)).is("removed_at", null); S.reactOk = !r.error; S.D.reactions = r.error ? [] : r.data; }
     S.loadedAt = Date.now();
     if (!failed) LS.set("ra-cache-" + S.project.id, S.D);
@@ -292,6 +293,7 @@
         .on("postgres_changes", { event: "*", schema: "public", table: "messages", filter: "project_id=eq." + S.project.id }, () => softRefresh())
         .on("postgres_changes", { event: "*", schema: "public", table: "visits", filter: "project_id=eq." + S.project.id }, () => softRefresh())
         .on("postgres_changes", { event: "*", schema: "public", table: "message_reactions", filter: "project_id=eq." + S.project.id }, () => softRefresh())
+        .on("postgres_changes", { event: "*", schema: "public", table: "store_finds", filter: "project_id=eq." + S.project.id }, () => softRefresh())
         .subscribe();
     } catch (e) {}
   }
@@ -412,6 +414,7 @@
     else if (a === "log") { S.page = { type: "log" }; }
     else if ((a === "money" || a === "compras") && isTeam()) { S.tab = "files"; S.page = { type: a }; }
     else if (["agreements", "docs", "subs"].includes(a)) { S.tab = "files"; S.page = isTeam() ? { type: a } : null; }
+    else if (a === "wishlist" && !isSub()) { S.tab = "rooms"; S.page = { type: "wishlist" }; }
   }
   window.addEventListener("hashchange", () => { routeFromHash(); render(); window.scrollTo(0, 0); });
   const go = (hash) => { if (location.hash === "#" + hash) { routeFromHash(); render(); } else location.hash = hash; };
@@ -435,6 +438,7 @@
       else if (S.page && S.page.type === "compras") body = isTeam() ? pageCompras() : "";
       else if (S.page && S.page.type === "agreements") body = agreementsSection() + filesPayments();
       else if (S.page && S.page.type === "docs") body = filesDocs();
+      else if (S.page && S.page.type === "wishlist") body = isSub() ? "" : pageWishlist();
       else if (S.page && S.page.type === "subs") body = isTeam() ? pageSubAgreements() : "";
       else body = ({ project: viewProject, schedule: viewSchedule, rooms: viewRooms, chat: viewChat, files: viewFiles }[S.tab] || viewProject)();
     } catch (e) { console.error(e); body = `<div class="card"><b>Something went wrong showing this screen.</b><span class="muted">${esc(e.message)}</span></div>`; }
@@ -472,6 +476,7 @@
     if (S.page.type === "compras") return L() === "en" ? "Shopping list" : "Lista de compras";
     if (S.page.type === "agreements") return L() === "en" ? "Agreements & payments" : "Acuerdos y pagos";
     if (S.page.type === "docs") return L() === "en" ? "Documents" : "Documentos";
+    if (S.page.type === "wishlist") return L() === "en" ? "Wishlist" : "Lista de deseos";
     if (S.page.type === "subs") return L() === "en" ? "Subcontractors" : "Subcontratistas";
     return "";
   }
@@ -690,6 +695,9 @@
   const WORK = ["paint", "flooring", "fixtures", "lighting", "tile", "drywall", "plumbing", "electrical"];
   const workLabel = (w) => ({ en: { paint: "Paint", flooring: "Flooring", fixtures: "Fixtures", lighting: "Lighting", tile: "Tile", drywall: "Drywall", plumbing: "Plumbing", electrical: "Electrical", demo: "Demo", other: "Other" }, "es-MX-SON": { paint: "Pintura", flooring: "Piso", fixtures: "Muebles de baño", lighting: "Luminarias", tile: "Azulejo", drywall: "Tablaroca", plumbing: "Plomería", electrical: "Eléctrico", demo: "Demolición", other: "Otro" } }[L()][w] || w);
   function viewRooms() {
+    return wishlistCard() + viewRoomsList();
+  }
+  function viewRoomsList() {
     const list = S.D.rooms.map((r) => {
       const acts = S.D.activities.filter((a) => (a.room_ids || []).includes(r.id));
       const done = acts.length ? Math.round(acts.reduce((s, a) => s + (a.status === "complete" ? 100 : a.progress || 0), 0) / acts.length) : 0;
@@ -1249,6 +1257,174 @@
       ${optList ? `<section class="card"><h2>${en ? "Finish choices: your cost" : "Acabados: tu costo"}</h2><div class="list">${optList}</div></section>` : ""}
       <section class="card"><h2>${en ? "For the bookkeeper" : "Para contabilidad"}</h2><button class="btn ghost" data-act="export-csv">${en ? "Download spreadsheet (CSV)" : "Descargar hoja (CSV)"}</button><div class="small">${en ? "All receipts, sub payments and crew days. Opens in Excel or Google Sheets. Rows you already sent are marked." : "Todos los recibos, pagos y días de equipo."}</div></section>`;
   }
+  /* --------------------------- Store finds: snap a shelf tag in the store -> wishlist -> "Ramon, please get this" -> his shopping list */
+  const FIND_ST = { saved: ["Saved", "Guardado", "c-mute"], requested: ["⏳ Waiting for Ramon", "⏳ Esperando a Ramon", "c-warn"], on_list: ["✓ On Ramon's list", "✓ En la lista de Ramon", "c-ok"],
+    needs_price: ["Needs a price first", "Necesita precio primero", "c-info"], declined: ["Not this one", "Este no", "c-mute"], bought: ["✓ Bought", "✓ Comprado", "c-ok"] };
+  const findSt = (st) => { const x = FIND_ST[st] || FIND_ST.saved; return `<span class="chip ${x[2]}">${esc(L() === "en" ? x[0] : x[1])}</span>`; };
+  const findList = (f) => f.list_name || (f.room_id ? roomName(f.room_id) : (L() === "en" ? "Other" : "Otros"));
+  const findLink = (f) => f.link || (window.storeLinkFor ? window.storeLinkFor(f) : null);
+  const findThumb = (f, size) => f.photo_ids && f.photo_ids[0] ? `<img src="${fileUrl(f.photo_ids[0])}" alt="" loading="lazy" style="width:${size}px;height:${size}px;object-fit:cover;border-radius:10px;flex-shrink:0" data-act="view-photo" data-id="${f.photo_ids[0]}">` : `<div style="width:${size}px;height:${size}px;border-radius:10px;background:var(--line2);display:flex;align-items:center;justify-content:center;flex-shrink:0">${ic("tag", 24, 2)}</div>`;
+  const findLists = () => [...new Set((S.D.finds || []).map((f) => f.list_name).filter(Boolean))];
+  function findSub(f, withWho) {
+    const en = L() === "en";
+    return [f.price_cents != null ? fMoney(f.price_cents) + (f.unit && f.unit !== "each" ? " / " + f.unit : "") : "", f.store, withWho ? [f.created_by ? first(f.created_by) : "", fAgo(f.created_at)].filter(Boolean).join(", ") : ""].filter(Boolean).join(" · ");
+  }
+  function wishlistCard() {
+    if (isSub() || !S.findsOk) return "";
+    const en = L() === "en", fs = S.D.finds || [], waiting = fs.filter((f) => f.status === "requested").length;
+    return `<section class="card"><div class="rowh"><h2>${en ? "Wishlist" : "Lista de deseos"}${fs.length ? " · " + fs.length : ""}</h2>${fs.length ? `<button class="btn small ghost" data-go="wishlist">${en ? "Open" : "Abrir"}</button>` : ""}</div>
+      ${canDecide() ? `<button class="btn primary" data-act="store-find">${ic("cam", 20, 2)} + ${en ? "Store find" : "Algo de la tienda"}</button>` : ""}
+      <div class="small">${fs.length ? (waiting ? `${waiting} ${en ? "waiting for Ramon" : "esperando a Ramon"}` : (en ? "Products you've saved from the store." : "Productos que guardaste de la tienda.")) : (en ? "At the store? Snap the shelf tag and the app reads it: name, price, SKU and a link for Ramon." : "¿En la tienda? Toma foto de la etiqueta y la app la lee: nombre, precio, SKU y un link para Ramon.")}</div></section>`;
+  }
+  function pageWishlist() {
+    const en = L() === "en", fs = (S.D.finds || []), sel = S.wishFilter || "";
+    const lists = [...new Set(fs.map(findList))];
+    const shown = fs.filter((f) => !sel || findList(f) === sel);
+    const item = (f) => { const mine = f.created_by === S.email || isTeam(), link = findLink(f);
+      return `<div class="item" style="cursor:default;align-items:flex-start">${findThumb(f, 64)}<div class="grow" style="gap:3px"><span class="ttl">${esc(f.name)}${f.qty && Number(f.qty) !== 1 ? " ×" + esc(String(f.qty)) : ""}</span><span class="small">${esc(findSub(f, true))}</span>
+        <span>${findSt(f.status)}</span>${f.reply ? `<span class="small">${esc(first(f.replied_by || ""))}: “${esc(f.reply)}”</span>` : ""}
+        <div class="row" style="gap:6px;flex-wrap:wrap;margin-top:2px">${link ? `<a class="btn small ghost" href="${esc(link)}" target="_blank" rel="noopener">${en ? "Open on" : "Ver en"} ${esc(f.store || (en ? "store site" : "la tienda"))}</a>` : ""}
+          ${f.status === "saved" && canDecide() ? `<button class="btn small primary" data-act="find-ask" data-id="${f.id}">${en ? "Ask Ramon to get it" : "Pedir a Ramon"}</button>` : ""}
+          ${["saved", "requested"].includes(f.status) && mine ? `<button class="btn small ghost" data-act="find-edit" data-id="${f.id}">${en ? "Edit" : "Editar"}</button>` : ""}</div></div></div>`; };
+    const groups = [...new Set(shown.map(findList))];
+    return `${canDecide() ? `<button class="btn primary" style="min-height:56px;font-size:17px" data-act="store-find">${ic("cam", 22, 2)} + ${en ? "Store find" : "Algo de la tienda"}</button>` : ""}
+      ${lists.length > 1 ? `<div class="chips">${[["", (en ? "All" : "Todo") + " · " + fs.length]].concat(lists.map((l) => [l, `${l} · ${fs.filter((f) => findList(f) === l).length}`])).map(([k, lb]) => `<button class="chip ${sel === k ? "" : "c-mute"}" ${sel === k ? 'style="background:var(--primary);color:#fff"' : ""} data-act="wish-filter" data-k="${esc(k)}">${esc(lb)}</button>`).join("")}</div>` : ""}
+      ${groups.map((g) => `<section class="card"><h2>${esc(g)}</h2><div class="list">${shown.filter((f) => findList(f) === g).map(item).join("")}</div></section>`).join("")
+        || `<section class="card"><b>${en ? "Nothing saved yet." : "Todavía no hay nada."}</b><div class="small">${en ? "At Home Depot, Lowe's or Floor & Decor, tap + Store find and take a photo of the shelf tag. Add a photo of the product too. The app reads the name, price and item numbers and makes a link Ramon can open." : "En la tienda, toca + Algo de la tienda y toma foto de la etiqueta. La app lee el nombre, el precio y los números y hace un link para Ramon."}</div></section>`}
+      <div class="small">${en ? "Ramon sees “please get this” items on his shopping list. No email goes out for each item; he gets one summary in the evening." : "Ramon ve lo que le pides en su lista de compras. No se manda un correo por cada cosa; le llega un resumen en la tarde."}</div>`;
+  }
+  // The family's in-store flow: photos (or a link) -> read -> check -> wishlist or "please get this".
+  function modalStoreFind(existing) {
+    const en = L() === "en";
+    const st = { photos: [], ids: existing ? (existing.photo_ids || []).slice() : [], f: existing ? Object.assign({}, existing) : { qty: 1 }, step: existing ? "check" : "snap" };
+    const m = openModal(existing ? (en ? "Edit store find" : "Editar") : (en ? "Store find" : "Algo de la tienda"), "<div></div>");
+    const body = m.querySelector(".body");
+    const thumbs = (rm) => st.photos.map((p, i) => `<div style="position:relative"><img src="${p.url}" alt="" style="width:72px;height:72px;object-fit:cover;border-radius:10px">${rm ? `<button class="iconbtn" data-rm="${i}" aria-label="${en ? "Remove photo" : "Quitar foto"}" style="position:absolute;top:-8px;right:-8px;background:#fff;border:1px solid var(--line);border-radius:50%;width:28px;height:28px">✕</button>` : ""}</div>`).join("")
+      + st.ids.filter((id) => !st.photos.some((p) => p.id === id)).map((id) => `<img src="${fileUrl(id)}" alt="" style="width:72px;height:72px;object-fit:cover;border-radius:10px">`).join("");
+    const draw = () => {
+      if (st.step === "snap") {
+        body.innerHTML = `<label class="otile primary" style="min-height:170px;align-items:center;text-align:center;position:relative">${ic("cam", 30, 2)}<b style="font-size:19px">${st.photos.length ? (en ? "Add another photo" : "Agregar otra foto") : (en ? "Take a photo of the shelf tag" : "Toma foto de la etiqueta")}</b><span>${en ? "The yellow or orange price tag works best. Add a photo of the product too (up to 3)." : "La etiqueta de precio funciona mejor. Agrega una foto del producto también (hasta 3)."}</span><input type="file" id="sfCam" accept="image/*" capture="environment" style="position:absolute;inset:0;opacity:0"></label>
+          ${st.photos.length ? `<div class="row" style="gap:8px;flex-wrap:wrap">${thumbs(true)}</div>` : ""}
+          <label class="f">${en ? "Or paste a store link" : "O pega un link de la tienda"}<input class="in" id="sfLink" inputmode="url" placeholder="https://www.homedepot.com/p/…" value="${esc(st.f.link || "")}"></label>
+          <button class="btn primary" id="sfRead" ${st.photos.length || st.f.link ? "" : "disabled"}>${en ? "Read it" : "Leerlo"}</button>
+          <button class="btn ghost" id="sfType">${en ? "Type it in instead" : "Mejor escribirlo"}</button>`;
+        const cam = body.querySelector("#sfCam");
+        cam.onchange = async () => { const f = cam.files && cam.files[0]; if (!f || st.photos.length >= 3) return; modalDirty = true; const small = await shrink(f); st.photos.push({ blob: small, url: URL.createObjectURL(small) }); draw(); };
+        body.querySelectorAll("[data-rm]").forEach((b) => (b.onclick = (e) => { e.preventDefault(); st.photos.splice(Number(b.dataset.rm), 1); draw(); }));
+        const lk = body.querySelector("#sfLink"); lk.oninput = () => { st.f.link = lk.value.trim(); body.querySelector("#sfRead").disabled = !(st.photos.length || st.f.link); };
+        body.querySelector("#sfType").onclick = () => { st.step = "check"; draw(); };
+        body.querySelector("#sfRead").onclick = (e) => readIt(e.target);
+      } else {
+        const f = st.f, link = findLink(f), lists = findLists();
+        const listKey = f.list_name ? "l:" + f.list_name : f.room_id ? "r:" + f.room_id : "";
+        const chips = S.D.rooms.map((r) => ["r:" + r.id, r.name]).concat(lists.map((l) => ["l:" + l, l]));
+        body.innerHTML = `${st.photos.length || st.ids.length ? `<div class="row" style="gap:8px;flex-wrap:wrap">${thumbs()}</div>` : ""}
+          ${st.read ? `<section class="card" style="gap:6px;border:2px solid var(--primary)"><span class="chip ${st.read === "ok" ? "c-ok" : "c-warn"}">${st.read === "ok" ? "✓ " + (en ? "Read it" : "Leído") : (en ? "Couldn't read everything. Fill in what's missing." : "No se leyó todo. Llena lo que falta.")}</span>
+            ${f.name ? `<b style="font-size:17px">${esc(f.name)}</b>` : ""}<span class="small">${esc([f.brand, f.model && (en ? "Model " : "Modelo ") + f.model, f.internet_no && (/lowe/i.test(f.store || "") ? "Item #" : "Internet #") + f.internet_no, f.sku && "Store SKU " + f.sku].filter(Boolean).join(" · "))}</span>
+            ${f.price_cents != null ? `<b>${fMoney(f.price_cents)}${f.unit ? ` <span class="small" style="font-weight:500">${esc(f.unit)}</span>` : ""}</b>` : ""}
+            ${link ? `<a href="${esc(link)}" target="_blank" rel="noopener" style="color:var(--primary);font-weight:700">${en ? "Open on" : "Ver en"} ${esc(f.store || (en ? "the store site" : "la tienda"))}</a>` : ""}</section>` : ""}
+          <details ${st.read === "ok" ? "" : "open"}><summary class="small">${st.read === "ok" ? (en ? "Fix anything it read wrong" : "Corregir algo") : (en ? "Details" : "Detalles")}</summary>
+            <label class="f">${en ? "Product name" : "Nombre del producto"}<input class="in" id="sfName" value="${esc(f.name || "")}"></label>
+            <div class="grid2"><label class="f">${en ? "Brand" : "Marca"}<input class="in" id="sfBrand" value="${esc(f.brand || "")}"></label><label class="f">${en ? "Store" : "Tienda"}<input class="in" id="sfStore" value="${esc(f.store || "")}" list="sfStores"><datalist id="sfStores"><option>Home Depot</option><option>Lowe's</option><option>Floor & Decor</option></datalist></label></div>
+            <div class="grid2"><label class="f">${en ? "Price on the tag ($)" : "Precio en la etiqueta ($)"}<input class="in" id="sfPrice" inputmode="decimal" value="${f.price_cents != null ? (f.price_cents / 100).toFixed(2) : ""}"></label><label class="f">${en ? "Per" : "Por"}<input class="in" id="sfUnit" value="${esc(f.unit || "")}" placeholder="${en ? "each, sq ft, box" : "pieza, pie², caja"}"></label></div>
+            <div class="grid2"><label class="f">${en ? "Model #" : "Modelo #"}<input class="in" id="sfModel" value="${esc(f.model || "")}"></label><label class="f">${en ? "Internet # / Item #" : "Internet # / Item #"}<input class="in" id="sfNet" inputmode="numeric" value="${esc(f.internet_no || "")}"></label></div>
+            <div class="grid2"><label class="f">Store SKU<input class="in" id="sfSku" inputmode="numeric" value="${esc(f.sku || "")}"></label><label class="f">${en ? "Color / finish" : "Color / acabado"}<input class="in" id="sfColor" value="${esc(f.color || "")}"></label></div></details>
+          <div class="f">${en ? "Which list?" : "¿En qué lista?"}<div class="chips" style="flex-wrap:wrap;margin-top:6px">${chips.map(([k, lb]) => `<button class="chip ${k === listKey ? "" : "c-mute"}" ${k === listKey ? 'style="background:var(--primary);color:#fff"' : ""} data-list="${esc(k)}" aria-pressed="${k === listKey}">${esc(lb)}</button>`).join("")}<button class="chip c-mute" data-list="new">+ ${en ? "New list" : "Nueva lista"}</button></div></div>
+          ${st.newList ? `<label class="f">${en ? "New list name" : "Nombre de la lista"}<input class="in" id="sfNewList" placeholder="${en ? "e.g. Lighting ideas" : "ej. Ideas de luces"}" value="${esc(st.newListName || "")}"></label>` : ""}
+          <div class="grid2" style="grid-template-columns:110px 1fr"><label class="f">${en ? "How many" : "Cuántos"}<input class="in" id="sfQty" inputmode="decimal" value="${esc(String(f.qty || 1))}"></label><label class="f">${en ? "Note for Ramon" : "Nota para Ramon"}<input class="in" id="sfNote" value="${esc(f.note || "")}"></label></div>
+          <button class="btn primary" id="sfAsk">${en ? "Ramon, please get this" : "Ramon, consíguelo por favor"}</button>
+          ${!existing || existing.status === "saved" ? `<button class="btn ghost" id="sfSave">${en ? "Just save it to my wishlist" : "Solo guardarlo en mi lista"}</button>` : ""}
+          ${existing ? `<button class="btn ghost" id="sfRemove" style="color:var(--err)">${en ? "Remove from wishlist" : "Quitar de la lista"}</button>` : ""}
+          <div class="small">${en ? "Ramon sees it on his shopping list. He'll add it, or let you know if it needs a price first. No emails go out for each item." : "Ramon lo ve en su lista de compras. Lo agrega o te avisa si necesita precio primero. No se manda un correo por cada cosa."}</div>`;
+        const keep = () => { const v = (id) => { const el = body.querySelector("#" + id); return el ? el.value.trim() : ""; }; const pr = v("sfPrice").replace(/[$,]/g, "");
+          Object.assign(f, { name: v("sfName"), brand: v("sfBrand") || null, store: v("sfStore") || null, unit: v("sfUnit") || null, model: v("sfModel") || null, internet_no: v("sfNet").replace(/\D/g, "") || null, sku: v("sfSku").replace(/\D/g, "") || null, color: v("sfColor") || null,
+            price_cents: pr && isFinite(Number(pr)) ? Math.round(Number(pr) * 100) : null, qty: Number(v("sfQty")) > 0 ? Number(v("sfQty")) : 1, note: v("sfNote") || null });
+          if (st.newList) st.newListName = v("sfNewList"); };
+        body.querySelectorAll("input").forEach((i) => i.addEventListener("input", () => (modalDirty = true)));
+        body.querySelectorAll("[data-list]").forEach((b) => (b.onclick = (e) => { e.preventDefault(); keep(); const k = b.dataset.list;
+          if (k === "new") { st.newList = true; f.list_name = null; f.room_id = null; } else { st.newList = false; f.list_name = k.startsWith("l:") ? k.slice(2) : null; f.room_id = k.startsWith("r:") ? k.slice(2) : null; } draw(); }));
+        const go = (status) => (e) => saving(e.target, async () => { keep(); if (!f.name) throw new Error(en ? "Add the product name." : "Escribe el nombre del producto.");
+          if (st.newList) { if (!st.newListName) throw new Error(en ? "Name the new list." : "Ponle nombre a la lista."); f.list_name = st.newListName.slice(0, 60); f.room_id = null; }
+          if (f.link && !/^https:\/\//.test(f.link)) f.link = null;
+          if (!f.link) { const l = window.storeLinkFor ? window.storeLinkFor(f) : null; if (l) f.link = l; }
+          await uploadPending();
+          const row = { name: f.name.slice(0, 200), brand: f.brand, model: f.model, sku: f.sku, internet_no: f.internet_no, store: f.store, color: f.color, unit: f.unit, price_cents: f.price_cents, qty: f.qty, link: f.link || null, note: f.note, list_name: f.list_name || null, room_id: f.room_id || null, photo_ids: st.ids, status };
+          const r = existing ? await sb.from("store_finds").update(row).eq("id", existing.id) : await sb.from("store_finds").insert(Object.assign({ project_id: S.project.id }, row));
+          if (r.error) throw r.error; });
+        body.querySelector("#sfAsk").onclick = go("requested");
+        const sv = body.querySelector("#sfSave"); if (sv) sv.onclick = go("saved");
+        const rmv = body.querySelector("#sfRemove"); if (rmv) rmv.onclick = (e) => saving(e.target, async () => { const r = await sb.from("store_finds").update({ archived_at: new Date().toISOString() }).eq("id", existing.id); if (r.error) throw r.error; });
+      }
+    };
+    async function uploadPending() {
+      for (const p of st.photos) if (!p.id) { const a = await uploadBlob(p.blob, { name: "photo.jpg", kind: "photo", client_id: uid() }); p.id = a.id; st.ids.push(a.id); }
+    }
+    async function readIt(btn) {
+      const old = btn.textContent; btn.disabled = true; btn.textContent = en ? "Reading…" : "Leyendo…";
+      try {
+        if (st.f.link && window.parseStoreLink) { const p = window.parseStoreLink(st.f.link); if (p) { st.f.link = p.url || st.f.link; st.f.store = p.store || st.f.store; st.f.name = st.f.name || p.name || ""; if (p.item_no) st.f.internet_no = p.item_no; } }
+        if (st.photos.length) {
+          if (!navigator.onLine) throw new Error(en ? "No signal. Your photos are still here. Try again near the entrance or the windows." : "Sin señal. Tus fotos siguen aquí. Intenta otra vez cerca de la entrada.");
+          await uploadPending();
+          const r = await api("product", { project_id: S.project.id, attachment_ids: st.ids.slice(0, 3) });
+          const f = st.f;
+          f.name = f.name || r.name || ""; f.brand = f.brand || r.brand; f.store = f.store || r.store; f.model = f.model || r.model; f.sku = f.sku || r.sku; f.internet_no = f.internet_no || r.internet_no; f.color = f.color || r.color; f.unit = f.unit || r.unit;
+          if (f.price_cents == null && r.price != null) f.price_cents = Math.round(r.price * 100);
+          st.read = r.readable ? "ok" : "partial";
+        } else st.read = st.f.name ? "ok" : "partial";
+        st.step = "check"; draw();
+      } catch (e) {
+        btn.disabled = false; btn.textContent = old;
+        toast(e.message && e.message.length < 140 ? e.message : (en ? "Couldn't read it. Type it in instead." : "No se pudo leer. Escríbelo."));
+        if (st.ids.length && !navigator.onLine) return;
+        if (st.ids.length) { st.read = "partial"; st.step = "check"; draw(); }
+      }
+    }
+    if (existing && existing.room_id === undefined) existing.room_id = null;
+    draw();
+  }
+  // Team: "From Josh & Annabel" on the shopping list.
+  function findsForTeamCard() {
+    if (!S.findsOk) return "";
+    const en = L() === "en", fs = (S.D.finds || []).filter((f) => f.status === "requested");
+    if (!fs.length) return "";
+    const who = [...new Set(fs.map((f) => first(f.created_by)))].join(en ? " & " : " y ");
+    return `<section class="card" style="border:2px solid var(--primary)"><div class="rowh"><h2>${en ? "From" : "De"} ${esc(who)}</h2><span class="chip c-warn">${fs.length} ${en ? "new" : (fs.length === 1 ? "nuevo" : "nuevos")}</span></div><div class="list">
+      ${fs.map((f) => { const link = findLink(f);
+        return `<div class="item" style="flex-direction:column;align-items:stretch;gap:8px;cursor:default"><div class="row" style="gap:10px;align-items:flex-start">${findThumb(f, 72)}<div class="grow" style="gap:2px"><span class="ttl">${esc(f.name)}${f.qty && Number(f.qty) !== 1 ? " ×" + esc(String(f.qty)) : ""}</span>
+          <span class="small">${esc([findList(f), f.price_cents != null ? fMoney(f.price_cents) + " " + (en ? "on the tag" : "en la etiqueta") : "", f.store, f.sku && "SKU " + f.sku, f.model && (en ? "Model " : "Modelo ") + f.model].filter(Boolean).join(" · "))}</span>
+          ${link ? `<a class="small" href="${esc(link)}" target="_blank" rel="noopener" style="color:var(--primary);font-weight:700">${en ? "Open on" : "Ver en"} ${esc(f.store || "web")}</a>` : ""}</div></div>
+          ${f.note ? `<div class="small" style="background:var(--line2);padding:6px 8px;border-radius:8px">${esc(first(f.created_by))}: “${esc(f.note)}”</div>` : ""}
+          <div class="row" style="gap:6px;flex-wrap:wrap"><button class="btn small primary" style="min-height:40px" data-act="find-accept" data-id="${f.id}">${en ? "Add to list" : "Agregar a la lista"}</button><button class="btn small ghost" style="min-height:40px" data-act="find-price" data-id="${f.id}">${en ? "Needs a price" : "Necesita precio"}</button><button class="btn small ghost" style="min-height:40px" data-act="find-decline" data-id="${f.id}">${en ? "Not this one" : "Este no"}</button></div></div>`; }).join("")}</div>
+      <div class="small">${en ? "Add to list puts it on your shopping list with the tag price. Needs a price tells them you'll send a price or change order first." : "Agregar lo pone en tu lista con el precio de la etiqueta. Necesita precio les avisa que les mandas precio o cambio primero."}</div></section>`;
+  }
+  async function findAccept(f) {
+    const en = L() === "en";
+    const mat = { project_id: S.project.id, name: [f.brand && !String(f.name).toLowerCase().includes(String(f.brand).toLowerCase()) ? f.brand : "", f.name].filter(Boolean).join(" ").slice(0, 200), qty: f.qty || 1, store: f.store || null,
+      est_cents: f.price_cents != null ? Math.round(f.price_cents * (Number(f.qty) || 1)) : null, status: "to_buy",
+      notes: `${en ? "From" : "De"} ${first(f.created_by)}${f.note ? ": " + f.note : ""}${f.sku ? " · SKU " + f.sku : ""}${f.model ? " · " + (en ? "Model " : "Modelo ") + f.model : ""}`.slice(0, 500),
+      link: f.link || findLink(f) || null, item_no: f.internet_no || f.model || null };
+    const r = await sb.from("materials").insert(mat).select("id").single(); if (r.error) throw r.error;
+    const u = await sb.from("store_finds").update({ status: "on_list", material_id: r.data.id }).eq("id", f.id); if (u.error) throw u.error;
+  }
+  function modalFindReply(f, status) {
+    const en = L() === "en", price = status === "needs_price";
+    openModal(price ? (en ? "Needs a price first" : "Necesita precio primero") : (en ? "Not this one" : "Este no"), `<section class="card" style="flex-direction:row;gap:10px;align-items:center">${findThumb(f, 56)}<div class="grow"><b>${esc(f.name)}</b><span class="small">${esc(findSub(f, true))}</span></div></section>
+      <label class="f">${price ? (en ? "Message for them (optional)" : "Mensaje para ellos (opcional)") : (en ? "Tell them why" : "Diles por qué")}<textarea class="in" id="frR" rows="3" placeholder="${price ? (en ? "e.g. Backsplash wasn't in the contract. I'll send you a price." : "ej. No estaba en el contrato. Te mando precio.") : (en ? "e.g. Won't fit the 30 in. vanity. Try the 24 in." : "ej. No cabe. Busca el de 24.")}"></textarea></label>
+      <button class="btn primary" id="frGo">${price ? (en ? "Save and make a change order" : "Guardar y hacer cambio") : (en ? "Send" : "Mandar")}</button>`, (m) => {
+      m.querySelector("#frGo").onclick = async (e) => { const reply = val(m, "frR"); if (!price && !reply) { toast(en ? "Write a short reason." : "Escribe una razón corta."); return; }
+        const ok = await saving(e.target, async () => { const r = await sb.from("store_finds").update({ status, reply: reply || null }).eq("id", f.id); if (r.error) throw r.error; });
+        if (ok && price) modalChange({ body: `${f.name}${f.qty && Number(f.qty) !== 1 ? " ×" + f.qty : ""}${f.store ? " (" + f.store + ")" : ""}${f.note ? ". " + f.note : ""}`, translations: {}, lang: L() }); };
+    });
+  }
+  // A find on Ramon's list turns to "Bought" once its shopping-list line is bought.
+  let syncingFinds = false;
+  async function syncBoughtFinds() {
+    if (syncingFinds || !moneyReady()) return; syncingFinds = true;
+    try { const done = (S.D.finds || []).filter((f) => f.status === "on_list" && f.material_id && MX().mats.some((m) => m.id === f.material_id && m.status === "picked_up"));
+      if (done.length) { await sb.from("store_finds").update({ status: "bought" }).in("id", done.map((f) => f.id)); done.forEach((f) => (f.status = "bought")); } }
+    catch (e) {} finally { syncingFinds = false; }
+  }
   function pageCompras() {
     const en = L() === "en";
     if (!moneyReady()) return pageMoney();
@@ -1257,7 +1433,7 @@
     const done = MX().mats.filter((m) => !m.archived_at && m.status === "picked_up").slice(-8).reverse();
     const row = (m) => { const a = S.D.activities.find((x) => x.id === m.activity_id);
       return `<div class="item" style="flex-wrap:wrap"><button class="iconbtn" data-act="mat-next" data-id="${m.id}" aria-label="${en ? "Mark next step" : "Siguiente paso"}" style="border:1px solid var(--line);border-radius:8px;width:34px;height:34px">${m.status === "to_buy" ? "" : "✓"}</button><button class="grow" data-act="material" data-id="${m.id}" style="all:unset;cursor:pointer;display:flex;flex-direction:column;flex:1"><span class="ttl">${m.qty ? esc(String(m.qty)) + " × " : ""}${esc(m.name)}</span><span class="small">${matSt(m.status)} ${a ? esc(a.title) : ""}${m.est_cents ? " · " + fMoney(m.est_cents) : ""}${m.order_ref ? " · #" + esc(m.order_ref) : ""}${m.eta ? " · " + (en ? "arrives " : "llega ") + esc(fDate(m.eta)) : ""}</span></button>${linkLine(m) ? `<div style="flex-basis:100%;padding-left:44px">${linkLine(m)}</div>` : ""}</div>`; };
-    return `<div class="row"><button class="btn primary" data-act="add-material">+ ${en ? "Add item" : "Agregar"}</button><button class="btn ghost" data-act="add-cost">${en ? "Bought it: add receipt" : "Ya compré: recibo"}</button></div>
+    return `${findsForTeamCard()}<div class="row"><button class="btn primary" data-act="add-material">+ ${en ? "Add item" : "Agregar"}</button><button class="btn ghost" data-act="add-cost">${en ? "Bought it: add receipt" : "Ya compré: recibo"}</button></div>
       <div class="small">${en ? "Tap the box to move an item along: to buy → ordered → bought." : "Toca el cuadro: por comprar → pedido → comprado."}</div>
       ${Object.keys(byStore).sort().map((s) => `<section class="card"><h2>${esc(s)}</h2><div class="list">${byStore[s].map(row).join("")}</div></section>`).join("") || `<section class="card"><b>✓ ${en ? "Nothing to buy." : "Nada por comprar."}</b></section>`}
       ${done.length ? `<details class="card"><summary><b>${en ? "Recently bought" : "Comprado recientemente"}</b></summary><div class="list">${done.map(row).join("")}</div></details>` : ""}`;
@@ -1950,6 +2126,10 @@
       sub: `${p.sent_ref ? p.sent_ref + " · " : ""}${p.sent_at ? fAgo(p.sent_at) : ""}`, act: "pay-received", id: p.id, btn: en ? "Got it" : "Recibido" }));
     S.D.messages.filter((m) => m.needs_answer_from === S.email && !m.answered_at).forEach((m) => out.push({ chip: ["c-warn", en ? "Answer" : "Contestar"], title: `${first(m.author_email)}: “${msgText(m).slice(0, 70)}${msgText(m).length > 70 ? "…" : ""}”`,
       sub: `${en ? "Chat" : "Chat"} · ${fAgo(m.created_at)}`, go: "chat/" + m.thread_id }));
+    const finds = (S.D.finds || []).filter((f) => f.status === "requested");
+    if (finds.length) out.push({ chip: ["c-warn", en ? "Store" : "Tienda"], title: `${en ? nOf(finds.length, "store find", "store finds") : nOf(finds.length, "cosa de la tienda", "cosas de la tienda")} ${en ? "from" : "de"} ${[...new Set(finds.map((f) => first(f.created_by)))].join(en ? " & " : " y ")}`,
+      sub: finds.slice(0, 2).map((f) => f.name).join(", ") + (finds.length > 2 ? "…" : ""), go: "compras" });
+    (S.D.finds || []).filter((f) => f.status === "needs_price").forEach((f) => out.push({ chip: ["c-info", en ? "Price" : "Precio"], title: `${en ? "Send a price" : "Mandar precio"}: ${f.name}`, sub: `${first(f.created_by)} · ${findList(f)}`, act: "find-change", id: f.id, btn: en ? "Make change order" : "Hacer cambio" }));
     if (moneyReady()) {
       const J = jobTotals(), miss = missingLaborDays();
       if (miss.length) out.push({ chip: ["c-mute", en ? "Hours" : "Horas"], title: miss.length === 1 ? (en ? "A work day has no crew hours" : "Un día sin horas del equipo") : (en ? `${miss.length} work days have no crew hours` : `${miss.length} días sin horas del equipo`),
@@ -2091,6 +2271,7 @@
     const tile = (icon, title, sub, attrs) => `<button class="otile small" ${attrs}>${ic(icon, 24, 2)}<b>${esc(title)}</b><span>${esc(sub)}</span></button>`;
     return `<section class="card"><h2>${en ? `Send ${who} something` : `Mándale algo a ${who}`}</h2>
       <div class="otiles">
+        ${canDecide() && S.findsOk ? tile("cam", en ? "Store find" : "De la tienda", en ? "Snap the shelf tag; it goes on his list" : "Foto a la etiqueta y va a su lista", 'data-act="store-find"') : ""}
         ${tile("clip", en ? "File or photo" : "Archivo o foto", en ? "Receipt, permit, HOA letter, a look you like" : "Recibo, permiso, carta, una idea", 'data-act="fam-send" data-k="file"')}
         ${tile("ask", en ? "Ask a question" : "Hacer una pregunta", en ? `${who} gets a "needs an answer"` : `${who} lo ve como "falta contestar"`, 'data-act="fam-send" data-k="ask"')}
         ${canDecide() ? tile("tag", en ? "Ask for a price" : "Pedir precio", en ? "Guided, with photos and links" : "Guiado, con fotos y links", 'data-act="quote-request"') : ""}
@@ -3029,6 +3210,14 @@
       case "office-hours": { const h = hoursTarget(); if (h.id) modalLaborDay(h.id); else toast(h.label || "—"); break; }
       case "office-price": modalOfficePrice(); break;
       case "fam-send": modalFamSend(el.dataset.k); break;
+      case "store-find": modalStoreFind(null); break;
+      case "find-edit": { const f = (S.D.finds || []).find((x) => x.id === id); if (f) modalStoreFind(f); break; }
+      case "find-ask": { const f = (S.D.finds || []).find((x) => x.id === id); if (f) { const r = await sb.from("store_finds").update({ status: "requested" }).eq("id", f.id); if (r.error) toast(t("not_saved")); else { toast(L() === "en" ? "Sent to Ramon's list" : "Va a la lista de Ramon"); loadAll(); } } break; }
+      case "wish-filter": S.wishFilter = el.dataset.k || ""; render(); break;
+      case "find-accept": { const f = (S.D.finds || []).find((x) => x.id === id); if (f) { el.disabled = true; try { await findAccept(f); toast(L() === "en" ? "Added to your shopping list" : "Agregado a tu lista"); } catch (e) { toast(t("not_saved")); el.disabled = false; } loadAll(); } break; }
+      case "find-price": { const f = (S.D.finds || []).find((x) => x.id === id); if (f) modalFindReply(f, "needs_price"); break; }
+      case "find-decline": { const f = (S.D.finds || []).find((x) => x.id === id); if (f) modalFindReply(f, "declined"); break; }
+      case "find-change": { const f = (S.D.finds || []).find((x) => x.id === id); if (f) modalChange({ body: `${f.name}${f.store ? " (" + f.store + ")" : ""}${f.note ? ". " + f.note : ""}`, translations: {}, lang: L() }); break; }
       case "sub-agree": { const g = MX().agrees.find((x) => x.id === id); if (g) modalAgreement(g, S.D.activities.find((x) => x.id === g.activity_id)); break; }
       case "labor-day": modalLaborDay(id); break;
       case "link-costs": modalLinkCosts(); break;

@@ -45,6 +45,7 @@
     ],
     message_reads: [],
     message_reactions: [],
+    store_finds: [],
     attachments: [], flag_reviews: [], documents: [],
     contract: [{ project_id: P, total_cents: 2500000 }],
     payment_schedule: [{ id: PS1, project_id: P, n: 1, label: "Deposit", amount_cents: 100000, approved_at: new Date().toISOString() }, { id: PS2, project_id: P, n: 2, label: "After painting", amount_cents: 800000, approved_at: new Date().toISOString() }],
