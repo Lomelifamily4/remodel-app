@@ -100,11 +100,28 @@
     DB.selections.push({ id: "selb", project_id: P2, room_id: null, title: "Backsplash tile", need_by: d(3), current_version: 1, chosen_option: null, created_at: at(-6, 9, 0) });
     if (DB.work_budgets) { DB.work_budgets.push({ activity_id: B1, project_id: P2, materials_cents: 1500000, labor_cents: 600000, subs_cents: 0 }, { activity_id: B2, project_id: P2, materials_cents: 900000, labor_cents: 0, subs_cents: 700000 }); DB.crew_logs.push({ id: "clb", project_id: P2, activity_id: B1, work_day: d(-3), entries: [{ name: "Luis", hours: 8 }], total_hours: 8, cost_cents: 21600 }); DB.materials.push({ id: "mb1", project_id: P2, activity_id: B2, name: "Sink clips", qty: 4, est_cents: 2400, status: "to_buy" }); }
   }
+  // Estimate on the Smith job (window.__EST = "draft" | "sent" | "accepted").
+  const EST = window.__EST === undefined ? (MULTI ? "accepted" : null) : window.__EST;
+  DB.estimates = []; DB.estimate_lines = []; DB.estimate_line_costs = []; DB.estimate_usage = [];
+  if (MULTI && EST) {
+    DB.estimates.push({ project_id: P2, status: EST, notes: "Not included:\n• Electrical, plumbing and gas work\n• Landscaping and the water fountain", sent_at: EST !== "draft" ? new Date().toISOString() : null });
+    const L1 = { id: "el1", project_id: P2, n: 1, section: "base", title: "Demolition and removal", details: "Demo crew removes existing hardscape and debris", unit: "day", unit_price_cents: 150000, est_qty: 2, status: "active", activity_id: null };
+    const L2 = { id: "el2", project_id: P2, n: 2, section: "base", title: "Light leveling", details: "Grading after removal", unit: "included", unit_price_cents: 0, est_qty: 1, status: "active" };
+    const L3 = { id: "el3", project_id: P2, n: 3, section: "base", title: "Portable restroom", unit: "lump", unit_price_cents: 15000, est_qty: 1, status: "active" };
+    const L4 = { id: "el4", project_id: P2, n: 4, section: "base", title: "Debris haul-off", unit: "load", unit_price_cents: 30000, est_qty: 2, status: "active" };
+    const L5 = { id: "el5", project_id: P2, n: 5, section: "base", title: "Materials", unit: "at_cost", unit_price_cents: 0, est_qty: 1, status: "active" };
+    const A1 = { id: "ea1", project_id: P2, n: 1, section: "addon", title: "Paver patio", details: "Pavers on compacted base", unit: "sqft", unit_price_cents: 1800, est_qty: 400, status: "active", requested_at: window.__ADDON_REQ ? new Date().toISOString() : null, requested_by: window.__ADDON_REQ ? "kim@x.com" : null };
+    const A2 = { id: "ea2", project_id: P2, n: 2, section: "addon", title: "Turf area", unit: "sqft", unit_price_cents: 1200, est_qty: 300, status: "active" };
+    DB.estimate_lines.push(L1, L2, L3, L4, L5, A1, A2);
+    DB.estimate_line_costs.push({ line_id: "el1", project_id: P2, unit_cost_cents: 90000 }, { line_id: "el4", project_id: P2, unit_cost_cents: 18000 });
+    if (EST === "accepted") DB.estimate_usage.push({ id: "eu1", project_id: P2, line_id: "el1", day: d(-1), qty: 1, billed_schedule_id: null }, { id: "eu2", project_id: P2, line_id: "el4", day: d(-1), qty: 1, billed_schedule_id: null });
+  }
   const JOB = (pid, name, role, money, extra) => Object.assign({ project_id: pid, name, role, language: LANG, sees_money: money, member_name: (DB.members.find((m) => m.email === ME) || { name: "Donna Office" }).name, address: "", is_pilot: false, status: "active", logo: "", company_role: null, lead_name: null, target_finish: null, job_role: role, settings: (DB.projects.find((x) => x.id === pid) || {}).settings || {} }, extra || {});
   function myJobs() {
     const jam = JOB(P, "Jamison Remodel", ROLE, true, { is_pilot: true, logo: "/brand/logo.png", lead_name: "Ramon Rodriguez", address: "Jamison home" });
     if (MULTI === "owner") return [JOB(P2, "Smith Kitchen", "owner", true, { company_role: "owner", address: "123 Main St, Oceanside", lead_name: "Tony Reyes", target_finish: d(9) }), JOB(P3, "Lee Bath", "owner", true, { company_role: "owner", address: "48 Pine Ave, Vista", lead_name: null }), Object.assign(jam, { company_role: "owner", role: "owner" })];
     if (MULTI === "office") return [JOB(P2, "Smith Kitchen", "admin", false, { company_role: "office", job_role: null, address: "123 Main St, Oceanside", lead_name: "Tony Reyes" }), JOB(P3, "Lee Bath", "admin", false, { company_role: "office", job_role: null, address: "48 Pine Ave, Vista" })];
+    if (MULTI === "family") return [JOB(P2, "Smith Kitchen", "decision", true, { address: "123 Main St, Oceanside", lead_name: "Tony Reyes" })];
     if (MULTI === "lead2") return [jam, JOB(P2, "Smith Kitchen", "lead", false, { address: "123 Main St, Oceanside", lead_name: "Ramon Rodriguez", target_finish: d(9) })];
     return [jam];
   }
@@ -137,6 +154,9 @@
         },
         rpc: async (fn, args) => {
           window.__CALLS.push(["rpc", fn, args]);
+          if (fn === "estimate_scope") return { data: (DB.estimate_lines || []).filter((l) => l.project_id === args.p).map((l) => ({ id: l.id, n: l.n, section: l.section, title: l.title, details: l.details, unit: l.unit, est_qty: l.est_qty, activity_id: l.activity_id, status: l.status, used: (DB.estimate_usage || []).filter((u) => u.line_id === l.id).reduce((s2, u) => s2 + u.qty, 0) })) };
+          if (fn === "request_addon") { const l = DB.estimate_lines.find((x) => x.id === args.p_line); if (l) { l.requested_at = new Date().toISOString(); l.requested_by = ME; } return { data: "ok" }; }
+          if (fn === "accept_estimate") return { data: "ok" };
           if (fn === "my_jobs") return window.__NO_MY_JOBS ? { data: null, error: { message: "function my_jobs() does not exist" } } : { data: myJobs() };
           if (fn === "budget_lights") return { data: { ok: true, asof: d(-((new Date().getDay() + 7) % 7 || 7)), materials: "ok", labor: "watch", subs: "none", sub_invoices: "match", pay_next: "Cabinets set", pay_late: 0, pay_waiting: 1 } };
           if (fn === "create_job") return MULTI === "owner" ? { data: "44444444-4444-4444-8444-444444444444" } : { data: null, error: { message: "owners only" } };

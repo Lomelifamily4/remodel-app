@@ -297,6 +297,11 @@
       costLines: q("cost_lines", "*", (x) => x.is("archived_at", null).order("n")),
     });
     if (["owner", "admin"].includes(role) || leadFullFlag) optional.crewRates = q("crew_rates");
+    // Estimate: lines with prices only where the database allows (team with full money, or the family once sent); a no-money lead gets scope only.
+    if (role !== "sub") Object.assign(optional, { estimate: q("estimates", "*", (x) => x.maybeSingle()), estUsage: q("estimate_usage", "*", (x) => x.order("day")) });
+    if (seesMoney || role === "owner" || leadFullFlag) optional.estLines = q("estimate_lines", "*", (x) => x.is("archived_at", null).order("n"));
+    else if (role === "lead" || role === "admin") optional.estScope = sb.rpc("estimate_scope", { p: P }); // office team and no-money leads: scope, no prices
+    if ((["owner", "admin"].includes(role) && seesMoney) || leadFullFlag) optional.estCosts = q("estimate_line_costs");
     if (role !== "sub") Object.assign(optional, { agreements: q("agreements", "*", (x) => x.is("archived_at", null).order("number")), agreementSigs: q("agreement_signatures", "*", (x) => x.order("created_at")), consents: q("esign_consents", "email,created_at") });
     const oKeys = Object.keys(optional); const oRes = Promise.all(oKeys.map((k) => optional[k]));
     const keys = Object.keys(tasks);
@@ -455,6 +460,7 @@
     else if ((a === "money" || a === "compras") && isTeam()) { S.tab = "files"; S.page = { type: a }; }
     else if (["agreements", "docs", "subs"].includes(a)) { S.tab = "files"; S.page = isTeam() ? { type: a } : null; }
     else if (a === "wishlist" && !isSub()) { S.tab = "rooms"; S.page = { type: "wishlist" }; }
+    else if (a === "estimate" && isTeam()) { S.tab = "files"; S.page = { type: "estimate" }; }
     else if (a === "scorecard" && isTeam()) { S.tab = "files"; S.page = { type: "scorecard", lead: b === "lead" }; }
   }
   window.addEventListener("hashchange", () => {
@@ -487,6 +493,7 @@
       else if (S.page && S.page.type === "docs") body = filesDocs();
       else if (S.page && S.page.type === "wishlist") body = isSub() ? "" : pageWishlist();
       else if (S.page && S.page.type === "subs") body = isTeam() ? pageSubAgreements() : "";
+      else if (S.page && S.page.type === "estimate") body = isTeam() ? pageEstimate() : "";
       else if (S.page && S.page.type === "scorecard") body = isTeam() ? pageScorecard(!!S.page.lead) : "";
       else body = ({ project: viewProject, schedule: viewSchedule, rooms: viewRooms, chat: viewChat, files: viewFiles }[S.tab] || viewProject)();
     } catch (e) { console.error(e); body = `<div class="card"><b>Something went wrong showing this screen.</b><span class="muted">${esc(e.message)}</span></div>`; }
@@ -539,6 +546,7 @@
     if (S.page.type === "room") return roomName(S.page.id) || t("room");
     if (S.page.type === "people") return S.role === "lead" ? (L() === "en" ? "Subcontractors" : "Subcontratistas") : t("people");
     if (S.page.type === "log") return L() === "en" ? "Daily log" : "Bitácora diaria";
+    if (S.page.type === "estimate") return L() === "en" ? "Estimate" : "Presupuesto";
     if (S.page.type === "scorecard") return S.page.lead || !(isOwner() && S.seesMoney) ? (L() === "en" ? "Job scorecard" : "Reporte de la obra") : (L() === "en" ? "Job scorecard + money" : "Reporte + dinero");
     if (S.page.type === "money") return L() === "en" ? "Job money" : "Dinero de la obra";
     if (S.page.type === "compras") return L() === "en" ? "Shopping list" : "Lista de compras";
@@ -1988,10 +1996,15 @@
 
   function agrRows(a) {
     const en = L() === "en", b = a.body || {}, rows = [];
+    if (b.estimate) {
+      rows.push([en ? "Estimated total" : "Total estimado", fMoney(a.amount_cents)]);
+      if (b.est_days) rows.push([en ? "Working days (about)" : "Días de trabajo (aprox.)", String(b.est_days)]);
+    } else {
     if (a.amount_cents) rows.push([en ? "This change" : "Este cambio", (a.amount_cents > 0 ? "+" : "−") + fMoney(Math.abs(a.amount_cents))]);
     if (b.new_total_cents) rows.push([en ? "New project total" : "Nuevo total", fMoney(b.new_total_cents)]);
+    }
     if (a.days_impact) rows.push([en ? "Schedule" : "Días", (a.days_impact > 0 ? "+" : "") + a.days_impact + (en ? " days" : " días")]);
-    if (b.payment_effect) rows.push([en ? "Payments" : "Pagos", b.payment_effect]);
+    if (b.payment_effect) rows.push([b.estimate ? (en ? "Billing" : "Cobro") : (en ? "Payments" : "Pagos"), b.payment_effect]);
     if (a.valid_until) rows.push([en ? "Price good until" : "Válido hasta", fDate(a.valid_until)]);
     return rows;
   }
@@ -2036,6 +2049,7 @@
           const ap = await sb.rpc("approve_record", { p_kind: "change", p_record: a.body.change_id, p_version: a.source_version || 1, p_decision: "approved", p_summary: summary, p_device: navigator.userAgent.slice(0, 180) });
           if (ap.error) console.warn(ap.error); notify("change_approved", a.body.change_id);
         } else notify("agreement_signed", a.id);
+        if (res.complete && a.kind === "contract" && (a.body || {}).estimate) { const ae = await sb.rpc("accept_estimate", { p_agreement: a.id }); if (ae.error) console.warn(ae.error); }
         if (res.complete) api("agreement-pdf", { agreement_id: a.id, email: true }).catch(() => {}); // the signed PDF goes to everyone's email
       });
     });
@@ -2209,6 +2223,7 @@
       const noPrice = MX().mats.filter((m) => !m.archived_at && ["ordered", "backordered"].includes(m.status) && !m.est_cents);
       if (noPrice.length) out.push({ chip: ["c-mute", en ? "Price" : "Precio"], title: en ? nOf(noPrice.length, "ordered item has no price", "ordered items have no price") : nOf(noPrice.length, "pedido sin precio", "pedidos sin precio"), sub: noPrice.slice(0, 2).map((m) => m.name).join(", "), go: "compras" });
     }
+    try { estTodos(en).forEach((x) => out.push(x)); } catch (e) { console.warn(e); }
     return out;
   }
   function officeRow(x) {
@@ -2271,7 +2286,10 @@
     const owed = subsList.reduce((t2, g) => t2 + Math.max(0, Number(g.agreed_cents || 0) - MX().costs.filter((c) => c.agreement_id === g.id).reduce((u, c) => u + costAmt(c), 0)), 0);
     const area = (title, sub, attrs, badge) => `<button class="item" ${attrs}><div class="grow"><span class="ttl">${esc(title)}${badge ? ` <span class="chip c-warn">${badge}</span>` : ""}</span><span class="small">${esc(sub)}</span></div>${ic("chev", 18, 2)}</button>`;
     const rem = (() => { const total = (S.D.contract && S.D.contract.total_cents) || 0; const r = revenueParts(); return total ? r.revenue - r.received : null; })();
+    const eT = estReady() ? estTotals() : null, eSt = estStatus();
+    const estArea = estReady() ? area(en ? "Estimate" : "Presupuesto", estBase().length ? `${estSeesPrices() ? fM(eT.total) + " · " : ""}${eT.days ? (en ? "about " : "aprox. ") + qtyTxt(eT.days, "day") + " · " : ""}${eSt === "accepted" ? (en ? "signed" : "firmado") : eSt === "sent" ? (en ? "waiting for signature" : "falta firma") : (en ? "draft" : "borrador")}` : (en ? "Read a proposal PDF or add lines" : "Lee una propuesta o agrega líneas"), 'data-go="estimate"', estAddons().filter((l) => addonState(l) === "requested").length || "") : "";
     const areas = `<section class="card"><h2>${en ? "Everything else" : "Todo lo demás"}</h2><div class="list">
+      ${estArea}
       ${area(en ? "Agreements & payments" : "Acuerdos y pagos", `${ags.filter((a) => a.status !== "draft").length} ${en ? "agreements" : "acuerdos"} · ${en ? "payment plan" : "plan de pagos"}${rem != null ? ` · ${en ? "balance" : "saldo"} ${fMoney(rem)}` : ""}`, 'data-go="agreements"', drafts + sentPays || "")}
       ${ready && seesProfit() ? area(en ? "Subcontractors" : "Subcontratistas", subsList.length ? `${subsList.length} ${en ? "agreements" : "acuerdos"}${owed ? ` · ${fM(owed)} ${en ? "still to pay" : "por pagar"}` : ""}` : (en ? "Sub agreements and payments" : "Acuerdos y pagos a subs"), 'data-go="subs"') : ""}
       ${ready ? area(canRates() ? (en ? "Crew & rates" : "Equipo y tarifas") : (en ? "Crew" : "Equipo"), `${(S.D.crew || []).filter((c) => c.active !== false).length} ${en ? "people" : "personas"}`, 'data-act="crew-rates"') : ""}
@@ -2398,7 +2416,7 @@
     // hero first, then anything waiting, then how it works / the list, then money details, history and documents
     const heroEnd = pay.indexOf("</section>") + "</section>".length;
     const hero = S.seesMoney ? pay.slice(0, heroEnd) : "", rest = S.seesMoney ? pay.slice(heroEnd) : "";
-    return hero + agreementsSection() + calm + sendRamonCard() + how + rest + act + filesDocs();
+    return hero + familyEstimateCard() + agreementsSection() + calm + sendRamonCard() + how + rest + act + filesDocs();
   }
   function filesPayments() {
     let money = "";
@@ -3175,6 +3193,7 @@
 
   /* ------------------------------------------------------------------ events */
   function bind() {
+    const ep = $app.querySelector("#estPdf"); if (ep) ep.onchange = (e) => { const f = e.target.files[0]; e.target.value = ""; if (f) estReadPdf(f); };
     $app.querySelectorAll("[data-tab]").forEach((b) => (b.onclick = () => { S.page = null; S.tab = b.dataset.tab; go(b.dataset.tab === "chat" ? "chat" : b.dataset.tab); }));
     $app.querySelectorAll("[data-go]").forEach((b) => (b.onclick = (e) => { e.preventDefault(); go(b.dataset.go); }));
     $app.querySelectorAll("[data-sched]").forEach((b) => (b.onclick = (e) => { e.preventDefault(); S.schedView = b.dataset.sched; LS.set("ra-sched-view", S.schedView); go("schedule"); }));
@@ -3188,6 +3207,19 @@
       case "back": history.length > 1 ? history.back() : go(S.tab); break;
       case "settings": modalSettings(); break;
       case "all-jobs": location.hash = "jobs"; break;
+      case "est-line": { const l = id ? (S.D.estLines || []).find((x) => x.id === id) : null; modalEstLine(l, !!el.dataset.addon); break; }
+      case "est-line-view": { const l = estLinesAll().find((x) => x.id === id); if (l) openModal(esc(l.title), `<span class="small">${esc(estSeesPrices() ? priceTxt(l) : qtyTxt(l.est_qty, l.unit))}</span>${l.details ? `<p>${esc(l.details)}</p>` : ""}<span class="small">${qtyTxt(lineUsed(l), l.unit)} ${L() === "en" ? "used" : "usados"}</span>${estStatus() === "accepted" && l.section === "base" ? `<span class="small">${L() === "en" ? "Signed. A change is a change order." : "Firmado. Un cambio es una orden de cambio."}</span>` : ""}`); break; }
+      case "est-send": try { await estSend(); } catch (e) { console.warn(e); toast(e.message || t("not_saved")); } break;
+      case "est-notes": modalEstNotes(); break;
+      case "est-log": modalEstLog(); break;
+      case "est-bill": modalEstBill(); break;
+      case "est-sched": modalEstSched(); break;
+      case "est-want": { const r = await sb.rpc("request_addon", { p_line: id }); if (r.error || !["ok", "already"].includes(r.data)) { toast(t("not_saved")); break; }
+        const l = (S.D.estLines || []).find((x) => x.id === id), th = (S.D.threads || []).find((x) => x.kind === "general");
+        if (l && th && r.data === "ok") { const body = (L() === "en" ? "I'm interested in this add-on from the estimate: " : "Me interesa este extra del presupuesto: ") + l.title; await queueMessage({ thread_id: th.id, kind: "text", body, meta: { estimate_line: l.id } }); }
+        toast(L() === "en" ? "✓ Sent. You'll get a price to sign." : "✓ Enviado. Te llega un precio para firmar."); loadAll(); break; }
+      case "est-addon": { const l = (S.D.estLines || []).find((x) => x.id === id); if (!l) { go("estimate"); break; } if (!seesProfit()) { go("estimate"); break; }
+        try { await estAddonToChange(l); } catch (e) { console.warn(e); toast(e.message || t("not_saved")); } break; }
       case "job-details": closeModal(true); modalJob(jobRow(S.project.id)); break;
       case "print": window.print(); break;
       case "add-sel": modalAddSelection(id); break;
@@ -3443,6 +3475,293 @@
         break;
       }
     }
+  }
+
+  /* ------------------------------------------------------------------ Estimate: the proposal as line items */
+  // Base lines are what the family signs for; add-ons are offered later ("I'm interested" -> a signed change order).
+  // Usage (days worked, loads hauled) is logged by the team, shown to the family and billed with one tap.
+  // Prices: team with full money rights writes; the family sees them once sent. Your cost per line: owners/admin only.
+  // A lead without money sees scope and quantities only (estimate_scope()).
+  const EST_UNITS = { day: ["per day", "por día", "day", "days", "día", "días"], load: ["per load", "por viaje", "load", "loads", "viaje", "viajes"], each: ["each", "c/u", "", "", "", ""],
+    hour: ["per hour", "por hora", "hour", "hours", "hora", "horas"], sqft: ["per sq ft", "por pie²", "sq ft", "sq ft", "pie²", "pies²"], lump: ["flat price", "precio fijo", "", "", "", ""],
+    at_cost: ["at cost", "al costo", "", "", "", ""], included: ["included", "incluido", "", "", "", ""] };
+  const estReady = () => Array.isArray(S.D.estLines) || Array.isArray(S.D.estScope);
+  const estSeesPrices = () => Array.isArray(S.D.estLines);
+  const estLinesAll = () => (estSeesPrices() ? S.D.estLines : (S.D.estScope || [])).filter((l) => !l.archived_at).slice().sort((a, b) => (a.section === b.section ? a.n - b.n : a.section === "base" ? -1 : 1));
+  const estBase = () => estLinesAll().filter((l) => l.section === "base" && l.status !== "declined");
+  const estAddons = () => estLinesAll().filter((l) => l.section === "addon" && l.status !== "declined");
+  const estStatus = () => (S.D.estimate && S.D.estimate.status) || "draft";
+  const estCounts = (u) => ["day", "load", "each", "hour", "sqft"].includes(u); // units that are used up and billed by quantity
+  const estFree = (u) => u === "at_cost" || u === "included";
+  const lineTotal = (l) => (estFree(l.unit) ? 0 : l.unit === "lump" ? Number(l.unit_price_cents || 0) : Math.round(Number(l.unit_price_cents || 0) * Number(l.est_qty || 0)));
+  const estUsageOf = (l) => (S.D.estUsage || []).filter((u) => u.line_id === l.id && !u.archived_at);
+  const lineUsed = (l) => (l.used != null && !estSeesPrices() ? Number(l.used) : estUsageOf(l).reduce((s, u) => s + Number(u.qty || 0), 0));
+  const qtyTxt = (n, unit) => { const u = EST_UNITS[unit] || EST_UNITS.each, en = L() === "en", v = Math.round(Number(n || 0) * 100) / 100; if (!u[2]) return String(v); return `${v} ${en ? (v === 1 ? u[2] : u[3]) : (v === 1 ? u[4] : u[5])}`; };
+  const unitTxt = (u) => (EST_UNITS[u] || EST_UNITS.each)[L() === "en" ? 0 : 1];
+  const priceTxt = (l) => estFree(l.unit) ? unitTxt(l.unit) : l.unit === "lump" ? fMoney(l.unit_price_cents) : l.unit === "each" ? `${fMoney(l.unit_price_cents)} ${unitTxt("each")} × ${qtyTxt(l.est_qty, "each")}` : `${fMoney(l.unit_price_cents)} ${unitTxt(l.unit)} × ${qtyTxt(l.est_qty, l.unit)}`;
+  function estTotals() {
+    const base = estBase(), days = base.filter((l) => l.unit === "day").reduce((s, l) => s + Number(l.est_qty || 0), 0);
+    const total = base.reduce((s, l) => s + lineTotal(l), 0);
+    const usedCents = base.filter((l) => estCounts(l.unit)).reduce((s, l) => s + Math.round(Number(l.unit_price_cents || 0) * lineUsed(l)), 0);
+    const daysUsed = base.filter((l) => l.unit === "day").reduce((s, l) => s + lineUsed(l), 0);
+    const approvedAdd = estAddons().filter((l) => addonState(l) === "approved").reduce((s, l) => s + lineTotal(l), 0);
+    const atCost = base.some((l) => l.unit === "at_cost");
+    const cost = estSeesPrices() && Array.isArray(S.D.estCosts) ? base.reduce((s, l) => { const c = S.D.estCosts.find((x) => x.line_id === l.id); return s + (c ? (l.unit === "lump" ? Number(c.unit_cost_cents) : Math.round(Number(c.unit_cost_cents) * Number(l.est_qty || 0))) : 0); }, 0) : null;
+    return { total, days: Math.round(days * 10) / 10, usedCents, daysUsed, approvedAdd, atCost, cost, hasCost: !!(estSeesPrices() && (S.D.estCosts || []).length) };
+  }
+  function addonState(l) {
+    if (l.change_id) { const c = (S.D.changes || []).find((x) => x.id === l.change_id); if (c && c.status === "approved") return "approved"; if (c && ["declined", "withdrawn"].includes(c.status)) return "declined"; return "sent"; }
+    return l.requested_at ? "requested" : "offered";
+  }
+  const unbilled = () => (S.D.estUsage || []).filter((u) => !u.archived_at && !u.billed_schedule_id).map((u) => ({ u, l: (S.D.estLines || []).find((x) => x.id === u.line_id) })).filter((x) => x.l && estCounts(x.l.unit));
+  const famName = () => { const fam = (S.D.members || []).filter((m) => m.role === "decision" && m.status !== "removed"); return fam.length ? fam.map((m) => first(m.email)).join(L() === "en" ? " and " : " y ") : (L() === "en" ? "the family" : "la familia"); };
+
+  // If the family signed but their phone lost signal before the estimate was marked signed, finish it here (safe to repeat).
+  function estRepair() {
+    const e = S.D.estimate; if (!e || e.status !== "sent" || !e.agreement_id || S.estRepairing) return;
+    const a = (S.D.agreements || []).find((x) => x.id === e.agreement_id);
+    if (a && a.status === "complete") { S.estRepairing = true; sb.rpc("accept_estimate", { p_agreement: a.id }).then(() => { S.estRepairing = false; loadAll(); }, () => { S.estRepairing = false; }); }
+  }
+  // ---- Team page (#estimate)
+  function pageEstimate() {
+    const en = L() === "en"; estRepair();
+    if (!estReady()) return `<section class="card"><b>${en ? "The estimate isn't turned on yet." : "El presupuesto aún no está activo."}</b><span class="small">${en ? "It turns on after Marc runs the estimate SQL." : "Se activa con el SQL del presupuesto."}</span></section>`;
+    const prices = estSeesPrices(), edit = prices && seesProfit(), st = estStatus(), locked = st === "accepted", T = estTotals();
+    const stChip = st === "accepted" ? `<span class="chip c-ok">✓ ${en ? "Signed" : "Firmado"}</span>` : st === "sent" ? `<span class="chip c-warn">⏳ ${en ? "Waiting to be signed" : "Falta firma"}</span>` : `<span class="chip c-mute">${en ? "Draft · team only" : "Borrador · solo equipo"}</span>`;
+    const margin = T.hasCost && T.total ? Math.round(((T.total - T.cost) / T.total) * 100) : null;
+    const lineRow = (l) => {
+      const used = lineUsed(l), c = prices && (S.D.estCosts || []).find((x) => x.line_id === l.id);
+      const usedTxt = estCounts(l.unit) && (used || (l.section === "base" && estStatus() === "accepted")) ? `${qtyTxt(used, l.unit)} ${en ? "of" : "de"} ${qtyTxt(l.est_qty, l.unit)} ${en ? "used" : "usados"}` : "";
+      const st2 = l.section === "addon" ? addonState(l) : null;
+      const chip = st2 === "requested" ? `<span class="chip c-warn">! ${en ? "Requested" : "Lo pidieron"}</span>` : st2 === "sent" ? `<span class="chip c-info">${en ? "Sent to sign" : "Para firmar"}</span>` : st2 === "approved" ? `<span class="chip c-ok">✓ ${en ? "Approved" : "Aprobado"}</span>` : "";
+      return `<button class="item" ${edit && !(locked && l.section === "base") ? `data-act="est-line" data-id="${l.id}"` : `data-act="est-line-view" data-id="${l.id}"`}><div class="grow"><span class="ttl">${esc(l.title)} ${chip}</span>
+        <span class="small">${prices ? esc(priceTxt(l)) : esc(estFree(l.unit) ? unitTxt(l.unit) : l.unit === "lump" ? (en ? "Flat price" : "Precio fijo") : qtyTxt(l.est_qty, l.unit))}${usedTxt ? " · " + esc(usedTxt) : ""}${l.activity_id ? " · 📅 " + (en ? "on the schedule" : "en la agenda") : ""}</span>
+        ${c && l.unit !== "at_cost" && l.unit !== "included" ? `<span class="small">${en ? "Your cost" : "Tu costo"} ${fMoney(c.unit_cost_cents)}${l.unit === "lump" ? "" : " " + esc(unitTxt(l.unit))}${lineTotal(l) ? ` · ${en ? "margin" : "margen"} ${Math.round(((lineTotal(l) - (l.unit === "lump" ? Number(c.unit_cost_cents) : Number(c.unit_cost_cents) * Number(l.est_qty))) / lineTotal(l)) * 100)}%` : ""}</span>` : ""}</div>
+        ${prices && !estFree(l.unit) ? `<b class="num">${fMoney(lineTotal(l))}</b>` : `<span class="small">${esc(estFree(l.unit) ? unitTxt(l.unit) : "")}</span>`}</button>`;
+    };
+    const base = estBase(), adds = estAddons(), ub = prices ? unbilled() : [];
+    const ubCents = ub.reduce((s, x) => s + Math.round(Number(x.l.unit_price_cents) * Number(x.u.qty)), 0);
+    const dayLinesOff = base.filter((l) => l.unit === "day" && !l.activity_id);
+    const notInc = ((S.D.estimate || {}).notes || "").trim();
+    return `<section class="card focal"><div class="rowh"><h2>${en ? "Estimate" : "Presupuesto"}</h2>${stChip}</div>
+        ${prices ? `<div class="rowh"><span>${en ? "Base work" : "Trabajo base"}</span><b class="kbig sm">${fMoney(T.total)}</b></div>` : ""}
+        <span class="small">${[T.days ? `${en ? "About" : "Aprox."} ${qtyTxt(T.days, "day")}` : "", T.daysUsed ? `${qtyTxt(T.daysUsed, "day")} ${en ? "worked so far" : "trabajados"}` : "", prices && T.usedCents ? `${fMoney(T.usedCents)} ${en ? "used so far" : "usado hasta hoy"}` : "", T.atCost ? (en ? "materials at cost, with receipts" : "materiales al costo con recibos") : ""].filter(Boolean).join(" · ")}</span>
+        ${margin != null && isOwner() ? `<span class="small">${en ? "Your cost" : "Tu costo"} ${fMoney(T.cost)} · ${en ? "margin" : "margen"} <b>${margin}%</b> · ${en ? "only owners see this" : "solo dueños"}</span>` : ""}
+        ${edit && !locked ? `<div class="row"><label class="btn ghost" style="position:relative">${ic("file", 18, 2)} ${en ? "Read proposal" : "Leer propuesta"}<input type="file" id="estPdf" accept="application/pdf,image/*" style="position:absolute;inset:0;opacity:0"></label><button class="btn ghost" data-act="est-line" data-id="">+ ${en ? "Line" : "Línea"}</button></div>` : ""}
+        ${edit && !locked && base.length ? `<button class="btn primary" data-act="est-send">${st === "sent" ? (en ? "Send the updated estimate to sign" : "Mandar presupuesto actualizado") : (en ? `Send to ${famName()} to sign` : `Mandar a ${famName()} para firmar`)}</button>` : ""}
+        ${locked ? `<span class="small">${en ? "Signed: base lines are part of the contract. A change to them is a change order." : "Firmado: las líneas base son parte del contrato. Un cambio es una orden de cambio."}</span>` : ""}</section>
+      ${isTeam() && base.some((l) => estCounts(l.unit)) ? `<section class="card"><div class="rowh"><div style="display:flex;flex-direction:column;gap:2px"><b>${en ? "Log the work done" : "Registrar lo trabajado"}</b><span class="small">${en ? "Days worked, loads hauled. The family sees it; you bill from it." : "Días trabajados, viajes. La familia lo ve; con eso cobras."}</span></div><button class="btn primary small" data-act="est-log">${en ? "Log today" : "Registrar hoy"}</button></div>
+        ${prices && ub.length && seesProfit() ? `<div class="rowh"><span>${en ? "Ready to bill" : "Listo para cobrar"}: <b>${fMoney(ubCents)}</b> · ${ub.length} ${en ? (ub.length === 1 ? "entry" : "entries") : "registros"}</span><button class="btn small ghost" data-act="est-bill">${en ? "Bill it" : "Cobrar"}</button></div>` : ""}</section>` : ""}
+      ${edit && dayLinesOff.length ? `<section class="card"><div class="rowh"><div style="display:flex;flex-direction:column;gap:2px"><b>${en ? "Put it on the schedule" : "Ponerlo en la agenda"}</b><span class="small">${dayLinesOff.map((l) => `${esc(l.title)} · ${qtyTxt(l.est_qty, "day")}`).join(" · ")}</span></div><button class="btn small ghost" data-act="est-sched">${en ? "Schedule" : "Agendar"}</button></div></section>` : ""}
+      <h2 class="sh">${en ? "Base work" : "Trabajo base"}</h2><section class="card">${base.length ? `<div class="list">${base.map(lineRow).join("")}</div>` : `<span class="muted">${edit ? (en ? "No lines yet. Read a proposal PDF or add a line." : "Sin líneas. Lee una propuesta o agrega una línea.") : (en ? "No estimate yet." : "Aún no hay presupuesto.")}</span>`}
+        ${prices && base.length ? `<div class="kvrow"><b>${en ? "Estimated total" : "Total estimado"}</b><b class="num">${fMoney(T.total)}</b></div>` : ""}</section>
+      ${notInc || edit ? `<section class="card"><div class="rowh"><b>${en ? "Not included / notes for the family" : "No incluye / notas"}</b>${edit && !locked ? `<button class="btn small ghost" data-act="est-notes">${en ? "Edit" : "Editar"}</button>` : ""}</div><span class="small" style="white-space:pre-line">${esc(notInc || (en ? "Nothing written yet." : "Nada todavía."))}</span></section>` : ""}
+      <h2 class="sh">${en ? "Add-ons to offer" : "Extras para ofrecer"}</h2><div class="small sub2">${en ? "The family sees these under the estimate and can tap I'm interested." : "La familia los ve y puede tocar Me interesa."}</div>
+      <section class="card">${adds.length ? `<div class="list">${adds.map(lineRow).join("")}</div>` : `<span class="muted">${en ? "No add-ons yet." : "Sin extras."}</span>`}${edit ? `<button class="btn ghost" data-act="est-line" data-id="" data-addon="1">+ ${en ? "Add-on" : "Extra"}</button>` : ""}</section>`;
+  }
+
+  // ---- Family card (Binder): the budget they agreed to, what's used, add-ons to pick
+  function familyEstimateCard() {
+    if (!estSeesPrices() || isTeam() || !["sent", "accepted"].includes(estStatus())) return "";
+    estRepair();
+    const en = L() === "en", T = estTotals(), base = estBase(), adds = estAddons(), st = estStatus();
+    const pct = T.total ? Math.min(100, Math.round((T.usedCents / T.total) * 100)) : 0;
+    const notInc = ((S.D.estimate || {}).notes || "").trim();
+    const addRow = (l) => { const s = addonState(l);
+      return `<div class="item" style="cursor:default"><div class="grow"><span class="ttl">${esc(l.title)}</span>${l.details ? `<span class="small">${esc(l.details)}</span>` : ""}<span class="small">${esc(priceTxt(l))}${!estFree(l.unit) && l.unit !== "lump" ? " · " + fMoney(lineTotal(l)) : ""}</span></div>
+        ${s === "offered" && canDecide() ? `<button class="btn small primary" data-act="est-want" data-id="${l.id}">${en ? "I'm interested" : "Me interesa"}</button>` : s === "requested" ? `<span class="chip c-warn">⏳ ${en ? "Asked" : "Pedido"}</span>` : s === "sent" ? `<span class="chip c-info">${en ? "Ready to sign" : "Para firmar"}</span>` : s === "approved" ? `<span class="chip c-ok">✓ ${en ? "Added" : "Agregado"}</span>` : ""}</div>`; };
+    return `<section class="card focal"><div class="rowh"><h2>${en ? "Your budget" : "Tu presupuesto"}</h2>${st === "accepted" ? `<span class="chip c-ok">✓ ${en ? "Signed" : "Firmado"}</span>` : `<span class="chip c-warn">${en ? "Waiting for your signature" : "Falta tu firma"}</span>`}</div>
+        <div class="rowh"><span>${en ? "Estimated total" : "Total estimado"}</span><b class="kbig sm">${fMoney(T.total)}</b></div>
+        <span class="small">${T.days ? `${en ? "About" : "Aprox."} ${qtyTxt(T.days, "day")} ${en ? "of work" : "de trabajo"}` : ""}${T.atCost ? (T.days ? " · " : "") + (en ? "materials at cost, with receipts" : "materiales al costo, con recibos") : ""}${T.approvedAdd ? ` · +${fMoney(T.approvedAdd)} ${en ? "in add-ons you approved" : "en extras aprobados"}` : ""}</span>
+        ${st === "accepted" ? `<div class="rowh small"><span>${en ? "Used so far" : "Usado hasta hoy"}: <b>${fMoney(T.usedCents)}</b>${T.days ? ` · ${qtyTxt(T.daysUsed, "day")} ${en ? "of" : "de"} ${qtyTxt(T.days, "day")}` : ""}</span><b>${pct}%</b></div>${bar(pct, en ? "Budget used" : "Presupuesto usado")}` : ""}
+        <div class="list">${base.map((l) => { const used = lineUsed(l);
+          return `<div class="item" style="cursor:default"><div class="grow"><span class="ttl">${esc(l.title)}</span>${l.details ? `<span class="small">${esc(l.details)}</span>` : ""}<span class="small">${esc(priceTxt(l))}${estCounts(l.unit) && st === "accepted" ? ` · ${qtyTxt(used, l.unit)} ${en ? "used" : "usados"}` : ""}</span></div><b class="num">${estFree(l.unit) ? "" : fMoney(lineTotal(l))}</b></div>`; }).join("")}</div>
+        ${notInc ? `<details class="small"><summary>${en ? "Not included" : "No incluye"}</summary><div style="white-space:pre-line;margin-top:6px;color:var(--ink)">${esc(notInc)}</div></details>` : ""}
+        <span class="small">${en ? "You're billed for work done: days worked and loads hauled as they happen, never ahead." : "Se cobra lo trabajado, nunca por adelantado."}</span></section>
+      ${adds.length ? `<section class="card"><h2>${en ? "Add-ons you might want" : "Extras que te pueden interesar"}</h2><span class="small">${en ? "Tap I'm interested and you'll get a price to sign. Nothing changes until you sign." : "Toca Me interesa y te llega un precio para firmar. Nada cambia hasta que firmes."}</span><div class="list">${adds.map(addRow).join("")}</div></section>` : ""}`;
+  }
+
+  // ---- Line editor (team with money)
+  function modalEstLine(l, addon) {
+    const en = L() === "en", isNew = !l; l = l || { section: addon ? "addon" : "base", unit: "day", unit_price_cents: 0, est_qty: 1 };
+    const c = l.id && (S.D.estCosts || []).find((x) => x.line_id === l.id);
+    openModal(isNew ? (addon ? (en ? "New add-on" : "Nuevo extra") : (en ? "New line" : "Nueva línea")) : esc(l.title), `
+      <label class="f">${en ? "What it is" : "Qué es"}<input class="in" id="elT" value="${esc(l.title || "")}" placeholder="${en ? "Demolition and removal" : "Demolición y retiro"}"></label>
+      <label class="f">${en ? "Details the family sees (optional)" : "Detalles (opcional)"}<input class="in" id="elD" value="${esc(l.details || "")}"></label>
+      <label class="f">${en ? "Priced" : "Precio"}<select class="in" id="elU">${Object.keys(EST_UNITS).map((k) => `<option value="${k}" ${l.unit === k ? "selected" : ""}>${esc(unitTxt(k))}</option>`).join("")}</select></label>
+      <div class="grid2"><label class="f">${en ? "Price ($)" : "Precio ($)"}<input class="in" id="elP" inputmode="decimal" value="${l.unit_price_cents ? (l.unit_price_cents / 100).toString() : ""}"></label><label class="f" id="elQw">${en ? "Estimated how many" : "Cuántos (estimado)"}<input class="in" id="elQ" inputmode="decimal" value="${esc(String(l.est_qty ?? 1))}"></label></div>
+      <label class="f">${en ? "Your cost per unit ($) · owners only, never shown to the family" : "Tu costo por unidad ($) · solo dueños"}<input class="in" id="elC" inputmode="decimal" value="${c ? (c.unit_cost_cents / 100).toString() : ""}"></label>
+      <div class="seg" role="group" aria-label="${en ? "Section" : "Sección"}"><button data-s="base" aria-pressed="${l.section === "base"}">${en ? "Base work" : "Base"}</button><button data-s="addon" aria-pressed="${l.section === "addon"}">${en ? "Add-on to offer" : "Extra"}</button></div>
+      <div class="small" id="elTot"></div>
+      <button class="btn primary" id="elSave">${t("save")}</button>
+      ${!isNew ? `<button class="btn ghost" id="elArch">${en ? "Remove from the estimate" : "Quitar del presupuesto"}</button><span class="small">${en ? "Removed lines are archived, never deleted." : "Se archiva, nunca se borra."}</span>` : ""}`, (m) => {
+      let sec = l.section;
+      const upd = () => { const u = val(m, "elU"), free = estFree(u); m.querySelector("#elP").disabled = free; m.querySelector("#elQw").style.display = free || u === "lump" ? "none" : "";
+        const tot = free ? 0 : u === "lump" ? toCents(val(m, "elP") || "0") : Math.round(toCents(val(m, "elP") || "0") * Number(val(m, "elQ") || 0));
+        m.querySelector("#elTot").textContent = free ? unitTxt(u) : (en ? "Line total: " : "Total de la línea: ") + fMoney(tot); };
+      ["elU", "elP", "elQ"].forEach((k) => (m.querySelector("#" + k).oninput = m.querySelector("#" + k).onchange = upd)); upd();
+      m.querySelectorAll("[data-s]").forEach((b) => (b.onclick = (e) => { e.preventDefault(); sec = b.dataset.s; m.querySelectorAll("[data-s]").forEach((x) => x.setAttribute("aria-pressed", x === b)); }));
+      if (estStatus() === "accepted") m.querySelectorAll("[data-s]").forEach((b) => (b.disabled = b.dataset.s === "base" && l.section !== "base"));
+      m.querySelector("#elSave").onclick = (e) => saving(e.target, async () => {
+        const title = val(m, "elT"); if (!title) throw new Error(en ? "Say what it is." : "Escribe qué es.");
+        if (estStatus() === "accepted" && sec === "base" && isNew) throw new Error(en ? "The estimate is signed. Add new work as an add-on or a change order." : "Ya está firmado. Agrégalo como extra o cambio.");
+        const u = val(m, "elU"), row = { title, details: val(m, "elD") || null, unit: u, unit_price_cents: estFree(u) ? 0 : toCents(val(m, "elP") || "0"), est_qty: estFree(u) || u === "lump" ? 1 : Math.max(0, Number(val(m, "elQ") || 0)), section: sec, updated_at: new Date().toISOString() };
+        await ensureEstimate();
+        let id = l.id;
+        if (isNew) { row.project_id = S.project.id; row.n = estLinesAll().filter((x) => x.section === sec).reduce((mx, x) => Math.max(mx, x.n), 0) + 1; const r = await sb.from("estimate_lines").insert(row).select().single(); if (r.error) throw r.error; id = r.data.id; }
+        else { const r = await sb.from("estimate_lines").update(row).eq("id", id); if (r.error) throw r.error; }
+        const cost = val(m, "elC");
+        if (cost !== "" && seesProfit()) { const r = await sb.from("estimate_line_costs").upsert({ line_id: id, project_id: S.project.id, unit_cost_cents: toCents(cost), updated_at: new Date().toISOString() }); if (r.error) throw r.error; }
+        await loadAll();
+      });
+      const ar = m.querySelector("#elArch"); if (ar) ar.onclick = (e) => saving(e.target, async () => { const r = await sb.from("estimate_lines").update({ archived_at: new Date().toISOString() }).eq("id", l.id); if (r.error) throw r.error; await loadAll(); });
+    });
+  }
+  async function ensureEstimate() {
+    if (S.D.estimate) return;
+    const r = await sb.from("estimates").upsert({ project_id: S.project.id }, { onConflict: "project_id", ignoreDuplicates: true }).select().maybeSingle();
+    if (r.error && !/duplicate/i.test(r.error.message || "")) throw r.error;
+    S.D.estimate = r.data || { project_id: S.project.id, status: "draft" };
+  }
+  function modalEstNotes() {
+    const en = L() === "en";
+    openModal(en ? "Not included / notes" : "No incluye / notas", `<label class="f">${en ? "One per line. The family sees this under the estimate." : "Uno por línea."}<textarea class="in" id="enN" rows="7">${esc((S.D.estimate || {}).notes || "")}</textarea></label><button class="btn primary" id="enS">${t("save")}</button>`, (m) => {
+      m.querySelector("#enS").onclick = (e) => saving(e.target, async () => { await ensureEstimate(); const r = await sb.from("estimates").update({ notes: val(m, "enN") || null, updated_at: new Date().toISOString() }).eq("project_id", S.project.id); if (r.error) throw r.error; await loadAll(); });
+    });
+  }
+  // Read a proposal PDF (or photo): upload privately, the server reads it with Claude, you check each line, then save.
+  async function estReadPdf(file) {
+    const en = L() === "en";
+    toast(en ? "Reading the proposal… (about 20 seconds)" : "Leyendo la propuesta…");
+    try {
+      const up = await uploadBlob(file, { name: file.name || "proposal.pdf", kind: file.type === "application/pdf" ? "pdf" : "photo", client_id: uid(), private_to_team: true });
+      const r = await api("estimate-read", { project_id: S.project.id, attachment_id: up.id });
+      if (!r.lines || !r.lines.length) throw new Error(r.note || (en ? "No priced lines found. Add them by hand." : "No se encontraron líneas."));
+      modalEstImport(r);
+    } catch (e) { toast(e.message || (en ? "Couldn't read it. Add the lines by hand." : "No se pudo leer.")); }
+  }
+  function modalEstImport(r) {
+    const en = L() === "en", lines = r.lines.map((l, i) => Object.assign({ keep: true, i }, l));
+    openModal(en ? "Check the lines" : "Revisa las líneas", `<span class="small">${en ? "Read from your proposal. Uncheck anything you don't want; you can edit each line after saving." : "Leído de tu propuesta. Quita lo que no quieras."}${r.note ? " · " + esc(r.note) : ""}</span>
+      <div class="list">${lines.map((l) => `<label class="item check" style="align-items:flex-start;gap:10px"><input type="checkbox" data-i="${l.i}" checked><span class="grow"><span class="ttl">${esc(l.title)} ${l.section === "addon" ? `<span class="chip c-info">${en ? "Add-on" : "Extra"}</span>` : ""}</span><span class="small">${esc(priceTxt({ unit: l.unit, unit_price_cents: Math.round((l.unit_price || 0) * 100), est_qty: l.est_qty }))}${l.unit_price == null && !estFree(l.unit) ? " · " + (en ? "! price not read, fill it in" : "! sin precio") : ""}</span>${l.details ? `<span class="small">${esc(l.details)}</span>` : ""}</span></label>`).join("")}</div>
+      ${(r.not_included || []).length ? `<section class="card quiet"><b>${en ? "Not included (goes in the family's notes)" : "No incluye"}</b><span class="small">${r.not_included.map(esc).join("<br>")}</span></section>` : ""}
+      <button class="btn primary" id="eiSave">${en ? "Add these lines" : "Agregar estas líneas"}</button>`, (m) => {
+      m.querySelector("#eiSave").onclick = (e) => saving(e.target, async () => {
+        await ensureEstimate();
+        const keep = lines.filter((l) => m.querySelector(`[data-i="${l.i}"]`).checked);
+        let nB = estLinesAll().filter((x) => x.section === "base").reduce((mx, x) => Math.max(mx, x.n), 0), nA = estLinesAll().filter((x) => x.section === "addon").reduce((mx, x) => Math.max(mx, x.n), 0);
+        const locked = estStatus() === "accepted";
+        const rows = keep.map((l) => { const sec = locked ? "addon" : l.section; return { project_id: S.project.id, section: sec, n: sec === "base" ? ++nB : ++nA, title: l.title, details: l.details || null, unit: l.unit, unit_price_cents: Math.round((l.unit_price || 0) * 100), est_qty: l.est_qty || 1 }; });
+        if (rows.length) { const ins = await sb.from("estimate_lines").insert(rows); if (ins.error) throw ins.error; }
+        if ((r.not_included || []).length && !((S.D.estimate || {}).notes || "").trim()) await sb.from("estimates").update({ notes: (en ? "Not included:\n" : "No incluye:\n") + r.not_included.map((x) => "• " + x).join("\n") }).eq("project_id", S.project.id);
+        await loadAll();
+      });
+    });
+  }
+  // Send for signature: a signed agreement (kind contract) listing every base line. Signing sets the contract total.
+  async function estSend() {
+    const en = L() === "en", base = estBase(), T = estTotals();
+    if (!agrReady()) { toast(en ? "Agreements aren't set up yet." : "Los acuerdos no están activos."); return; }
+    const includes = base.map((l) => `${l.title}: ${priceTxt(l)}${estFree(l.unit) ? "" : " = " + fMoney(lineTotal(l))}${l.details ? " · " + l.details : ""}`);
+    const counted = base.filter((l) => estCounts(l.unit) && l.unit !== "each");
+    const billing = (counted.length ? "Billed for work done: " + counted.map((l) => `${fMoney(l.unit_price_cents)} ${unitTxt(l.unit)} (${l.title.toLowerCase()})`).join(", ") : "Billed for work done") + (T.atCost ? "; materials at cost with receipts" : "") + ". Each invoice is due when sent; nothing is billed ahead of the work.";
+    const notes = ((S.D.estimate || {}).notes || "").split(/\n+/).map((x) => x.replace(/^[•\-\s]+/, "").trim()).filter((x) => x && !/^not included:?$/i.test(x) && !/^no incluye:?$/i.test(x));
+    const nextN = ((S.D.agreements || []).reduce((mx, a) => Math.max(mx, a.number), 0) || 0) + 1;
+    const row = { project_id: S.project.id, number: nextN, level: 2, kind: "contract", audience: "money", title: `${S.project.name}: estimate`, summary: `Estimate for ${S.project.name}${T.days ? `, about ${T.days} working days` : ""}. Quantities are estimates; the final price follows the work actually done at the prices below.`,
+      body: { estimate: true, includes, excludes: notes, est_days: T.days || null, new_total_cents: T.total, payment_effect: billing },
+      amount_cents: T.total, days_impact: 0, owner_signers: Math.abs(T.total) >= SIGN_LIMIT ? 2 : 1, rules: ((S.project.settings || {}).agreement_rules) || "california" };
+    const old = (S.D.agreements || []).find((a) => a.id === (S.D.estimate || {}).agreement_id && ["draft", "sent", "partly_signed"].includes(a.status));
+    if (old) row.supersedes = old.id;
+    const r = await sb.from("agreements").insert(row).select().single(); if (r.error) throw r.error;
+    if (old) await sb.from("agreements").update({ status: "void" }).eq("id", old.id); // the older unsigned estimate can't be signed any more
+    await sb.from("estimates").update({ status: "sent", sent_at: new Date().toISOString(), agreement_id: r.data.id, updated_at: new Date().toISOString() }).eq("project_id", S.project.id);
+    await loadAll(); modalSendAgreement(r.data);
+  }
+  // Log today: days worked / loads hauled per line. Permanent records (archive a mistake, add the right one).
+  function modalEstLog() {
+    const en = L() === "en", lines = estBase().concat(estAddons().filter((l) => addonState(l) === "approved")).filter((l) => estCounts(l.unit));
+    openModal(en ? "Log the work done" : "Registrar lo trabajado", `<label class="f">${en ? "Day" : "Día"}<input class="in" type="date" id="eLd" value="${today()}" max="${today()}"></label>
+      <div class="list">${lines.map((l) => `<div class="item" style="cursor:default"><div class="grow"><span class="ttl">${esc(l.title)}</span><span class="small">${qtyTxt(lineUsed(l), l.unit)} ${en ? "of" : "de"} ${qtyTxt(l.est_qty, l.unit)} ${en ? "so far" : "hasta hoy"}</span></div>
+        <div class="stepper"><button class="btn small ghost" data-dec="${l.id}" aria-label="${en ? "less" : "menos"}">−</button><input class="in" id="q_${l.id}" inputmode="decimal" value="0" style="width:64px;text-align:center" aria-label="${esc(l.title)}"><button class="btn small ghost" data-inc="${l.id}" aria-label="${en ? "more" : "más"}">+</button></div></div>`).join("")}</div>
+      <label class="f">${en ? "Note (optional)" : "Nota (opcional)"}<input class="in" id="eLn"></label>
+      <button class="btn primary" id="eLs">${t("save")}</button><span class="small">${en ? "These are permanent records. If one is wrong, archive it and add the right one." : "Son registros permanentes."}</span>`, (m) => {
+      const step = (id, d) => { const i = m.querySelector("#q_" + id); i.value = String(Math.max(0, Math.round((Number(i.value || 0) + d) * 100) / 100)); modalDirty = true; };
+      m.querySelectorAll("[data-inc]").forEach((b) => (b.onclick = (e) => { e.preventDefault(); const l = lines.find((x) => x.id === b.dataset.inc); step(b.dataset.inc, l.unit === "day" ? 0.5 : 1); }));
+      m.querySelectorAll("[data-dec]").forEach((b) => (b.onclick = (e) => { e.preventDefault(); const l = lines.find((x) => x.id === b.dataset.dec); step(b.dataset.dec, l.unit === "day" ? -0.5 : -1); }));
+      m.querySelector("#eLs").onclick = (e) => saving(e.target, async () => {
+        const day = val(m, "eLd") || today(), note = val(m, "eLn") || null;
+        const rows = lines.map((l) => ({ project_id: S.project.id, line_id: l.id, day, qty: Number(val(m, "q_" + l.id) || 0), note })).filter((x) => x.qty > 0);
+        if (!rows.length) throw new Error(en ? "Add at least one." : "Agrega al menos uno.");
+        const r = await sb.from("estimate_usage").insert(rows); if (r.error) throw r.error; await loadAll();
+      });
+    });
+  }
+  // Bill the work done: one invoice line in the payment plan + a payment request, for everything logged and not billed yet.
+  function modalEstBill() {
+    const en = L() === "en", ub = unbilled(); if (!ub.length) return;
+    const groups = {}; ub.forEach(({ u, l }) => { const g = (groups[l.id] = groups[l.id] || { l, qty: 0, ids: [] }); g.qty += Number(u.qty); g.ids.push(u.id); });
+    const rows = Object.values(groups).map((g) => ({ ...g, cents: Math.round(Number(g.l.unit_price_cents) * g.qty) }));
+    const total = rows.reduce((s, r) => s + r.cents, 0);
+    const days = [...new Set(ub.map((x) => x.u.day))].sort();
+    const label = `${en ? "Work done" : "Trabajo hecho"} ${fDate(days[0])}${days.length > 1 ? "–" + fDate(days[days.length - 1]) : ""}: ${rows.map((r) => `${qtyTxt(r.qty, r.l.unit)} ${r.l.title.toLowerCase()}`).join(", ")}`;
+    openModal(en ? "Bill the work done" : "Cobrar lo trabajado", `${qTable(rows.map((r) => [`${r.l.title} · ${qtyTxt(r.qty, r.l.unit)} × ${fMoney(r.l.unit_price_cents)}`, fMoney(r.cents)]).concat([[en ? "Total" : "Total", fMoney(total)]]))}
+      <span class="small">${en ? "Adds this to the payment plan and asks the family to pay it. Materials at cost are billed from receipts separately." : "Se agrega al plan de pagos y se pide el pago."}</span>
+      <button class="btn primary" id="ebS">${en ? "Request" : "Pedir"} ${fMoney(total)}</button>`, (m) => {
+      m.querySelector("#ebS").onclick = (e) => saving(e.target, async () => {
+        const n = ((S.D.schedule || []).reduce((mx, x) => Math.max(mx, x.n || 0), 0) || 0) + 1;
+        const ins = await sb.from("payment_schedule").insert({ project_id: S.project.id, n, label: label.slice(0, 140), amount_cents: total, trigger_note: en ? "Billed for work done" : "Trabajo hecho" }).select().single();
+        if (ins.error) throw ins.error;
+        const ids = rows.flatMap((r) => r.ids);
+        const up = await sb.from("estimate_usage").update({ billed_schedule_id: ins.data.id }).in("id", ids); if (up.error) throw up.error;
+        const rq = await sb.rpc("request_payment", { p_schedule: ins.data.id, p_amount: total, p_note: null }); if (rq.error) throw rq.error;
+        notify("payment_requested", rq.data); await loadAll();
+      });
+    });
+  }
+  // Put per-day lines on the schedule as one block of that many work days (Mon–Fri), linked to the line.
+  function modalEstSched() {
+    const en = L() === "en", lines = estBase().filter((l) => l.unit === "day" && !l.activity_id);
+    const nextMon = () => { let d = addDays(today(), 1); while ([0, 6].includes(parseD(d).getDay())) d = addDays(d, 1); return d; };
+    openModal(en ? "Put it on the schedule" : "Ponerlo en la agenda", `<label class="f">${en ? "First work day" : "Primer día"}<input class="in" type="date" id="esD" value="${nextMon()}"></label>
+      <div class="list">${lines.map((l) => `<div class="item" style="cursor:default"><span class="grow"><span class="ttl">${esc(l.title)}</span><span class="small">${qtyTxt(Math.ceil(l.est_qty), "day")} · ${en ? "weekdays" : "entre semana"}</span></span></div>`).join("")}</div>
+      <span class="small">${en ? "Adds each as work on the schedule, back to back. Move or change it there like any other work." : "Se agrega a la agenda, uno tras otro."}</span>
+      <button class="btn primary" id="esS">${en ? "Add to the schedule" : "Agregar a la agenda"}</button>`, (m) => {
+      m.querySelector("#esS").onclick = (e) => saving(e.target, async () => {
+        let d = val(m, "esD") || nextMon();
+        for (const l of lines) {
+          while ([0, 6].includes(parseD(d).getDay())) d = addDays(d, 1);
+          let end = d, left = Math.max(1, Math.ceil(Number(l.est_qty || 1))) - 1;
+          while (left > 0) { end = addDays(end, 1); if (![0, 6].includes(parseD(end).getDay())) left--; }
+          const a = await sb.from("activities").insert({ project_id: S.project.id, title: l.title, trade: /demo/i.test(l.title) ? "demo" : "other", done_by: "crew", room_ids: [], start_date: d, end_date: end, status: "not_started", progress: 0 }).select().single();
+          if (a.error) throw a.error;
+          const u = await sb.from("estimate_lines").update({ activity_id: a.data.id }).eq("id", l.id); if (u.error) throw u.error;
+          d = addDays(end, 1);
+        }
+        await loadAll();
+      });
+    });
+  }
+  // An add-on the family wants: becomes a change order with its price, then the usual Sign and send.
+  async function estAddonToChange(l) {
+    const en = L() === "en";
+    const n = ((S.D.changes || []).reduce((mx, c) => Math.max(mx, c.number), 0) || 0) + 1;
+    const c = await sb.from("changes").insert({ project_id: S.project.id, number: n, title: l.title, current_version: 1, status: "sent" }).select().single(); if (c.error) throw c.error;
+    const scope = `${l.title}${l.details ? ": " + l.details : ""} (${priceTxt(l)})`;
+    const cv = await sb.from("change_versions").insert({ change_id: c.data.id, project_id: S.project.id, version: 1, scope, price_cents: lineTotal(l), days_impact: l.unit === "day" ? Math.ceil(Number(l.est_qty || 0)) : 0, room_ids: [] }).select().single(); if (cv.error) throw cv.error;
+    const u = await sb.from("estimate_lines").update({ change_id: c.data.id, updated_at: new Date().toISOString() }).eq("id", l.id); if (u.error) throw u.error;
+    await loadAll();
+    await afterChangeCreated(c.data.id, cv.data, { title: l.title, number: n });
+  }
+  // Office to-dos from the estimate.
+  function estTodos(en) {
+    const out = []; if (!estReady() || !isTeam()) return out;
+    estAddons().filter((l) => addonState(l) === "requested").forEach((l) => out.push({ chip: ["c-warn", en ? "Add-on" : "Extra"], title: `${first(l.requested_by || "")} ${en ? "is interested in" : "quiere"}: ${l.title}`, sub: `${fAgo(l.requested_at)}${estSeesPrices() ? " · " + fMoney(lineTotal(l)) : ""}`, act: "est-addon", id: l.id, btn: seesProfit() ? (en ? "Send it to sign" : "Mandar para firmar") : (en ? "Open" : "Abrir") }));
+    if (estSeesPrices() && seesProfit()) { const ub = unbilled(); if (ub.length) out.push({ chip: ["c-info", en ? "Bill" : "Cobrar"], title: `${en ? "Ready to bill" : "Listo para cobrar"}: ${fMoney(ub.reduce((s, x) => s + Math.round(Number(x.l.unit_price_cents) * Number(x.u.qty)), 0))}`, sub: en ? "Work logged and not billed yet" : "Trabajo registrado sin cobrar", go: "estimate" }); }
+    // A crew day finished on work that's tied to a per-day line, with nothing logged that day.
+    const dayLines = estBase().filter((l) => l.unit === "day" && l.activity_id);
+    const miss = (S.D.crewLogs || []).filter((cl) => dayLines.some((l) => l.activity_id === cl.activity_id) && !(S.D.estUsage || (S.D.estScope ? [] : [])).some((u) => !u.archived_at && u.day === cl.work_day && dayLines.some((l) => l.id === u.line_id && l.activity_id === cl.activity_id)));
+    if (miss.length && Array.isArray(S.D.estUsage)) out.push({ chip: ["c-mute", en ? "Log" : "Registrar"], title: en ? "A crew day isn't logged on the estimate" : "Un día del equipo sin registrar", sub: fDate(miss[0].work_day), act: "est-log" });
+    return out;
   }
 
   /* ------------------------------------------------------------------ Master layer: more than one job in one app */

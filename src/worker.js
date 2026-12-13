@@ -12,12 +12,13 @@ import * as pushKey from "../functions/api/push-key.js";
 import * as health from "../functions/api/health.js";
 import * as version from "../functions/api/version.js";
 import * as receipt from "../functions/api/receipt.js";
+import * as estimateRead from "../functions/api/estimate-read.js";
 import * as product from "../functions/api/product.js";
 import * as agreementPdf from "../functions/api/agreement-pdf.js";
 
 const ROUTES = {
   "/api/upload": upload, "/api/file": file, "/api/translate": translate, "/api/people": people,
-  "/api/notify": notify, "/api/cron": cron, "/api/backup": backup, "/api/push-key": pushKey, "/api/health": health, "/api/version": version, "/api/receipt": receipt, "/api/product": product, "/api/agreement-pdf": agreementPdf,
+  "/api/notify": notify, "/api/cron": cron, "/api/backup": backup, "/api/push-key": pushKey, "/api/health": health, "/api/version": version, "/api/receipt": receipt, "/api/estimate-read": estimateRead, "/api/product": product, "/api/agreement-pdf": agreementPdf,
 };
 
 export default {

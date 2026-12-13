@@ -51,10 +51,18 @@ export async function buildPdf(env, a, sigs, project, owners) {
   if ((b.excludes || []).length) { text("Not included", { font: fb, size: 11 }); for (const x of b.excludes) text("- " + x, { size: 10.5, x: M + 8, width: CW - 8 }); y -= 4; }
   if (a.level === 2 || a.amount_cents || a.days_impact) {
     rule(); text("Price and schedule", { font: fb, size: 11 }); y -= 2;
+    if (b.estimate) {
+      row("Estimated total (base work)", money(a.amount_cents));
+      if (b.est_days) row("Estimated working days", "about " + b.est_days);
+    } else {
     row(a.amount_cents < 0 ? "Amount taken off by this change (credit)" : "Amount added by this change", money(a.amount_cents));
     if (b.new_total_cents) row("New contract total", money(b.new_total_cents));
+    }
+    if (b.estimate) row("Billing", b.payment_effect || "For work done");
+    else {
     row("Effect on progress payments", b.payment_effect || "None");
     row("Effect on completion date", a.days_impact ? `${a.days_impact > 0 ? "+" : ""}${a.days_impact} days` : "None");
+    }
     if (a.valid_until) row("Price valid until", day(a.valid_until));
   }
   if (a.level === 2 && a.kind === "change_order") {

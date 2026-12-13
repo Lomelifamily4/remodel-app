@@ -251,3 +251,8 @@ html[data-look="mp"] .skel .sk.short{width:60%}
   html[data-look="mp"] .jlogo{width:44px;height:32px}
   html[data-look="mp"] .ringcard{flex-direction:column;align-items:flex-start}
 }
+
+/* ---- Estimate */
+html[data-look="mp"] .stepper{display:flex;align-items:center;gap:6px;flex:none}
+html[data-look="mp"] .stepper .btn{min-width:44px;padding:0;font-size:20px}
+html[data-look="mp"] b.num,html[data-look="mp"] .num{font-variant-numeric:tabular-nums;white-space:nowrap}
