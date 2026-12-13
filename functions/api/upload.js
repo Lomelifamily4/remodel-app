@@ -2,6 +2,7 @@
 //   fields: file, project_id, client_id, kind (photo|video|voice|pdf), parent_kind?, parent_id?, caption?, markup?, private_to_team?
 // Saves the file twice (Cloudflare R2 and Supabase storage) under the same key, then records it.
 // A retry with the same client_id returns the first upload instead of making a duplicate.
+import { copyNow } from "../../lib/backups.js";
 import { json, bearer, caller, db, asUser, sniff, isUuid, isTeamRole, configured, heicToJpeg, isHeic } from "../../lib/server.js";
 
 const MAX = { photo: 15, pdf: 25, voice: 25, video: 120 }; // MB
@@ -62,6 +63,7 @@ export async function onRequestPost({ request, env }) {
   }
   // Home 1: Cloudflare R2 (private bucket)
   await env.FILES.put(key, data, { httpMetadata: { contentType: t.mime }, customMetadata: { uploader: who.email, project: projectId } });
+  await copyNow(env, key); // second R2 bucket (best effort; the hourly job fills any gaps)
   // Home 2: Supabase storage (private bucket "files"). If it fails, the R2 copy still stands and the nightly job retries.
   let supaOk = false;
   try {

@@ -8,6 +8,10 @@ const schema = readFileSync(new URL("../supabase/schema.sql", import.meta.url), 
 const tables = [...new Set([...schema.matchAll(/create table if not exists public\.([a-z_]+)/g)].map((m) => m[1]))];
 const missing = tables.filter((t) => !ALL_TABLES.includes(t));
 check(!missing.length, `every table is backed up (${tables.length} tables)${missing.length ? ": missing " + missing.join(", ") : ""}`);
+const tool = readFileSync(new URL("../public/tools/restore.html", import.meta.url), "utf8");
+const order = (tool.match(/const ORDER = "([^"]+)"/) || [])[1].split(",");
+const notInTool = tables.filter((t) => !order.includes(t));
+check(!notInTool.length, "the restore tool knows the restore order for every table" + (notInTool.length ? ": missing " + notInTool.join(", ") : ""));
 const store = new Map();
 const FILES = { put: async (k, v) => store.set(k, String(v)), head: async (k) => (store.has(k) ? { size: store.get(k).length } : null), get: async (k) => (store.has(k) ? { body: store.get(k) } : null) };
 const env = { SUPABASE_URL: "https://x.supabase.co", SUPABASE_ANON_KEY: "pub", SUPABASE_SERVICE_KEY: "sb_secret_t", FILES };

@@ -18,6 +18,12 @@ run_worker_first = ["/api/*"]
 binding = "FILES"
 bucket_name = "remodel-app-files"
 
+# Second copy of every photo, file and backup (Phase 1). Create this bucket in Cloudflare (R2 > Create bucket) BEFORE this deploys,
+# or the deploy will fail. Nothing is ever removed from it.
+[[r2_buckets]]
+binding = "FILES_COPY"
+bucket_name = "remodel-app-files-copy"
+
 [ai]
 binding = "AI"
 

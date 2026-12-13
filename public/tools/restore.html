@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Restore test: make restore files</title>
+<style>
+body{font-family:-apple-system,system-ui,sans-serif;background:#F7F5F0;color:#192B38;margin:0;padding:20px;line-height:1.45}
+main{max-width:640px;margin:0 auto;display:flex;flex-direction:column;gap:14px}
+.card{background:#fff;border:1px solid #E2DDD3;border-radius:14px;padding:16px}
+h1{font-size:22px;margin:0}.warn{border:2px solid #FF5C18}
+button,label.btn{display:inline-block;background:#214B66;color:#fff;border:0;border-radius:10px;padding:12px 16px;font-size:16px;font-weight:700;cursor:pointer}
+a.dl{display:block;margin:6px 0;color:#214B66;font-weight:700}small{color:#5F6E78}
+</style></head><body><main>
+<h1>Restore test: make restore files</h1>
+<div class="card warn"><b>Only for the scratch database.</b> Never run these files in the live Jamison database. Each file stops by itself, without changing anything, unless it's run in a database that has the <code>restore_scratch_marker</code> table, which you only ever create in the scratch database (checklist step 3). Part 1 then empties that scratch database before loading the backup.</div>
+<div class="card"><p>1. Pick a backup file (from Settings → Back up now → Download a copy, or from R2 <code>backups/nightly/</code>).</p>
+<label class="btn">Choose backup file<input type="file" id="f" accept=".json,application/json" style="display:none"></label>
+<p id="info"><small>Nothing is uploaded. Everything happens on this phone or computer.</small></p><div id="out"></div></div>
+</main>
+<script>
+const ORDER = "audit_log,projects,push_subscriptions,activities,agreements,approvals,attachments,changes,contract,crew,esign_consents,flag_reviews,glossary,invoices,members,outbox,payment_schedule,punch_items,record_translations,rooms,tasks,threads,agreement_signatures,change_versions,crew_rates,documents,household_blocks,messages,payments,room_items,selections,sub_agreements,visits,work_budgets,change_costs,costs,crew_logs,message_edits,message_reactions,message_reads,option_costs,selection_versions,visit_versions,access_responses,materials,cost_lines,store_finds".split(",");
+const TAG = "$rj$";
+const q = (s) => s.replace(/"/g, '""');
+document.getElementById("f").onchange = async (e) => {
+  const file = e.target.files[0]; if (!file) return;
+  const info = document.getElementById("info"), out = document.getElementById("out"); out.innerHTML = "";
+  let b; try { b = JSON.parse(await file.text()); } catch (err) { info.textContent = "That isn't a backup file."; return; }
+  if (!b || !b.data || !b.counts) { info.textContent = "That isn't a backup file (no tables in it)."; return; }
+  const tables = ORDER.filter((t) => b.data[t]).concat(Object.keys(b.data).filter((t) => !ORDER.includes(t)));
+  const total = tables.reduce((n, t) => n + b.data[t].length, 0);
+  info.innerHTML = "<b>" + file.name + "</b><br>Made " + (b.at || "?") + " · " + tables.length + " tables · " + total.toLocaleString() + " rows";
+  const guard = "do $g$ begin if to_regclass('public.restore_scratch_marker') is null then raise exception 'STOP: this is not the scratch database (no restore_scratch_marker table). Nothing was changed.'; end if; end $g$;\n";
+  // The app's setup file adds a starter project and word list, so part 1 empties the scratch copy first. Only possible after the guard above.
+  const first = "-- Scratch only: clear the starter rows the setup file added, so the backup goes in clean.\ntruncate table " + tables.map((t) => "public." + q(t)).join(", ") + " restart identity cascade;\n";
+  const parts = []; let cur = "", LIMIT = 450000;
+  for (const t of tables) {
+    let rows = b.data[t]; if (!rows.length) continue;
+    if (t === "agreements") rows = rows.slice().sort((x, y) => String(x.created_at).localeCompare(String(y.created_at)));
+    for (let i = 0; i < rows.length; ) {
+      let chunk = []; let size = 0;
+      while (i < rows.length && (size < 200000 || !chunk.length)) { const j = JSON.stringify(rows[i]); size += j.length; chunk.push(rows[i]); i++; }
+      const json = JSON.stringify(chunk); if (json.includes(TAG)) { info.textContent = "This backup contains text that can't be restored this way. Ask Claude."; return; }
+      const stmt = "alter table public." + q(t) + " disable trigger user;\ninsert into public." + q(t) + " select * from jsonb_populate_recordset(null::public." + q(t) + ", " + TAG + json + TAG + "::jsonb);\nalter table public." + q(t) + " enable trigger user;\n";
+      if (cur && cur.length + stmt.length > LIMIT) { parts.push(cur); cur = ""; }
+      cur += stmt;
+    }
+  }
+  if (cur) parts.push(cur);
+  const expected = tables.map((t) => "('" + t + "'," + b.data[t].length + ")").join(",");
+  const finish = "-- Fix the auto-numbers, then compare every table with the backup.\ndo $g$ declare r record; begin for r in select c.table_name, c.column_name from information_schema.columns c where c.table_schema='public' and c.column_default like 'nextval%' loop execute format('select setval(pg_get_serial_sequence(%L,%L), greatest(coalesce((select max(%I) from public.%I),0),1))', 'public.'||r.table_name, r.column_name, r.column_name, r.table_name); end loop; end $g$;\n" +
+    "create or replace function pg_temp.n(t text) returns bigint language plpgsql as $f$ declare c bigint; begin execute format('select count(*) from public.%I', t) into c; return c; end $f$;\n" +
+    "select e.t as table_name, e.n as in_backup, pg_temp.n(e.t) as restored, (pg_temp.n(e.t) = e.n) as match from (values " + expected + ") as e(t, n) order by match, table_name;\n";
+  parts.push(finish);
+  const n = parts.length;
+  out.innerHTML = "<p>2. Run these in the <b>scratch</b> database's SQL editor, one at a time, in order:</p>";
+  parts.forEach((p, i) => {
+    const head = "-- Restore test part " + (i + 1) + " of " + n + " · from " + file.name + "\n" + guard + (i === 0 ? first : "");
+    const blob = new Blob([head + p], { type: "text/plain" }), a = document.createElement("a");
+    a.className = "dl"; a.href = URL.createObjectURL(blob); a.download = "restore-part-" + (i + 1) + "-of-" + n + ".sql";
+    a.textContent = "⬇ restore-part-" + (i + 1) + "-of-" + n + ".sql (" + Math.ceil(blob.size / 1024) + " KB)" + (i === n - 1 ? " · the check" : "");
+    out.appendChild(a);
+  });
+  const p2 = document.createElement("p"); p2.innerHTML = "<small>The last part shows every table with <b>match</b>. All rows should say <b>true</b>.</small>"; out.appendChild(p2);
+};
+</script></body></html>

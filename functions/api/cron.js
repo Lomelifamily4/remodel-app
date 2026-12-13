@@ -7,6 +7,7 @@
 //   5. Once a night (the 2 AM run, Pacific): a full backup of every table to R2.
 // Backups are written as JSON files under backups/ in the private R2 bucket. Nothing is ever deleted.
 import { json, db, sendEmail, emailHtml } from "../../lib/server.js";
+import { nightly, nightlyDue, retention, mirror, morningCheck, copyNow } from "../../lib/backups.js";
 
 const HOURLY = ["approvals", "payments", "payment_schedule", "contract", "messages", "visit_versions", "visits", "access_responses",
   "changes", "change_versions", "members", "tasks", "household_blocks", "activities", "rooms"];
@@ -41,8 +42,10 @@ export async function fullBackup(env, key, kind) {
   const body = JSON.stringify({ at: new Date().toISOString(), kind, tables: ALL.length, counts, errors, data });
   await env.FILES.put(key, body, { httpMetadata: { contentType: "application/json" } });
   const check = await env.FILES.head(key);
+  await copyNow(env, key);
   return { key, counts, errors, bytes: check ? check.size : 0, saved: !!check };
 }
+async function lastCounts(env, key) { try { const o = await env.FILES.get(key); return o ? JSON.parse(await o.text()).counts || {} : {}; } catch (e) { return {}; } }
 async function sendDue(env) {
   const due = await db(env, "GET", `outbox?status=eq.queued&send_after=lte.${new Date().toISOString()}&order=created_at&limit=50&select=*`);
   let sent = 0;
@@ -123,15 +126,24 @@ export async function onRequestPost({ request, env }) {
   if (hour === "19") { try { report.labor_reminder = await laborReminder(env, day); } catch (e) { report.labor_error = String(e.message || e).slice(0, 200); } }
   if (hour === "19") { try { report.finds_digest = await findsDigest(env, day); } catch (e) { report.finds_error = String(e.message || e).slice(0, 200); } }
   const url = new URL(request.url);
-  const full = hour === "02" || url.searchParams.get("full") === "1";
-  const tables = full ? ALL : HOURLY;
-  const data = {}; const counts = {};
-  for (const t of tables) {
-    try { data[t] = await dumpTable(env, t); counts[t] = data[t].length; } catch (e) { counts[t] = "error: " + String(e.message || e).slice(0, 120); }
+  // Nightly: every table (2 AM, with retries at 3–5 AM if it failed), then the 90-day tidy-up. Other hours: the quick hourly copy.
+  const full = url.searchParams.get("full") === "1" || (await nightlyDue(env, day, hour));
+  let counts = {}, key;
+  if (full) {
+    const st = await nightly(env, day, fullBackup);
+    report.nightly = { ok: st.ok, attempt: st.attempt, rows: st.rows, errors: st.errors };
+    key = st.key; counts = await lastCounts(env, key);
+    if (st.ok) { try { report.retention = await retention(env, day); } catch (e) { report.retention_error = String(e.message || e).slice(0, 200); } }
+  } else {
+    const data = {};
+    for (const t of HOURLY) {
+      try { data[t] = await dumpTable(env, t); counts[t] = data[t].length; } catch (e) { counts[t] = "error: " + String(e.message || e).slice(0, 120); }
+    }
+    key = `backups/hourly/${day}/${hour}.json`;
+    await env.FILES.put(key, JSON.stringify({ at: new Date().toISOString(), kind: "hourly", counts, data }), { httpMetadata: { contentType: "application/json" } });
   }
-  const body = JSON.stringify({ at: new Date().toISOString(), kind: full ? "nightly" : "hourly", counts, data });
-  const key = full ? `backups/nightly/${day}.json` : `backups/hourly/${day}/${hour}.json`;
-  await env.FILES.put(key, body, { httpMetadata: { contentType: "application/json" } });
+  try { report.second_bucket = await mirror(env); } catch (e) { report.second_bucket_error = String(e.message || e).slice(0, 200); }
+  if (hour === "07") { try { report.morning_check = await morningCheck(env, day); } catch (e) { report.morning_check_error = String(e.message || e).slice(0, 200); } }
   // Warn by email if approvals or payments ever shrink (they should only grow).
   try {
     const prev = await env.FILES.get("backups/last-counts.json");
