@@ -151,7 +151,7 @@ html[data-look="mp"] .pfoot img{height:auto;max-width:120px}
 
 /* ======================= Master layer: company screens, job cards, scorecards ======================= */
 html[data-look="mp"] .mpbrand{display:inline-flex;align-items:center;gap:10px;color:#fff;font-weight:700;font-size:15px;line-height:1.15}
-html[data-look="mp"] .mpbrand img{width:34px;height:34px;border-radius:8px}
+html[data-look="mp"] .mpbrand img{width:52px;height:auto;border-radius:0}
 html[data-look="mp"] .alljobs{border:1px solid rgba(255,255,255,.45);background:transparent;color:#fff;font-weight:700;font-size:14px;min-height:44px;padding:0 12px;border-radius:12px;margin-right:8px;white-space:nowrap}
 html[data-look="mp"] header.top .bandrow{justify-content:flex-start}
 html[data-look="mp"] header.top .bandrow>.iconbtn{margin-left:auto}

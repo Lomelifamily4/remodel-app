@@ -2455,7 +2455,7 @@
         <table class="pt"><thead><tr><th>${t("date")}</th><th>${en ? "Work" : "Trabajo"}</th><th>${en ? "Arrival" : "Llegada"}</th><th>${en ? "Until" : "Hasta"}</th><th>${t("rooms")}</th><th>${t("prep")}</th><th>${t("access")}</th></tr></thead>
         <tbody>${rows.map((r) => `<tr><td>${esc(fDate(r.cur.visit_date))}</td><td>${esc(actLabel(r.act))}${r.act && r.act.done_by && r.act.done_by !== "crew" ? `<br><span class="small">${esc(r.act.done_by)}</span>` : ""}</td><td>${esc(fWin(r.cur.arrive_from, r.cur.arrive_to))}</td><td>${esc(fTime(r.cur.work_until))}</td><td>${esc(roomsText(r.cur.room_ids))}</td><td>${esc(recText("visit_version", r.cur.id, "prep", r.cur.prep))}${r.cur.shutoff ? `<br><b>${r.cur.shutoff === "water" ? t("water") : t("power")} ${en ? "off" : "cortada"}</b>` : ""}</td><td>${esc(accTxt(r))}</td></tr>`).join("") || `<tr><td colspan="7">${esc(t("none_scheduled"))}</td></tr>`}</tbody></table>
         ${S.D.blocks.filter((b) => b.ends_on >= start && b.starts_on <= end).length ? `<h2 style="font-size:14px;margin:14px 0 6px">${en ? "Household unavailable" : "Familia no disponible"}</h2><ul style="margin:0;padding-left:18px;font-size:13px">${S.D.blocks.filter((b) => b.ends_on >= start && b.starts_on <= end).map((b) => `<li>${esc(fDate(b.starts_on))}${b.ends_on !== b.starts_on ? " – " + esc(fDate(b.ends_on)) : ""}: ${esc(b.room_id ? roomName(b.room_id) : t("whole_house"))}${b.reason ? " · " + esc(b.reason) : ""}</li>`).join("")}</ul>` : ""}
-        ${NEW_LOOK ? `<div class="pfoot"><img src="/brand/mp-logo-pdf.png" alt="Mason Pacific" width="120"></div>` : ""}
+        ${NEW_LOOK ? `<div class="pfoot"><img src="/brand/mp-logo-pdf.png" alt="Mason Pacific Remodeling" width="120"></div>` : ""}
       </div></div>`;
   }
 
@@ -3613,7 +3613,7 @@
     try { body = ({ home: coHome, today: coToday, schedule: coSchedule, office: coOffice, people: coPeople, backups: coBackups, jobs: coJobsPage, mine: coMine }[S.coTab] || coHome)(); }
     catch (e) { console.error(e); body = `<section class="card"><b>${en ? "Something went wrong showing this screen." : "Algo salió mal."}</b><span class="muted">${esc(e.message)}</span> <button class="btn ghost" data-act="co-retry">${en ? "Retry" : "Reintentar"}</button></section>`; }
     $app.innerHTML = `<div class="shell co">
-      <header class="top band"><div class="bandrow"><span class="mpbrand"><img src="/icons/mp-icon-192.png" alt="" width="34" height="34"><span>Mason Pacific<br>Remodeling</span></span>
+      <header class="top band"><div class="bandrow"><span class="mpbrand"><img src="/brand/mp-remodeling-reverse.png" alt="" width="52" height="35"><span>Mason Pacific<br>Remodeling</span></span>
         <button class="iconbtn" data-act="settings" aria-label="${esc(t("settings"))}">${ic("gear")}</button></div>
         <h1 class="ptitle">${esc(title)}</h1><div class="psub">${esc(sub)}</div></header>
       <main>${!S.online ? `<div class="banner">${esc(t("offline"))}</div>` : ""}${body}</main>
