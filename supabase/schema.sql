@@ -124,7 +124,7 @@ create table if not exists public.rooms (
   id uuid primary key default gen_random_uuid(),
   project_id uuid not null references public.projects(id),
   name text not null,
-  type text not null default 'other',            -- kitchen | bathroom | bedroom | living | hallway | stairs | laundry | exterior | other
+  type text not null default 'other',            -- kitchen | bathroom | bedroom | living | hallway | stairs | laundry | exterior | yard | other
   work_types text[] not null default '{}',       -- paint | flooring | fixtures | lighting | tile | drywall | plumbing | electrical
   size text default 'medium',
   daily_use boolean not null default true,

@@ -757,6 +757,7 @@
     stairs: '<path d="M4 27h6v-6h6v-6h6V9h6V4"/>',
     laundry: '<rect x="7" y="4" width="18" height="24" rx="2"/><circle cx="16" cy="17" r="6"/><path d="M11 8h2"/>',
     exterior: '<path d="M4 15l12-10 12 10M7 13v14h18V13M13 27v-7h6v7"/>',
+    yard: '<path d="M15 28c0-6 .5-12 2-18"/><path d="M17 10c-2-3-6-4-10-2 3 0 6 1 8 3M17 10c1-3 5-5 9-4-3 1-6 2-7 5M17 10c3-1 7 0 9 4-3-2-6-2-8-1M17 10c-3 0-6 2-7 6 2-3 5-4 7-4"/><path d="M5 28h22"/>',
     other: '<path d="M16 8v16M8 16h16"/>',
   };
   const roomIcon = (k, s = 30) => `<svg width="${s}" height="${s}" viewBox="0 0 32 32" fill="none" stroke="#214B66" stroke-width="1.6" aria-hidden="true">${ROOM_TYPES[k] || ROOM_TYPES.other}</svg>`;
@@ -2637,8 +2638,8 @@
 
   function modalRoom(r) {
     r = r || {};
-    let type = r.type || "bathroom";
-    const html = `<div class="tiles">${Object.keys(ROOM_TYPES).map((k) => `<button type="button" class="tile" data-type="${k}" aria-pressed="${k === type}">${roomIcon(k)}${esc({ en: { kitchen: "Kitchen", bathroom: "Bathroom", bedroom: "Bedroom", living: "Living", hallway: "Hallway", stairs: "Stairs", laundry: "Laundry", exterior: "Exterior", other: "Other" }, "es-MX-SON": { kitchen: "Cocina", bathroom: "Baño", bedroom: "Recámara", living: "Sala", hallway: "Pasillo", stairs: "Escaleras", laundry: "Lavandería", exterior: "Exterior", other: "Otro" } }[L()][k])}</button>`).join("")}</div>
+    let type = r.type || "other"; // a new room starts as "Other" (was Bathroom, which gave custom rooms a tub)
+    const html = `<div class="tiles">${Object.keys(ROOM_TYPES).map((k) => `<button type="button" class="tile" data-type="${k}" aria-pressed="${k === type}">${roomIcon(k)}${esc({ en: { kitchen: "Kitchen", bathroom: "Bathroom", bedroom: "Bedroom", living: "Living", hallway: "Hallway", stairs: "Stairs", laundry: "Laundry", exterior: "Exterior", yard: "Yard / patio", other: "Other" }, "es-MX-SON": { kitchen: "Cocina", bathroom: "Baño", bedroom: "Recámara", living: "Sala", hallway: "Pasillo", stairs: "Escaleras", laundry: "Lavandería", exterior: "Exterior", yard: "Patio / jardín", other: "Otro" } }[L()][k])}</button>`).join("")}</div>
       <label class="f">${t("room_name")}<input class="in" id="rName" value="${esc(r.name || "")}"></label>
       <div class="f" style="font-size:13px;font-weight:600">${t("work_in_room")}</div><div class="chips">${WORK.map((w) => `<button type="button" class="pill" data-work="${w}" aria-pressed="${(r.work_types || []).includes(w)}">${esc(workLabel(w))}</button>`).join("")}</div>
       <section class="card" style="padding:4px 14px;gap:0">${[["daily_use", "used_daily", r.id ? r.daily_use : true], ["must_empty", "must_empty", r.must_empty], ["only_bathroom", "only_bath", r.only_bathroom], ["sleepers", "sleepers", r.sleepers]].map(([k, l, v]) => `<label class="check">${t(l)}<input type="checkbox" id="c_${k}" ${v ? "checked" : ""}></label>`).join("")}</section>
