@@ -73,8 +73,41 @@
       crew_logs: [{ id: "cl1", project_id: P, activity_id: A1, work_day: d(-1), entries: [{ crew_id: "cw1", name: "Luis", hours: 8 }, { crew_id: "cw2", name: "Beto", hours: 8 }], total_hours: 16, cost_cents: 43200 }],
       crew_rates: [{ crew_id: "cw1", project_id: P, rate_cents: 2800 }],
     } : {}),
+    company_people: window.__MULTI === "owner" ? [{ email: "marc@masonpacificconstruction.com", name: "Marc Lomeli", role: "owner", language: "en", status: "active" }, { email: "john@masonpacificconstruction.com", name: "John Pinedo", role: "owner", language: "en", status: "active" }, { email: "donna@x.com", name: "Donna", role: "office", language: "en", status: "active" }] : [],
     projects: [{ id: P, name: "Jamison Remodel", settings: { day_start: "07:00", day_end: "18:00", lead_full_money: true }, branding: { business: "Ramon Rodriguez" } }],
   };
+  // Master layer: more than one job. window.__MULTI = "owner" | "office" | "lead2" adds Mason Pacific jobs.
+  const MULTI = window.__MULTI || null;
+  const P2 = "22222222-2222-4222-8222-222222222222", P3 = "33333333-3333-4333-8333-333333333333";
+  if (MULTI) {
+    const B1 = id(), B2 = id(), BV = id(), BV2 = id();
+    DB.projects.push({ id: P2, name: "Smith Kitchen", settings: { day_start: "07:00" }, branding: { business: "Mason Pacific Remodeling" } }, { id: P3, name: "Lee Bath", settings: {}, branding: {} });
+    DB.members.push({ project_id: P2, email: "marc@masonpacificconstruction.com", name: "Marc Lomeli", role: "owner", status: "active", language: "en" }, { project_id: P2, email: "tony@x.com", name: "Tony Reyes", role: "lead", status: "active", language: "en" }, { project_id: P2, email: "kim@x.com", name: "Kim Smith", role: "decision", status: "active", language: "en", sees_money: true });
+    DB.activities.push({ id: B1, project_id: P2, title: "Cabinets", trade: "other", done_by: "crew", room_ids: [], start_date: d(-20), end_date: d(-2), status: "complete", progress: 100 }, { id: B2, project_id: P2, title: "Countertops", trade: "other", done_by: "Stone Co", room_ids: [], start_date: d(-1), end_date: d(12), status: "in_progress", progress: 10, sub_emails: ["stone@x.com"] },
+      { id: id(), project_id: P3, title: "Demo", trade: "demo", done_by: "crew", room_ids: [], start_date: d(-10), end_date: d(8), status: "in_progress", progress: 15 });
+    DB.visits.push({ id: BV, project_id: P2, activity_id: B2, current_version: 1, crew_status: "arrived" }, { id: BV2, project_id: P2, activity_id: B1, current_version: 1, crew_status: "done" });
+    DB.visit_versions.push({ id: "bvv", visit_id: BV, project_id: P2, version: 1, visit_date: d(0), arrive_from: "07:00", arrive_to: "08:00", work_until: "12:00", room_ids: [], needs_access: true, created_at: new Date().toISOString() },
+      { id: "bvv2", visit_id: BV2, project_id: P2, version: 1, visit_date: d(-3), arrive_from: "08:00", arrive_to: "09:00", work_until: "15:00", room_ids: [], needs_access: false, created_at: new Date().toISOString() });
+    const TB = id(), TB2 = id(); const at = (dd, h, m) => { const x = new Date(); x.setDate(x.getDate() + dd); x.setHours(h, m, 0, 0); return x.toISOString(); };
+    DB.threads.push({ id: TB, project_id: P2, kind: "visit", ref_id: BV }, { id: TB2, project_id: P2, kind: "visit", ref_id: BV2 }, { id: "thg2", project_id: P2, kind: "general", ref_id: null });
+    DB.messages.push({ id: id(), project_id: P2, thread_id: TB, author_email: "tony@x.com", kind: "quick", body: "Arrived", meta: { key: "arrived" }, created_at: at(0, 7, 40), attachment_ids: [] },
+      { id: id(), project_id: P2, thread_id: TB2, author_email: "tony@x.com", kind: "quick", body: "Arrived", meta: { key: "arrived" }, created_at: at(-3, 9, 25), attachment_ids: [] },
+      { id: id(), project_id: P2, thread_id: "thg2", author_email: "kim@x.com", kind: "text", body: "Can we see the slab samples?", lang: "en", created_at: at(-2, 10, 0), attachment_ids: [], meta: {} });
+    DB.contract.push({ project_id: P2, total_cents: 4800000 });
+    DB.payment_schedule.push({ id: "ps-b1", project_id: P2, n: 1, label: "Deposit", amount_cents: 500000 }, { id: "ps-b2", project_id: P2, n: 2, label: "Cabinets set", amount_cents: 1500000 });
+    DB.payments.push({ id: id(), project_id: P2, schedule_id: "ps-b1", amount_cents: 500000, status: "received", received_amount_cents: 500000, received_at: at(-30, 12, 0), created_at: at(-31, 12, 0) }, { id: id(), project_id: P2, schedule_id: "ps-b2", amount_cents: 1500000, status: "received", received_amount_cents: 1500000, received_at: at(-5, 12, 0), created_at: at(-6, 12, 0) });
+    DB.costs.push({ id: "cb1", project_id: P2, vendor: "Cabinet Depot", total_cents: 1450000, spent_on: d(-18), activity_id: B1, category: "materials" }, { id: "cb2", project_id: P2, vendor: "Home Depot", total_cents: 8900, spent_on: d(-1), category: "materials" });
+    DB.selections.push({ id: "selb", project_id: P2, room_id: null, title: "Backsplash tile", need_by: d(3), current_version: 1, chosen_option: null, created_at: at(-6, 9, 0) });
+    if (DB.work_budgets) { DB.work_budgets.push({ activity_id: B1, project_id: P2, materials_cents: 1500000, labor_cents: 600000, subs_cents: 0 }, { activity_id: B2, project_id: P2, materials_cents: 900000, labor_cents: 0, subs_cents: 700000 }); DB.crew_logs.push({ id: "clb", project_id: P2, activity_id: B1, work_day: d(-3), entries: [{ name: "Luis", hours: 8 }], total_hours: 8, cost_cents: 21600 }); DB.materials.push({ id: "mb1", project_id: P2, activity_id: B2, name: "Sink clips", qty: 4, est_cents: 2400, status: "to_buy" }); }
+  }
+  const JOB = (pid, name, role, money, extra) => Object.assign({ project_id: pid, name, role, language: LANG, sees_money: money, member_name: (DB.members.find((m) => m.email === ME) || { name: "Donna Office" }).name, address: "", is_pilot: false, status: "active", logo: "", company_role: null, lead_name: null, target_finish: null, job_role: role, settings: (DB.projects.find((x) => x.id === pid) || {}).settings || {} }, extra || {});
+  function myJobs() {
+    const jam = JOB(P, "Jamison Remodel", ROLE, true, { is_pilot: true, logo: "/brand/logo.png", lead_name: "Ramon Rodriguez", address: "Jamison home" });
+    if (MULTI === "owner") return [JOB(P2, "Smith Kitchen", "owner", true, { company_role: "owner", address: "123 Main St, Oceanside", lead_name: "Tony Reyes", target_finish: d(9) }), JOB(P3, "Lee Bath", "owner", true, { company_role: "owner", address: "48 Pine Ave, Vista", lead_name: null }), Object.assign(jam, { company_role: "owner", role: "owner" })];
+    if (MULTI === "office") return [JOB(P2, "Smith Kitchen", "admin", false, { company_role: "office", job_role: null, address: "123 Main St, Oceanside", lead_name: "Tony Reyes" }), JOB(P3, "Lee Bath", "admin", false, { company_role: "office", job_role: null, address: "48 Pine Ave, Vista" })];
+    if (MULTI === "lead2") return [jam, JOB(P2, "Smith Kitchen", "lead", false, { address: "123 Main St, Oceanside", lead_name: "Ramon Rodriguez", target_finish: d(9) })];
+    return [jam];
+  }
   window.__CALLS = [];
   function Q(table) {
     let rows = () => (DB[table] || []).slice(); const filters = []; let single = 0, op = "select", payload = null;
@@ -104,6 +137,10 @@
         },
         rpc: async (fn, args) => {
           window.__CALLS.push(["rpc", fn, args]);
+          if (fn === "my_jobs") return window.__NO_MY_JOBS ? { data: null, error: { message: "function my_jobs() does not exist" } } : { data: myJobs() };
+          if (fn === "budget_lights") return { data: { ok: true, asof: d(-((new Date().getDay() + 7) % 7 || 7)), materials: "ok", labor: "watch", subs: "none", sub_invoices: "match", pay_next: "Cabinets set", pay_late: 0, pay_waiting: 1 } };
+          if (fn === "create_job") return MULTI === "owner" ? { data: "44444444-4444-4444-8444-444444444444" } : { data: null, error: { message: "owners only" } };
+          if (fn === "update_job") return { data: MULTI === "owner" || ROLE === "owner" ? "ok" : "not_allowed" };
           if (fn === "my_projects") return { data: [{ project_id: P, name: "Jamison Remodel", role: ROLE, language: LANG, sees_money: true, member_name: DB.members.find((m) => m.email === ME).name }] };
           if (fn === "respond_access") return { data: args.p_version === 2 || args.p_version === 1 ? "ok" : "outdated" };
           if (fn === "mark_payment_sent") return { data: "ok" };

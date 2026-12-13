@@ -5,6 +5,9 @@
 - Roles: owner (Marc: everything + people), admin and lead (run the job, see private costs), decision (Annabel, Josh, designer: confirm access, approve changes and payments, chat), viewer (read only).
 - Private costs and team-only files: owner, admin and lead only. Prices, payments and approvals: only people who see money.
 - Per project: `lead_full_money` lets the project lead see crew rates and profit (on for the Jamison Remodel, Ramon's own job; leave off on company jobs). `lead_manages_subs` lets the lead add subcontractors (off: only the owner adds or changes people).
+- More than one job (2026-12-13, `supabase/changes/2026-12-13-master-layer.sql`): `company_people` holds company owners (every job, all money, company totals, backups, people) and the office team (every Mason Pacific job as job admin, but `sees_money` and `full_money` are false: no contract, payments, budgets, profit, crew rates, totals or backups; can't add people; never the pilot). Only company owners add jobs (`create_job`) or company people (`set_company_person`, `remove_company_person`); the database checks, `/api/people` only emails after it says ok.
+- On a job without `lead_full_money`, the lead sees no contract, payments, budgets, sub prices or crew rates. The lead scorecard gets status words only from `budget_lights()` (no amounts). Leads still see what they handle day to day: receipts they add, shopping-list prices, crew hours.
+- The pilot (`projects.is_pilot`, Jamison) is left out of every company total and rate, and the office team never sees it. Company totals are worked out on the owner's phone from data the database already lets the owner read; no other role can load them, and money is never kept on the phone between visits.
 - Files are never public. `/api/file` checks the person's access as that person before streaming from R2.
 
 ## Keys

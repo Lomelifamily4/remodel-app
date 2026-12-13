@@ -58,6 +58,12 @@
   const roomsText = (ids) => (ids || []).map(roomName).filter(Boolean).join(", ");
   function toast(msg) { const el = document.getElementById("toast"); el.textContent = msg; el.classList.add("on"); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove("on"), 2600); }
   const ICON = {
+    user: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
+    archive: '<rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9"/><path d="M10 13h4"/>',
+    tool: '<path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.4-.6-.6-2.4z"/>',
+    eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+    shield: '<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M9 12l2 2 4-4"/>',
+    score: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
     binder: '<path d="M6 3h12a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H6z"/><path d="M9 3v18"/><path d="M12 8h4M12 12h4"/>',
     clip: '<path d="M20 12l-8 8a5 5 0 0 1-7-7l8-8a3.5 3.5 0 0 1 5 5l-8 8a2 2 0 0 1-3-3l7-7"/>',
     ask: '<path d="M4 5h16v11H9l-5 4z"/><path d="M10 9a2 2 0 1 1 2 2v1"/><path d="M12 14h.01"/>',
@@ -204,32 +210,55 @@
     if (!s) { showLogin("email"); return; }
     S.email = (s.user.email || "").toLowerCase();
     try { await sb.rpc("claim_invites"); } catch (e) {}
-    const { data, error } = await sb.rpc("my_projects");
-    if (error && !navigator.onLine && LS.get("ra-projects", null)) S.projects = LS.get("ra-projects", []);
-    else S.projects = data || [];
-    LS.set("ra-projects", S.projects);
-    if (!S.projects.length) { showLogin("email", "That email isn't on a project yet. Ask Marc to add you."); await sb.auth.signOut(); return; }
-    const want = LS.get("ra-project", null);
-    const p = S.projects.find((x) => x.project_id === want) || S.projects[0];
-    S.project = { id: p.project_id, name: p.name }; S.role = p.role; S.seesMoney = p.sees_money; S.myName = p.member_name;
-    if (!LS.get("ra-lang-set", false)) { S.lang = p.language; LS.set("ra-lang", S.lang); }
-    LS.set("ra-project", S.project.id);
+    // Every job this person can open. my_jobs comes with the master layer; before its SQL runs, my_projects still works.
+    let rows = null;
+    const r = await sb.rpc("my_jobs");
+    if (!r.error && Array.isArray(r.data)) rows = r.data;
+    else {
+      const o = await sb.rpc("my_projects");
+      if (o.error && !navigator.onLine && LS.get("ra-jobs", null)) rows = LS.get("ra-jobs", []);
+      else rows = (o.data || []).map((x) => Object.assign({ is_pilot: x.name === "Jamison Remodel", logo: x.name === "Jamison Remodel" ? "/brand/logo.png" : "", company_role: null, job_role: x.role }, x));
+    }
+    S.jobs = rows || []; S.projects = S.jobs;
+    LS.set("ra-jobs", S.jobs); LS.set("ra-projects", S.jobs);
+    if (!S.jobs.length) { showLogin("email", "That email isn't on a project yet. Ask Marc to add you."); await sb.auth.signOut(); return; }
+    S.co = (S.jobs.find((j) => j.company_role) || {}).company_role || null;
+    const lang0 = (S.jobs.find((j) => j.job_role) || S.jobs[0]).language;
+    if (!LS.get("ra-lang-set", false) && lang0) { S.lang = lang0; LS.set("ra-lang", S.lang); }
     document.documentElement.lang = L() === "en" ? "en" : "es";
     await loadOutbox();
+    const h = location.hash.replace(/^#/, "");
+    if (multi() && (!h || h.startsWith("jobs"))) { openCompany(h); return; }
+    const want = LS.get("ra-project", null);
+    await openJob((S.jobs.find((x) => x.project_id === want) || S.jobs[0]).project_id, true);
+  }
+
+  // Open one job: its role, money rights, settings and data. Same as signing in to that job alone.
+  async function openJob(id, keepHash) {
+    const p = jobRow(id) || S.jobs[0];
+    S.view = "job";
+    S.project = { id: p.project_id, name: p.name, address: p.address || "", is_pilot: !!p.is_pilot, target_finish: p.target_finish || null, logo_url: jobLogo(p), settings: p.settings || LS.get("ra-proj-" + p.project_id, {}).settings || {} };
+    S.role = p.role; S.seesMoney = !!p.sees_money; S.myName = p.member_name; S.officeOnly = p.company_role === "office" && !p.job_role;
+    LS.set("ra-project", S.project.id);
+    S.D = emptyData(); S.page = null;
     const cached = LS.get("ra-cache-" + S.project.id, null);
     if (cached) { S.D = Object.assign(emptyData(), cached); }
+    if (!keepHash || !location.hash || location.hash.startsWith("#jobs")) { S.tab = "project"; if (keepHash) history.replaceState(null, "", "#project"); else history.pushState(null, "", "#project"); }
     routeFromHash();
     render();
+    // Project settings and branding (who the contractor is, lead money rules) before loading its data.
+    try {
+      const pr = await sb.from("projects").select("settings,branding").eq("id", S.project.id).maybeSingle();
+      if (pr.data && S.project && S.project.id === p.project_id) { S.project.settings = pr.data.settings || {}; S.project.branding_business = (pr.data.branding || {}).business; LS.set("ra-proj-" + p.project_id, { settings: S.project.settings }); }
+    } catch (e) {}
     await loadAll();
     flushOutbox();
     subscribe();
   }
 
   /* ------------------------------------------------------------------ data */
-  async function loadAll() {
-    if (!navigator.onLine || !S.project) return;
-    try { const { data } = await sb.auth.getSession(); if (data && data.session) S.session = data.session; } catch (e) {} // fresh pass for photo links
-    const P = S.project.id;
+  // One job's data, read with the signed-in person's own rights (the database decides what comes back).
+  async function fetchJobData(P, role, seesMoney, leadFullFlag) {
     const q = (tbl, sel, f) => { let x = sb.from(tbl).select(sel || "*").eq("project_id", P); return f ? f(x) : x; };
     const tasks = {
       members: q("members", "*", (x) => x.neq("status", "removed")),
@@ -251,8 +280,8 @@
       roomItems: q("room_items", "*", (x) => x.is("archived_at", null).order("created_at")),
       recTr: q("record_translations", "kind,record_id,en,es,original"),
     };
-    if (["owner", "admin", "lead"].includes(S.role)) tasks.costs = q("costs", "*", (x) => x.is("archived_at", null).order("spent_on", { ascending: false }));
-    if (S.seesMoney) Object.assign(tasks, {
+    if (["owner", "admin", "lead"].includes(role)) tasks.costs = q("costs", "*", (x) => x.is("archived_at", null).order("spent_on", { ascending: false }));
+    if (seesMoney) Object.assign(tasks, {
       contract: q("contract", "*", (x) => x.maybeSingle()),
       schedule: q("payment_schedule", "*", (x) => x.is("archived_at", null).order("n")),
       payments: q("payments", "*", (x) => x.order("created_at")),
@@ -261,22 +290,33 @@
       changeVersions: q("change_versions", "*", (x) => x.order("version")),
     });
     const optional = {};
-    if (["owner", "admin", "lead"].includes(S.role)) Object.assign(optional, {
+    if (["owner", "admin", "lead"].includes(role)) Object.assign(optional, {
       workBudgets: q("work_budgets"), materials: q("materials", "*", (x) => x.is("archived_at", null).order("created_at")),
       changeCosts: q("change_costs"), optionCosts: q("option_costs"), subAgreements: q("sub_agreements", "*", (x) => x.is("archived_at", null)),
       crew: q("crew", "*", (x) => x.order("name")), crewLogs: q("crew_logs", "*", (x) => x.order("work_day")),
       costLines: q("cost_lines", "*", (x) => x.is("archived_at", null).order("n")),
     });
-    if (["owner", "admin"].includes(S.role) || leadFull()) optional.crewRates = q("crew_rates");
-    if (S.role !== "sub") Object.assign(optional, { agreements: q("agreements", "*", (x) => x.is("archived_at", null).order("number")), agreementSigs: q("agreement_signatures", "*", (x) => x.order("created_at")), consents: q("esign_consents", "email,created_at") });
+    if (["owner", "admin"].includes(role) || leadFullFlag) optional.crewRates = q("crew_rates");
+    if (role !== "sub") Object.assign(optional, { agreements: q("agreements", "*", (x) => x.is("archived_at", null).order("number")), agreementSigs: q("agreement_signatures", "*", (x) => x.order("created_at")), consents: q("esign_consents", "email,created_at") });
     const oKeys = Object.keys(optional); const oRes = Promise.all(oKeys.map((k) => optional[k]));
     const keys = Object.keys(tasks);
     const res = await Promise.all(keys.map((k) => tasks[k]));
-    (await oRes).forEach((r, i) => { S.D[oKeys[i]] = r.error ? undefined : r.data; });
+    const D = {};
+    (await oRes).forEach((r, i) => { D[oKeys[i]] = r.error ? undefined : r.data; });
     let failed = false;
-    keys.forEach((k, i) => { if (res[i].error) { failed = true; console.warn(k, res[i].error.message); } else S.D[k] = res[i].data; });
+    keys.forEach((k, i) => { if (res[i].error) { failed = true; console.warn(k, res[i].error.message); } else D[k] = res[i].data; });
+    if (D.messages) D.messages = D.messages.slice().reverse();
+    return { D, failed };
+  }
+  async function loadAll() {
+    if (!navigator.onLine || !S.project || S.view === "company") return;
+    try { const { data } = await sb.auth.getSession(); if (data && data.session) S.session = data.session; } catch (e) {} // fresh pass for photo links
+    const P = S.project.id;
+    const { D, failed } = await fetchJobData(P, S.role, S.seesMoney, leadFull());
+    if (!S.project || S.project.id !== P || S.view === "company") return; // switched jobs while loading
+    Object.keys(D).forEach((k) => { S.D[k] = D[k]; });
+    S.D.messages = S.D.messages || [];
     setTimeout(retryMissingTranslations, 1500);
-    S.D.messages = (S.D.messages || []).slice().reverse();
     const ids = S.D.messages.map((m) => m.id);
     if (ids.length) { const r = await sb.from("message_reads").select("message_id,email,read_at").in("message_id", ids.slice(-200)); if (!r.error) S.D.reads = r.data; }
     if (!isSub()) { const r = await sb.from("store_finds").select("*").eq("project_id", S.project.id).is("archived_at", null).order("created_at", { ascending: false }); S.findsOk = !r.error; S.D.finds = r.error ? [] : r.data; if (S.findsOk && isTeam()) syncBoughtFinds(); }
@@ -415,12 +455,19 @@
     else if ((a === "money" || a === "compras") && isTeam()) { S.tab = "files"; S.page = { type: a }; }
     else if (["agreements", "docs", "subs"].includes(a)) { S.tab = "files"; S.page = isTeam() ? { type: a } : null; }
     else if (a === "wishlist" && !isSub()) { S.tab = "rooms"; S.page = { type: "wishlist" }; }
+    else if (a === "scorecard" && isTeam()) { S.tab = "files"; S.page = { type: "scorecard", lead: b === "lead" }; }
   }
-  window.addEventListener("hashchange", () => { routeFromHash(); render(); window.scrollTo(0, 0); });
+  window.addEventListener("hashchange", () => {
+    const h = location.hash.replace(/^#/, "");
+    if (h.startsWith("jobs") && multi()) { openCompany(h); return; }
+    if (S.view === "company") { const id = LS.get("ra-project", null); if (id && jobRow(id)) { openJob(id, true); return; } }
+    routeFromHash(); render(); window.scrollTo(0, 0);
+  });
   const go = (hash) => { if (location.hash === "#" + hash) { routeFromHash(); render(); } else location.hash = hash; };
 
   /* ------------------------------------------------------------------ render */
   function render() {
+    if (S.view === "company") { renderCompany(); return; } // a late refresh never draws a job over the jobs screen
     if (!S.project) return;
     if (S.page && S.page.type === "print-schedule") { $app.innerHTML = printSchedule(); bind(); return; }
     const tabs = isSub() ? [["project", "home"], ["schedule", "cal"], ["rooms", "grid"], ["chat", "chat"]] : [["project", "home"], ["schedule", "cal"], ["rooms", "grid"], ["chat", "chat"], ["files", isTeam() ? "brief" : "binder"]];
@@ -434,12 +481,13 @@
       else if (S.page && S.page.type === "room") body = pageRoom();
       else if (S.page && S.page.type === "people") body = pagePeople();
       else if (S.page && S.page.type === "log") body = pageLog();
-      else if (S.page && S.page.type === "money") body = isTeam() ? pageMoney() : "";
+      else if (S.page && S.page.type === "money") body = isTeam() && seesProfit() ? pageMoney() : isTeam() ? pageScorecard(true) : "";
       else if (S.page && S.page.type === "compras") body = isTeam() ? pageCompras() : "";
       else if (S.page && S.page.type === "agreements") body = agreementsSection() + filesPayments();
       else if (S.page && S.page.type === "docs") body = filesDocs();
       else if (S.page && S.page.type === "wishlist") body = isSub() ? "" : pageWishlist();
       else if (S.page && S.page.type === "subs") body = isTeam() ? pageSubAgreements() : "";
+      else if (S.page && S.page.type === "scorecard") body = isTeam() ? pageScorecard(!!S.page.lead) : "";
       else body = ({ project: viewProject, schedule: viewSchedule, rooms: viewRooms, chat: viewChat, files: viewFiles }[S.tab] || viewProject)();
     } catch (e) { console.error(e); body = `<div class="card"><b>Something went wrong showing this screen.</b><span class="muted">${esc(e.message)}</span></div>`; }
     // Keep whatever the person is typing when the screen refreshes in the background.
@@ -456,7 +504,7 @@
     const left = S.page ? `<button class="iconbtn" data-act="back" aria-label="${t("close") === "Close" ? "Back" : "Atrás"}">${ic("back", 22, 2)}</button>` : "";
     // New look: navy band with the project's own logo and a big page title (tab pages); compact navy bar with a back arrow (inner pages).
     const head = NEW_LOOK && !S.page
-      ? `<header class="top band"><div class="bandrow"><span class="plogo"><img src="${esc(projectLogo())}" alt="${esc(S.project.name)}" width="1100" height="281"></span>
+      ? `<header class="top band"><div class="bandrow">${multi() ? `<button class="alljobs" data-act="all-jobs" aria-label="${L() === "en" ? "All jobs" : "Todas las obras"}">‹ ${S.co === "owner" ? (L() === "en" ? "All jobs" : "Obras") : S.co === "office" ? (L() === "en" ? "Today" : "Hoy") : (L() === "en" ? "My Jobs" : "Mis obras")}</button>` : ""}${projectLogo() ? `<span class="plogo"><img src="${esc(projectLogo())}" alt="${esc(S.project.name)}" width="1100" height="281"></span>` : `<span class="jlogo ji">${esc(initials(S.project.name))}</span>`}
           <button class="iconbtn" data-act="settings" aria-label="${esc(t("settings"))}">${ic("gear")}</button></div>
           <h1 class="ptitle">${esc(tabTitle())}</h1><div class="psub">${esc(tabSub())}</div></header>`
       : `<header class="top${S.page ? "" : " brand"}"><div style="display:flex;align-items:center;gap:2px;min-width:0;flex:1">${left}${S.page ? `<div class="t"><h1>${esc(title)}</h1></div>` : `<img class="logo" src="${esc(projectLogo())}" alt="${esc(S.project.name)} app" width="1100" height="281">`}</div>
@@ -475,7 +523,7 @@
   }
   // Each project shows its own logo in the app (Jamison today); emails, PDFs and the phone icon use Mason Pacific.
   const NEW_LOOK = document.documentElement.dataset.look === "mp";
-  const projectLogo = () => (S.project && S.project.logo_url) || "/brand/logo.png";
+  const projectLogo = () => (S.project && S.project.logo_url) || (S.project && S.project.name === "Jamison Remodel" ? "/brand/logo.png" : "");
   function tabTitle() {
     if (S.tab === "project") return S.project.name;
     if (S.tab === "files") return isTeam() ? officeName() : t("files");
@@ -491,6 +539,7 @@
     if (S.page.type === "room") return roomName(S.page.id) || t("room");
     if (S.page.type === "people") return S.role === "lead" ? (L() === "en" ? "Subcontractors" : "Subcontratistas") : t("people");
     if (S.page.type === "log") return L() === "en" ? "Daily log" : "Bitácora diaria";
+    if (S.page.type === "scorecard") return S.page.lead || !(isOwner() && S.seesMoney) ? (L() === "en" ? "Job scorecard" : "Reporte de la obra") : (L() === "en" ? "Job scorecard + money" : "Reporte + dinero");
     if (S.page.type === "money") return L() === "en" ? "Job money" : "Dinero de la obra";
     if (S.page.type === "compras") return L() === "en" ? "Shopping list" : "Lista de compras";
     if (S.page.type === "agreements") return L() === "en" ? "Agreements & payments" : "Acuerdos y pagos";
@@ -1158,8 +1207,9 @@
   const fM = (c) => (c < 0 ? "−" : "") + "$" + Math.round(Math.abs(Number(c || 0)) / 100).toLocaleString("en-US");
   const nOf = (n, one, many) => `${n} ${n === 1 ? one : many}`;
   const leadFull = () => S.role === "lead" && !!((S.project && S.project.settings) || {}).lead_full_money;
-  const canRates = () => ["owner", "admin"].includes(S.role) || leadFull();
-  const seesProfit = () => ["owner", "admin"].includes(S.role) || leadFull(); // on a company job the lead runs costs but doesn't see profit
+  // The office team works as job admin on Mason Pacific jobs but never sees money (the database blocks it too).
+  const canRates = () => !S.officeOnly && (["owner", "admin"].includes(S.role) || leadFull());
+  const seesProfit = () => !S.officeOnly && (["owner", "admin"].includes(S.role) || leadFull()); // on a company job the lead runs costs but doesn't see profit
   const leadSubs = () => S.role === "lead" && !!((S.project && S.project.settings) || {}).lead_manages_subs;
   const MAT_ST = { to_buy: ["To buy", "Por comprar", "c-warn"], ordered: ["Ordered", "Pedido", "c-mute"], backordered: ["Backordered", "Atrasado", "c-err"], picked_up: ["Bought", "Comprado", "c-ok"] };
   const matSt = (s) => { const x = MAT_ST[s] || MAT_ST.to_buy; return `<span class="chip ${x[2]}">${L() === "en" ? x[0] : x[1]}</span>`; };
@@ -2196,7 +2246,9 @@
       ${todo.length ? `<div class="list">${todo.slice(0, SHOW).map(officeRow).join("")}</div>${todo.length > SHOW ? `<details><summary class="small">${en ? "Show all" : "Ver todos"} (${todo.length})</summary><div class="list">${todo.slice(SHOW).map(officeRow).join("")}</div></details>` : ""}`
         : `<b>✓ ${en ? "Nothing is waiting on you." : "No te toca nada."}</b>`}</section>`;
     let money = "";
-    if (ready) {
+    const score = `<button class="item scoreitem" data-go="scorecard">${ic("score", 22, 2)}<div class="grow"><span class="ttl">${en ? "Job scorecard" : "Reporte de la obra"}</span><span class="small">${seesProfit() && isOwner() ? (en ? "Crew, schedule, family, budget and money" : "Equipo, agenda, familia, presupuesto y dinero") : (en ? "Crew on time, schedule, family, budget lights" : "Llegadas, agenda, familia, semáforo")}</span></div>${ic("chev", 18, 2)}</button>`;
+    if (ready && !seesProfit()) money = `<section class="card">${score}</section>`;
+    else if (ready) {
       const J = jobTotals(), from = addDays(today(), -6);
       const week = MX().costs.filter((c) => (c.spent_on || "") >= from).reduce((t2, c) => t2 + costAmt(c), 0) + MX().logs.filter((l) => l.work_day >= from).reduce((t2, l) => t2 + Number(l.cost_cents || 0), 0);
       const used = J.budget ? Math.round((J.spent / J.budget) * 100) + "%" : "—";
@@ -2210,7 +2262,8 @@
           <div>${en ? "Still to collect" : "Por cobrar"}<br><b style="color:#fff;font-size:14px">${fM(Math.max(0, J.rev.revenue - J.rev.received))}</b></div></div></section>
         <section class="card"><div class="rowh"><h2>${en ? "Job money" : "Dinero de la obra"}</h2><button class="btn small ghost" data-go="money">${en ? "See all" : "Ver todo"}</button></div>
           <div class="list">${works.map((r) => `<button class="item" data-act="work-money" data-id="${r.a.id}"><div class="grow" style="gap:4px"><span class="ttl">${esc(r.a.title)} ${r.w.over ? `<span class="chip c-err">${en ? "Over" : "Pasado"}</span>` : ""}</span>${bar(r.w.A + r.w.C, r.w.B)}<span class="small">${en ? "Spent" : "Gastado"} ${fM(r.w.A)}${r.w.C ? ` · ${en ? "still to pay" : "por pagar"} ${fM(r.w.C)}` : ""} · ${en ? "budget" : "presupuesto"} ${r.w.B ? fM(r.w.B) : "—"}</span></div></button>`).join("") || `<span class="muted">${en ? "No budgets or costs yet." : "Aún no hay presupuestos ni gastos."}</span>`}</div></section>`;
-    } else money = `<section class="card"><b>${en ? "Job money isn't turned on yet." : "Dinero de la obra aún no está activo."}</b></section>`;
+      money += `<section class="card">${score}</section>`;
+    } else money = `<section class="card"><b>${en ? "Job money isn't turned on yet." : "Dinero de la obra aún no está activo."}</b></section><section class="card">${score}</section>`;
     // Everything else
     const ags = (S.D.agreements || []), drafts = ags.filter((a) => a.status === "draft").length, sentPays = (S.D.payments || []).filter((p) => p.status === "sent").length;
     const subsList = ready ? MX().agrees : [];
@@ -2219,7 +2272,7 @@
     const rem = (() => { const total = (S.D.contract && S.D.contract.total_cents) || 0; const r = revenueParts(); return total ? r.revenue - r.received : null; })();
     const areas = `<section class="card"><h2>${en ? "Everything else" : "Todo lo demás"}</h2><div class="list">
       ${area(en ? "Agreements & payments" : "Acuerdos y pagos", `${ags.filter((a) => a.status !== "draft").length} ${en ? "agreements" : "acuerdos"} · ${en ? "payment plan" : "plan de pagos"}${rem != null ? ` · ${en ? "balance" : "saldo"} ${fMoney(rem)}` : ""}`, 'data-go="agreements"', drafts + sentPays || "")}
-      ${ready ? area(en ? "Subcontractors" : "Subcontratistas", subsList.length ? `${subsList.length} ${en ? "agreements" : "acuerdos"}${owed ? ` · ${fM(owed)} ${en ? "still to pay" : "por pagar"}` : ""}` : (en ? "Sub agreements and payments" : "Acuerdos y pagos a subs"), 'data-go="subs"') : ""}
+      ${ready && seesProfit() ? area(en ? "Subcontractors" : "Subcontratistas", subsList.length ? `${subsList.length} ${en ? "agreements" : "acuerdos"}${owed ? ` · ${fM(owed)} ${en ? "still to pay" : "por pagar"}` : ""}` : (en ? "Sub agreements and payments" : "Acuerdos y pagos a subs"), 'data-go="subs"') : ""}
       ${ready ? area(canRates() ? (en ? "Crew & rates" : "Equipo y tarifas") : (en ? "Crew" : "Equipo"), `${(S.D.crew || []).filter((c) => c.active !== false).length} ${en ? "people" : "personas"}`, 'data-act="crew-rates"') : ""}
       ${area(en ? "Documents (vault)" : "Documentos (archivo)", `${S.D.documents.length} ${en ? "files" : "archivos"} · ${en ? "contract, plans, uploads" : "contrato, planos, archivos"}`, 'data-go="docs"')}
       ${area(en ? "Daily log" : "Bitácora diaria", en ? "Everything that happened, by day" : "Todo lo que pasó, por día", 'data-go="log"')}
@@ -2833,6 +2886,7 @@
         <label class="check">${t("quiet_hours")}<input type="checkbox" id="sQuiet" ${me.quiet_hours !== false ? "checked" : ""}></label></section>
       <div class="small">${L() === "en" ? "Urgent items always reach you: crew problems, payments, changes waiting for approval, and questions asked to you. Everything still shows in the app." : "Lo urgente siempre te llega: problemas del equipo, pagos, cambios por aprobar y preguntas para ti. Todo sigue en la app."}</div>
       <button class="btn primary" id="save">${t("save")}</button>
+      ${isOwner() && jobRow(S.project.id) && S.jobs[0] && "is_pilot" in S.jobs[0] && S.co === "owner" ? `<button class="btn ghost" data-act="job-details">${ic("pencil", 20)} ${L() === "en" ? "Job details and logo" : "Datos y logo de la obra"}</button>` : ""}
       ${isOwner() ? `<button class="btn ghost" id="people">${ic("people", 20)} ${t("people")}</button>` : leadSubs() ? `<button class="btn ghost" id="people">${ic("people", 20)} ${L() === "en" ? "Subcontractors" : "Subcontratistas"}</button>` : ""}
       <button class="btn ghost" id="push">${L() === "en" ? "Turn on alerts on this phone" : "Activar avisos en este teléfono"}</button>
       ${isOwner() ? `<section class="card" style="gap:8px"><b>${L() === "en" ? "Backup" : "Respaldo"}</b><div class="small">${L() === "en" ? "Saves every table and every row to the private backup storage, with today's date. Nothing is changed." : "Guarda todas las tablas en el almacenamiento privado, con la fecha de hoy. No cambia nada."}</div>
@@ -3132,6 +3186,8 @@
     switch (a) {
       case "back": history.length > 1 ? history.back() : go(S.tab); break;
       case "settings": modalSettings(); break;
+      case "all-jobs": location.hash = "jobs"; break;
+      case "job-details": closeModal(true); modalJob(jobRow(S.project.id)); break;
       case "print": window.print(); break;
       case "add-sel": modalAddSelection(id); break;
       case "sel": modalSelection(S.D.selections.find((x) => x.id === id)); break;
@@ -3388,6 +3444,595 @@
     }
   }
 
+  /* ------------------------------------------------------------------ Master layer: more than one job in one app */
+  // Company owners (Marc, John) see every job and the company totals. The office team runs the day on every Mason Pacific
+  // job, with no money. A lead on 2+ jobs picks a job. Everyone else goes straight into their one job, as before.
+  // The database decides all of it (my_jobs, my_role, sees_money); these screens only draw what came back.
+  // Jamison is the pilot: it shows here with a PILOT mark and is left out of every company total and rate.
+  S.jobs = []; S.co = null; S.view = "job"; S.coTab = "home"; S.sum = LS.get("ra-co-sum", {}); S.sumLoading = false;
+  const multi = () => !!S.co || (S.jobs || []).length > 1;
+  const coOwner = () => S.co === "owner";
+  const jobRow = (id) => (S.jobs || []).find((j) => j.project_id === id);
+  const jobLogo = (j) => (j && j.logo) || (j && j.name === "Jamison Remodel" ? "/brand/logo.png" : "");
+  const initials = (n) => String(n || "").split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join("") || "MP";
+  const logoTile = (j, cls) => jobLogo(j) ? `<span class="jlogo ${cls || ""}"><img src="${esc(jobLogo(j))}" alt=""></span>` : `<span class="jlogo ji ${cls || ""}" aria-hidden="true">${esc(initials(j.name))}</span>`;
+  const dayDiff = (a, b) => Math.round((parseD(b) - parseD(a)) / 864e5);
+  const pctTxt = (n) => (n == null ? "—" : n + "%");
+  const fK = (c) => { const v = Math.abs(Number(c || 0)) / 100; const sgn = c < 0 ? "−" : ""; return sgn + "$" + (v >= 1e6 ? (v / 1e6).toFixed(2).replace(/\.?0+$/, "") + "M" : v >= 1e4 ? (v / 1e3).toFixed(v >= 1e5 ? 0 : 1).replace(/\.0$/, "") + "k" : Math.round(v).toLocaleString("en-US")); };
+  const realJobs = () => (S.jobs || []).filter((j) => !j.is_pilot && (j.status || "active") !== "done");
+
+  // Run fn as if this job were open, with its own data. Used to reuse the app's job math for the company screens.
+  function withJob(row, D, fn) {
+    const keep = { project: S.project, role: S.role, seesMoney: S.seesMoney, D: S.D, officeOnly: S.officeOnly };
+    S.project = { id: row.project_id, name: row.name, settings: row.settings || {}, is_pilot: !!row.is_pilot };
+    S.role = row.role; S.seesMoney = !!row.sees_money; S.officeOnly = row.company_role === "office" && !row.job_role;
+    S.D = Object.assign(emptyData(), D);
+    try { return fn(); } catch (e) { console.warn("summary", row.name, e); return null; }
+    finally { S.project = keep.project; S.role = keep.role; S.seesMoney = keep.seesMoney; S.D = keep.D; S.officeOnly = keep.officeOnly; }
+  }
+
+  // Crew arrivals, from the "Arrived" taps. Rule: the first Arrived tap of a visit counts. On time = at or before the end of
+  // the arrival window that day. Late = after it. A visit with no tap, or no arrival window, is "not known" (never a zero).
+  function arrivals(fromDay, toDay, onlySubs) {
+    const out = { ontime: 0, late: 0, unknown: 0, byDay: {} };
+    const td = today();
+    visitRows().forEach((r) => {
+      const d = r.cur.visit_date; if (d < fromDay || d > toDay || d > td) return;
+      if (r.v.crew_status === "canceled") return;
+      if (onlySubs && !(r.act && (r.act.sub_emails || []).length)) return;
+      if (d === td && !["arrived", "done", "late"].includes(r.v.crew_status)) return; // today, not there yet
+      const th = (S.D.threads || []).find((x) => x.kind === "visit" && x.ref_id === r.v.id);
+      const taps = th ? (S.D.messages || []).filter((m) => m.thread_id === th.id && m.kind === "quick" && (m.meta || {}).key === "arrived").sort((a, b) => a.created_at.localeCompare(b.created_at)) : [];
+      let st = "unknown";
+      if (taps.length && r.cur.arrive_to) {
+        const t0 = new Date(taps[0].created_at), day = ymd(t0), hm = pad(t0.getHours()) + ":" + pad(t0.getMinutes());
+        st = day < d ? "ontime" : day > d || hm > String(r.cur.arrive_to).slice(0, 5) ? "late" : "ontime";
+      }
+      out[st]++;
+      const prev = out.byDay[d]; const rank = { late: 3, ontime: 2, unknown: 1 };
+      if (!prev || rank[st] > rank[prev]) out.byDay[d] = st;
+    });
+    out.known = out.ontime + out.late;
+    out.rate = out.known ? Math.round((out.ontime / out.known) * 100) : null;
+    return out;
+  }
+  // Completion and schedule health. Completion = average progress of the pieces of work (complete = 100%).
+  // Health compares it with how far through the planned dates we are, and with the target finish if one is set.
+  function jobProgress(target) {
+    const acts = S.D.activities || [];
+    if (!acts.length) return { pct: null, health: null, finish: null, expected: null };
+    const pct = Math.round(acts.reduce((s, a) => s + (a.status === "complete" ? 100 : Math.max(0, Math.min(100, Number(a.progress || 0)))), 0) / acts.length);
+    const starts = acts.map((a) => a.start_date).sort(), ends = acts.map((a) => a.end_date).sort();
+    const st = starts[0], fin = ends[ends.length - 1], td = today();
+    const span = Math.max(1, dayDiff(st, fin)), el = Math.max(0, Math.min(span, dayDiff(st, td)));
+    const expected = Math.round((el / span) * 100), gap = pct - expected;
+    let health = gap < -20 ? "behind" : gap < -8 ? "watch" : "on";
+    let late = null;
+    if (target) { late = dayDiff(target, fin); if (late > 3) health = "behind"; else if (late > 0 && health === "on") health = "watch"; }
+    return { pct, health, finish: fin, expected, late };
+  }
+  // Team reply time and unanswered messages from the family (last 30 days).
+  function replyStats() {
+    const fam = new Set((S.D.members || []).filter((m) => m.role === "decision").map((m) => m.email));
+    const team = new Set((S.D.members || []).filter((m) => ["owner", "admin", "lead"].includes(m.role)).map((m) => m.email));
+    const since = Date.now() - 30 * 864e5; const waits = []; let unanswered = 0;
+    const byTh = {}; (S.D.messages || []).forEach((m) => { (byTh[m.thread_id] = byTh[m.thread_id] || []).push(m); });
+    Object.values(byTh).forEach((list) => {
+      list.sort((a, b) => a.created_at.localeCompare(b.created_at));
+      list.forEach((m, i) => {
+        if (!fam.has(m.author_email) || new Date(m.created_at) < since) return;
+        if (i > 0 && fam.has(list[i - 1].author_email)) return; // count once per run of family messages
+        const rep = list.slice(i + 1).find((x) => team.has(x.author_email));
+        if (rep) waits.push((new Date(rep.created_at) - new Date(m.created_at)) / 36e5);
+        else if (Date.now() - new Date(m.created_at) > 864e5) unanswered++;
+      });
+    });
+    return { avgHrs: waits.length ? Math.round((waits.reduce((a, b) => a + b, 0) / waits.length) * 10) / 10 : null, unanswered, n: waits.length };
+  }
+  function decisionsWaiting() {
+    const td = today();
+    return (S.D.selections || []).filter((x) => !x.chosen_option && !x.archived_at).map((x) => ({ x, age: x.created_at ? Math.max(0, dayDiff(ymd(new Date(x.created_at)), td)) : null, blocks: x.need_by && x.need_by <= addDays(td, 7) }))
+      .sort((a, b) => (b.blocks - a.blocks) || ((b.age || 0) - (a.age || 0)));
+  }
+  // Weekly running totals for the last 8 weeks (owner sparklines). Only dated records: payments received, receipts, crew days.
+  function weekly(points) {
+    const ends = []; for (let i = 7; i >= 0; i--) ends.push(addDays(today(), -7 * i)); // 8 points, one week apart, ending today
+    return ends.map((e) => points.filter((p) => p.day && p.day <= e).reduce((s, p) => s + p.cents, 0));
+  }
+  function summarize(row) {
+    const prog = jobProgress(row.target_finish);
+    const td = today(), wkFrom = addDays(td, -55);
+    const out = { at: Date.now(), name: row.name, pct: prog.pct, health: prog.health, finish: prog.finish, late: prog.late, arr: arrivals(wkFrom, td) };
+    if (isTeam()) {
+      try { out.todo = officeTodo().slice(0, 6).map((x) => ({ title: x.title, chip: x.chip })); out.todoN = officeTodo().length; } catch (e) { out.todoN = 0; out.todo = []; }
+      const loose = (S.D.costs || []).filter((c) => !c.archived_at && !c.activity_id && !(S.D.costLines || []).some((l) => l.cost_id === c.id && l.activity_id));
+      out.receipts = loose.length;
+      out.toBuy = (S.D.materials || []).filter((m) => !m.archived_at && m.status === "to_buy").length;
+      out.today = visitRows().filter((r) => r.cur.visit_date === td && r.v.crew_status !== "canceled").map((r) => ({ title: r.act ? actLabel(r.act) : "", from: r.cur.arrive_from, to: r.cur.work_until || r.cur.arrive_to, crew: r.act && r.act.done_by && r.act.done_by !== "crew" ? r.act.done_by : (L() === "en" ? "Crew" : "Equipo"), access: accessState(r).state, sub: !!(r.act && (r.act.sub_emails || []).length) }));
+      out.week = visitRows().filter((r) => r.cur.visit_date >= td && r.cur.visit_date <= addDays(td, 6) && r.v.crew_status !== "canceled").map((r) => ({ day: r.cur.visit_date, title: r.act ? actLabel(r.act) : "", win: fWin(r.cur.arrive_from, r.cur.arrive_to), access: accessState(r).state }));
+    }
+    if (S.role === "owner" && S.seesMoney && !S.officeOnly) {
+      const rev = revenueParts(); const J = moneyReady() ? jobTotals() : null;
+      out.money = { contracted: rev.revenue, collected: rev.received, spent: J ? J.spent : (S.D.costs || []).reduce((s, c) => s + costAmt(c), 0), profit: J ? J.profit : null, hasContract: !!(S.D.contract && S.D.contract.total_cents) };
+      out.money.collectedWk = weekly((S.D.payments || []).filter((p) => p.status === "received").map((p) => ({ day: p.received_at ? ymd(new Date(p.received_at)) : null, cents: Number(p.received_amount_cents || 0) })));
+      out.money.spentWk = weekly((S.D.costs || []).map((c) => ({ day: c.spent_on, cents: costAmt(c) })).concat((S.D.crewLogs || []).map((l) => ({ day: l.work_day, cents: Number(l.cost_cents || 0) }))));
+    }
+    return out;
+  }
+  async function loadSummaries(force) {
+    if (S.sumLoading || !navigator.onLine) return;
+    if (!force && S.sumAt && Date.now() - S.sumAt < 60e3) return;
+    S.sumLoading = true;
+    try {
+      const rows = S.jobs.slice();
+      for (let i = 0; i < rows.length; i += 2) {
+        await Promise.all(rows.slice(i, i + 2).map(async (row) => {
+          const leadFlag = row.role === "lead" && !!(row.settings || {}).lead_full_money;
+          const { D } = await fetchJobData(row.project_id, row.role, row.sees_money, leadFlag);
+          const sm = withJob(row, D, () => summarize(row));
+          if (sm) S.sum[row.project_id] = sm;
+        }));
+        if (S.view === "company") renderCompany();
+      }
+      S.sumAt = Date.now();
+      // Keep the counts, never the money, on the phone between visits; money is recalculated each time.
+      const slim = {}; Object.keys(S.sum).forEach((k) => { const x = Object.assign({}, S.sum[k]); delete x.money; slim[k] = x; });
+      LS.set("ra-co-sum", slim);
+      const snap = LS.get("ra-co-snap", {}); const td = today();
+      if (!snap[td]) { snap[td] = coWorkload(); Object.keys(snap).sort().slice(0, -8).forEach((k) => delete snap[k]); LS.set("ra-co-snap", snap); }
+    } finally { S.sumLoading = false; if (S.view === "company") renderCompany(); }
+  }
+
+  function openCompany(h) {
+    S.view = "company"; S.page = null;
+    try { if (chan) { sb.removeChannel(chan); chan = null; } } catch (e) {}
+    const want = String(h || "").split("/")[1];
+    const tabs = coTabs().map((x) => x[0]);
+    S.coTab = tabs.includes(want) ? want : tabs[0];
+    if (!location.hash.startsWith("#jobs")) history.replaceState(null, "", "#jobs" + (S.coTab !== tabs[0] ? "/" + S.coTab : ""));
+    renderCompany(); window.scrollTo(0, 0);
+    loadSummaries();
+  }
+  function coTabs() {
+    const en = L() === "en";
+    if (S.co === "owner") return [["home", "home", en ? "Home" : "Inicio"], ["schedule", "cal", en ? "Schedule" : "Agenda"], ["office", "file", en ? "Office" : "Oficina"], ["people", "user", en ? "People" : "Personas"], ["backups", "archive", en ? "Backups" : "Respaldos"]];
+    if (S.co === "office") return [["today", "home", en ? "Today" : "Hoy"], ["schedule", "cal", en ? "Schedule" : "Agenda"], ["office", "file", en ? "Office" : "Oficina"], ["jobs", "grid", en ? "Jobs" : "Obras"]];
+    return [["mine", "grid", en ? "My Jobs" : "Mis obras"]];
+  }
+  setInterval(() => { if (document.visibilityState === "visible" && S.view === "company") loadSummaries(); }, 120000);
+
+  function renderCompany() {
+    const en = L() === "en";
+    const tabs = coTabs();
+    const titles = { home: [en ? "All jobs" : "Todas las obras", en ? "Owners only" : "Solo dueños"], today: [en ? "Today across jobs" : "Hoy en todas las obras", en ? "Office team · Daily operations" : "Equipo de oficina · Operación diaria"],
+      schedule: [en ? "Schedule" : "Agenda", en ? "Next 7 days, every job" : "Próximos 7 días, todas las obras"], office: [en ? "Office" : "Oficina", en ? "What's waiting, every job" : "Pendientes de todas las obras"],
+      people: [en ? "People" : "Personas", en ? "Owners only" : "Solo dueños"], backups: [en ? "Backups" : "Respaldos", en ? "Owners only · Automatic backups" : "Solo dueños · Respaldos automáticos"],
+      jobs: [en ? "Jobs" : "Obras", en ? "Mason Pacific jobs" : "Obras de Mason Pacific"], mine: [en ? "My Jobs" : "Mis obras", (en ? "Hi " : "Hola ") + (S.jobs[0] && S.jobs[0].member_name ? String(S.jobs[0].member_name).split(" ")[0] : "") + (en ? ". Pick a job to open it." : ". Escoge una obra para abrirla.")] };
+    const [title, sub] = titles[S.coTab] || titles.home;
+    let body = "";
+    try { body = ({ home: coHome, today: coToday, schedule: coSchedule, office: coOffice, people: coPeople, backups: coBackups, jobs: coJobsPage, mine: coMine }[S.coTab] || coHome)(); }
+    catch (e) { console.error(e); body = `<section class="card"><b>${en ? "Something went wrong showing this screen." : "Algo salió mal."}</b><span class="muted">${esc(e.message)}</span> <button class="btn ghost" data-act="co-retry">${en ? "Retry" : "Reintentar"}</button></section>`; }
+    $app.innerHTML = `<div class="shell co">
+      <header class="top band"><div class="bandrow"><span class="mpbrand"><img src="/icons/mp-icon-192.png" alt="" width="34" height="34"><span>Mason Pacific<br>Remodeling</span></span>
+        <button class="iconbtn" data-act="settings" aria-label="${esc(t("settings"))}">${ic("gear")}</button></div>
+        <h1 class="ptitle">${esc(title)}</h1><div class="psub">${esc(sub)}</div></header>
+      <main>${!S.online ? `<div class="banner">${esc(t("offline"))}</div>` : ""}${body}</main>
+      ${tabs.length > 1 ? `<nav class="tabs" aria-label="${en ? "Company" : "Empresa"}">${tabs.map(([k, i, lbl]) => `<button data-cotab="${k}" ${S.coTab === k ? 'aria-current="page"' : ""}>${ic(i, 22, S.coTab === k ? 2 : 1.8)}${esc(lbl)}</button>`).join("")}</nav>` : ""}
+    </div>`;
+    $app.querySelectorAll("[data-cotab]").forEach((b) => (b.onclick = () => { const first = coTabs()[0][0]; location.hash = "jobs" + (b.dataset.cotab === first ? "" : "/" + b.dataset.cotab); }));
+    $app.querySelectorAll("[data-job]").forEach((b) => (b.onclick = (e) => { e.preventDefault(); const go2 = b.dataset.to; openJob(b.dataset.job).then(() => { if (go2) go(go2); }); }));
+    $app.querySelectorAll("[data-act]").forEach((b) => (b.onclick = (e) => { e.preventDefault(); coAct(b.dataset.act, b); }));
+    if (S.coTab === "backups" && !S.bk && !S.bkLoading) loadBackupHealth();
+  }
+
+  // ---- pieces
+  const HEALTH = { on: ["c-ok", "On track", "Al día"], watch: ["c-warn", "Watch", "Ojo"], behind: ["c-err", "Behind", "Atrasada"] };
+  const healthChip = (h) => { if (!h) return `<span class="chip c-mute">${L() === "en" ? "Not scheduled" : "Sin agenda"}</span>`; const x = HEALTH[h]; return `<span class="chip ${x[0]}"><span class="dotc" aria-hidden="true"></span>${L() === "en" ? x[1] : x[2]}</span>`; };
+  const bar = (pct, label) => `<div class="pbar" role="img" aria-label="${esc(label || "")} ${pct == null ? "—" : pct + "%"}"><i style="width:${Math.max(0, Math.min(100, pct || 0))}%"></i></div>`;
+  function ring(pct, size, label) {
+    const r = size / 2 - size * 0.09, c = 2 * Math.PI * r, w = size * 0.09;
+    return `<svg class="ring" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" role="img" aria-label="${esc(label || "")} ${pct == null ? (L() === "en" ? "not known yet" : "sin datos") : pct + "%"}">
+      <circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="var(--track,#E4E9EE)" stroke-width="${w}"/>
+      ${pct == null ? "" : `<circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-dasharray="${(c * Math.max(0, Math.min(100, pct))) / 100} ${c}" transform="rotate(-90 ${size / 2} ${size / 2})"/>`}
+      <text x="50%" y="50%" text-anchor="middle" dominant-baseline="central" font-size="${size * (pct == null ? 0.2 : pct >= 100 ? 0.21 : 0.25)}" font-weight="700" fill="var(--ink)">${pct == null ? "—" : pct + "%"}</text></svg>`;
+  }
+  function spark(vals) {
+    if (!vals || vals.length < 2) return "";
+    const W = 120, H = 28, max = Math.max(...vals), min = Math.min(...vals), rg = max - min || 1;
+    const pts = vals.map((v, i) => [(i / (vals.length - 1)) * (W - 6) + 3, H - 4 - ((v - min) / rg) * (H - 8)]);
+    const last = pts[pts.length - 1];
+    return `<svg class="spark" viewBox="0 0 ${W} ${H}" width="100%" height="${H}" aria-hidden="true"><line x1="3" y1="${H - 3}" x2="${W - 3}" y2="${H - 3}" stroke="var(--track,#E4E9EE)"/><polyline fill="none" stroke="var(--series2,#526C88)" stroke-width="2" points="${pts.map((p) => p.map((n) => n.toFixed(1)).join(",")).join(" ")}"/><circle cx="${last[0]}" cy="${last[1]}" r="3" fill="var(--ink)"/></svg>`;
+  }
+  function jobCard(j, opts) {
+    const en = L() === "en", sm = S.sum[j.project_id] || {};
+    const pilot = j.is_pilot;
+    const lead = j.lead_name ? (en ? "Lead: " : "Encargado: ") + j.lead_name : "";
+    const line = pilot ? `${esc(j.lead_name ? String(j.lead_name).split(" ")[0] : "")}${en ? "'s own job · Excluded from totals" : ": obra propia · Fuera de los totales"}` : [j.address, lead].filter(Boolean).map(esc).join(" · ");
+    return `<button class="jobcard${pilot ? " pilot" : ""}" data-job="${j.project_id}" aria-label="${esc(j.name)}${pilot ? " (pilot)" : ""}">
+      <span class="jrow">${logoTile(j)}<span class="jt"><span class="ttl">${esc(j.name)}</span><span class="small">${line || "&nbsp;"}</span></span>${pilot ? `<span class="chip c-mute pilottag">PILOT</span>` : healthChip(sm.health)}</span>
+      ${opts && opts.ring ? "" : `<span class="jbar">${bar(sm.pct, en ? "Schedule completion" : "Avance")}<span class="small">${sm.pct == null ? (en ? "No work scheduled yet" : "Sin trabajo agendado") : `${sm.pct}% ${en ? "done" : "hecho"}`}${pilot && sm.health ? " · " + (L() === "en" ? HEALTH[sm.health][1] : HEALTH[sm.health][2]) : ""}</span></span>`}
+    </button>`;
+  }
+  const loadingNote = () => (S.sumLoading && !Object.keys(S.sum).length ? `<section class="card skel" aria-busy="true"><span class="sk"></span><span class="sk"></span><span class="sk short"></span></section>` : "");
+
+  function coWorkload() {
+    let todo = 0, receipts = 0, toBuy = 0, crew = 0;
+    realJobs().forEach((j) => { const sm = S.sum[j.project_id]; if (!sm) return; todo += sm.todoN || 0; receipts += sm.receipts || 0; toBuy += sm.toBuy || 0; crew += (sm.today || []).length; });
+    return { todo, receipts, toBuy, crew };
+  }
+  function workloadCards() {
+    const en = L() === "en", w = coWorkload(), snap = LS.get("ra-co-snap", {}), y = snap[addDays(today(), -1)];
+    const delta = (k) => { if (!y || y[k] == null) return ""; const d = w[k] - y[k]; return `<span class="delta" aria-label="${en ? "change from yesterday" : "cambio desde ayer"} ${d > 0 ? "+" : ""}${d}">${d > 0 ? "↑" : d < 0 ? "↓" : "→"} ${Math.abs(d)}</span>`; };
+    const c = (k, lbl, n, to) => `<button class="kpi" data-act="co-go" data-to="${to}"><span class="lbl">${lbl}</span><span class="kv"><b>${n}</b>${delta(k)}</span></button>`;
+    return `<h2 class="sh">${en ? "Office workload" : "Trabajo de oficina"}</h2><div class="small sub2">${y ? (en ? "Change from yesterday" : "Cambio desde ayer") : (en ? "Arrows start tomorrow, once there's a day to compare" : "Las flechas empiezan mañana")}</div>
+      <div class="kgrid">${c("todo", en ? "Waiting on office" : "Pendientes", w.todo, "office")}${c("receipts", en ? "Receipts to link" : "Recibos sin ligar", w.receipts, "office")}${c("toBuy", en ? "Shopping list" : "Por comprar", w.toBuy, "office")}${c("crew", en ? "Crew & subs today" : "Equipo y subs hoy", w.crew, "schedule")}</div>`;
+  }
+  // Shared 6am–6pm day line for every job's visits today. Times outside the window still show, pinned to the edge.
+  function dayTimeline() {
+    const en = L() === "en"; const jobs = realJobs().filter((j) => (S.sum[j.project_id] || {}).today && S.sum[j.project_id].today.length);
+    if (!jobs.length) return `<section class="card"><span class="muted">${en ? "No crew or subs scheduled today on any Mason Pacific job." : "Hoy no hay equipo ni subs agendados."}</span></section>`;
+    const pos = (t0) => { if (!t0) return null; const [h, m] = String(t0).split(":").map(Number); return Math.max(0, Math.min(100, ((h + m / 60 - 6) / 12) * 100)); };
+    const rows = jobs.map((j) => (S.sum[j.project_id].today || []).map((v) => {
+      const a = pos(v.from), b = pos(v.to) ?? (a != null ? Math.min(100, a + 8) : null);
+      const acc = v.access === "confirmed" ? (en ? "Family confirmed access" : "Familia confirmó acceso") : v.access === "needed" ? (en ? "! Access not confirmed" : "! Falta confirmar acceso") : "";
+      return `<div class="cotl"><div class="tlname">${esc(j.name)}</div>${a == null ? "" : `<div class="tltrack"><span class="tlblk" style="left:${a}%;width:${Math.max(6, (b || a) - a)}%">${esc(v.sub ? v.crew : (en ? "Crew" : "Equipo"))}</span></div>`}
+        <div class="small">${esc(v.title)} · ${esc(v.crew)} · ${esc(fWin(v.from, v.to) || (en ? "no time set" : "sin hora"))}${acc ? " · " + esc(acc) : ""}</div></div>`;
+    }).join("")).join("");
+    return `<section class="card focal"><div class="tlscale" aria-hidden="true"><span>6am</span><span>9am</span><span>12pm</span><span>3pm</span><span>6pm</span></div>${rows}<div class="small">■ ${en ? "Crew or sub block" : "Bloque de equipo o sub"}</div></section>`;
+  }
+  function waitingList(limit) {
+    const en = L() === "en"; const items = [];
+    (S.co ? S.jobs.filter((j) => !j.is_pilot) : S.jobs).forEach((j) => { const sm = S.sum[j.project_id]; (sm && sm.todo || []).forEach((x) => items.push({ j, x })); }); // the pilot's to-dos are the pilot lead's, in that job
+    if (!items.length) return `<section class="card"><span class="muted">${Object.keys(S.sum).length ? (en ? "Nothing waiting right now." : "Nada pendiente ahorita.") : (en ? "Loading…" : "Cargando…")}</span></section>`;
+    return `<section class="card"><div class="list">${items.slice(0, limit || 50).map(({ j, x }) => `<button class="item" data-job="${j.project_id}" data-to="files"><span class="chip ${x.chip ? x.chip[0] : "c-warn"}">${esc(x.chip ? x.chip[1] : "!")}</span><span class="grow"><span class="ttl">${esc(x.title)}</span><span class="small jtag">${esc(j.name)}</span></span>${ic("chev", 18, 2)}</button>`).join("")}</div></section>`;
+  }
+
+  // ---- 01 Owner: All jobs
+  function coHome() {
+    const en = L() === "en"; const real = realJobs();
+    const sums = real.map((j) => S.sum[j.project_id]).filter(Boolean);
+    const money = sums.map((x) => x.money).filter(Boolean);
+    const tot = (k) => money.reduce((s, m) => s + Number(m[k] || 0), 0);
+    const contracted = tot("contracted"), collected = tot("collected"), profit = money.some((m) => m.profit != null) ? tot("profit") : null;
+    const addWk = (k) => money.length ? money[0][k].map((_, i) => money.reduce((s, m) => s + (m[k][i] || 0), 0)) : null;
+    const arr = sums.reduce((a, x) => ({ on: a.on + (x.arr ? x.arr.ontime : 0), k: a.k + (x.arr ? x.arr.known : 0), u: a.u + (x.arr ? x.arr.unknown : 0) }), { on: 0, k: 0, u: 0 });
+    const rate = arr.k ? Math.round((arr.on / arr.k) * 100) : null;
+    const ready = real.length && sums.length === real.length;
+    const kpi = (lbl, v, sp, note) => `<div class="kpi"><span class="lbl">${lbl}</span><b class="kbig">${v}</b>${sp || `<span class="small">${note || ""}</span>`}</div>`;
+    const cvc = contracted ? Math.round((collected / contracted) * 100) : null;
+    const pilot = S.jobs.filter((j) => j.is_pilot);
+    return `${loadingNote()}
+      <section class="card ringcard">${ring(rate, 96, en ? "Crew on-time rate" : "Llegadas a tiempo")}<div><h2>${en ? "Crew on-time rate" : "Llegadas a tiempo"}</h2><span class="small">${en ? "Company-wide · Last 8 weeks" : "Toda la empresa · Últimas 8 semanas"}</span>
+        <span class="small">${rate == null ? (en ? "Not known yet: no Arrived taps with an arrival window on Mason Pacific jobs." : "Aún no se sabe: no hay toques de Ya llegamos.") : `${arr.on} ${en ? "of" : "de"} ${arr.k} ${en ? "arrivals on time" : "a tiempo"}${arr.u ? ` · ${arr.u} ${en ? "not known" : "sin dato"}` : ""}`}</span></div></section>
+      <h2 class="sh">${en ? "Company totals" : "Totales de la empresa"}</h2><div class="small sub2">${en ? "Pilot excluded" : "Sin el piloto"}${ready ? "" : " · " + (en ? "updating…" : "actualizando…")}</div>
+      ${real.length ? `<div class="kgrid">${kpi(en ? "Active jobs" : "Obras activas", real.length, "", en ? "Not counting the pilot" : "Sin el piloto")}${kpi(en ? "Contracted" : "Contratado", fK(contracted), "", en ? "Contracts + approved changes" : "Contratos + cambios")}${kpi(en ? "Collected" : "Cobrado", fK(collected), spark(addWk("collectedWk")))}${kpi(en ? "Projected profit" : "Ganancia proyectada", profit == null ? "—" : fK(profit), "", profit == null ? (en ? "Needs job budgets" : "Faltan presupuestos") : (en ? "Contract − projected cost" : "Contrato − costo proyectado"))}</div>
+      <section class="card"><div class="rowh"><b>${en ? "Collected vs contracted" : "Cobrado vs contratado"}</b><b>${pctTxt(cvc)}</b></div>${bar(cvc, en ? "Collected vs contracted" : "Cobrado")}<span class="small">${fK(collected)} ${en ? "collected of" : "cobrado de"} ${fK(contracted)}</span></section>`
+      : `<section class="card"><span class="muted">${en ? "No Mason Pacific jobs yet. Totals start with your first job (the Jamison pilot is never counted)." : "Aún no hay obras de Mason Pacific."}</span></section>`}
+      <h2 class="sh">${en ? "Waiting on you" : "Te toca"}</h2>${waitingList(6)}
+      <div class="rowh sh"><h2>${en ? "Jobs" : "Obras"}</h2><button class="btn primary small" data-act="new-job">+ ${en ? "New job" : "Nueva obra"}</button></div>
+      <div class="small sub2">${real.length} ${en ? (real.length === 1 ? "active job" : "active jobs") : "obras activas"} · ${en ? "Bars show schedule completion" : "Las barras muestran el avance"}</div>
+      <div class="jobs">${real.map((j) => jobCard(j)).join("")}${pilot.map((j) => jobCard(j)).join("")}${S.jobs.filter((j) => !j.is_pilot && j.status === "done").map((j) => jobCard(j)).join("")}</div>
+      ${backupCard()}`;
+  }
+  function backupCard() {
+    const en = L() === "en", b = S.bk;
+    if (!b) { if (!S.bkLoading) setTimeout(loadBackupHealth, 50); return `<section class="card"><div class="rowh"><span class="muted">${en ? "Checking backups…" : "Revisando respaldos…"}</span><button class="btn ghost small" data-act="co-go" data-to="backups">${en ? "View" : "Ver"}</button></div></section>`; }
+    const okN = b.last_night === "ok";
+    return `<section class="card"><div class="rowh"><div style="display:flex;flex-direction:column;gap:2px"><b>${okN ? "✓ " + (en ? "Backups OK" : "Respaldos bien") : "! " + (en ? "Last night's backup didn't finish" : "El respaldo de anoche no terminó")}</b><span class="small">${b.nightly && b.nightly.at ? (en ? "Last copy " : "Última copia ") + esc(fAgo(b.nightly.at)) : (en ? "No nightly copy yet" : "Aún no hay copia nocturna")}</span></div><button class="btn ghost small" data-act="co-go" data-to="backups">${en ? "View" : "Ver"}</button></div></section>`;
+  }
+  // ---- 02 Office team: Today across jobs
+  function coToday() {
+    const en = L() === "en";
+    return `${loadingNote()}<h2 class="sh">${en ? "Schedule today" : "Agenda de hoy"}</h2>${dayTimeline()}${workloadCards()}
+      <h2 class="sh">${en ? "Jobs" : "Obras"}</h2><div class="jobs">${realJobs().map((j) => jobCard(j)).join("") || `<section class="card"><span class="muted">${en ? "No jobs yet." : "Aún no hay obras."}</span></section>`}</div>
+      <section class="card quiet"><b>${en ? "Owners only" : "Solo dueños"}</b><span class="small">${en ? "Company totals, money, adding people and backups. Ask an owner to grant job access." : "Totales, dinero, agregar personas y respaldos. Pide acceso a un dueño."}</span></section>`;
+  }
+  function coJobsPage() { const en = L() === "en"; return `${loadingNote()}<div class="jobs">${realJobs().map((j) => jobCard(j)).join("") || `<section class="card"><span class="muted">${en ? "No jobs yet." : "Aún no hay obras."}</span></section>`}</div>`; }
+  // ---- 03 Lead with 2+ jobs: My Jobs
+  function coMine() {
+    const en = L() === "en";
+    return `${loadingNote()}<div class="jobs">${S.jobs.map((j) => { const sm = S.sum[j.project_id] || {};
+      return `<button class="jobcard mine" data-job="${j.project_id}" aria-label="${esc(j.name)}"><span class="jrow">${logoTile(j)}<span class="jt"><span class="ttl">${esc(j.name)}</span><span class="small">${esc(j.address || "")}</span></span>
+        <span class="mring">${ring(sm.pct == null ? null : sm.pct, 66, en ? "Complete" : "Avance")}<span class="small">${en ? "Complete" : "Avance"}</span></span><span class="chevr" aria-hidden="true">›</span></span></button>`; }).join("")}</div>`;
+  }
+  // ---- Company schedule: next 7 days, every job
+  function coSchedule() {
+    const en = L() === "en"; const days = {};
+    const list = S.co ? realJobs() : S.jobs;
+    list.forEach((j) => ((S.sum[j.project_id] || {}).week || []).forEach((v) => (days[v.day] = days[v.day] || []).push({ j, v })));
+    const keys = Object.keys(days).sort();
+    return `${S.co ? `<h2 class="sh">${en ? "Today" : "Hoy"}</h2>${dayTimeline()}` : ""}${loadingNote()}
+      ${keys.map((d) => `<section class="card"><h2>${esc(fDate(d, { weekday: "long", month: "short", day: "numeric" }))}</h2><div class="list">${days[d].map(({ j, v }) => `<button class="item" data-job="${j.project_id}" data-to="schedule"><span class="grow"><span class="ttl">${esc(v.title)}</span><span class="small jtag">${esc(j.name)}</span><span class="small">${esc(v.win || (en ? "No time set" : "Sin hora"))}${v.access === "needed" ? " · " + (en ? "! Access not confirmed" : "! Falta acceso") : v.access === "confirmed" ? " · ✓ " + (en ? "Access confirmed" : "Acceso confirmado") : ""}</span></span>${ic("chev", 18, 2)}</button>`).join("")}</div></section>`).join("")
+      || `<section class="card"><span class="muted">${Object.keys(S.sum).length ? (en ? "Nothing scheduled in the next 7 days." : "Nada agendado en 7 días.") : (en ? "Loading…" : "Cargando…")}</span></section>`}`;
+  }
+  function coOffice() { const en = L() === "en"; return `${workloadCards()}<h2 class="sh">${en ? (S.co === "owner" ? "Waiting on you" : "Waiting on the office") : "Pendientes"}</h2>${waitingList()}`; }
+
+  // ---- People (owners): company people, and adding a person to a job (screen 04)
+  function coPeople() {
+    const en = L() === "en";
+    if (!coOwner()) return `<section class="card"><span class="muted">${t("owner_only")}</span></section>`;
+    if (!S.coPeople) { if (!S.coPeopleLoading) loadCoPeople(); return `<section class="card skel" aria-busy="true"><span class="sk"></span><span class="sk short"></span></section>`; }
+    const rows = S.coPeople.filter((p) => p.status === "active");
+    return `<section class="card"><div class="rowh"><h2>${en ? "Add a person to a job" : "Agregar persona a una obra"}</h2></div><span class="small">${en ? "Homeowners, designers, leads, job admins, subcontractors and viewers belong to one job." : "Cada persona se agrega a una obra."}</span><button class="btn primary" data-act="job-person">+ ${en ? "Add person to a job" : "Agregar a una obra"}</button></section>
+      <section class="card"><div class="rowh"><h2>${en ? "Company" : "Empresa"}</h2><button class="btn small ghost" data-act="co-person">+ ${en ? "Add" : "Agregar"}</button></div>
+      <span class="small">${en ? "Owners see every job, all money, company totals and backups. The office team runs every Mason Pacific job's day: no money, no totals, no backups, can't add people." : "Dueños: todo. Oficina: el día a día, sin dinero."}</span>
+      <div class="list">${rows.map((p) => `<div class="item"><span class="grow"><span class="ttl">${esc(p.name || p.email)}</span><span class="small">${esc(p.email)} · ${p.language === "es-MX-SON" ? "Español" : "English"}</span></span><span class="chip ${p.role === "owner" ? "c-ok" : "c-mute"}">${p.role === "owner" ? (en ? "Owner" : "Dueño") : (en ? "Office team" : "Oficina")}</span>${p.email === S.email ? "" : `<button class="btn small ghost" data-act="co-person" data-email="${esc(p.email)}" aria-label="${esc(p.name || p.email)}">…</button>`}</div>`).join("")}</div></section>
+      <section class="card"><h2>${en ? "People on each job" : "Personas en cada obra"}</h2><div class="list">${S.jobs.map((j) => `<button class="item" data-job="${j.project_id}" data-to="people">${logoTile(j, "sm")}<span class="grow"><span class="ttl">${esc(j.name)}</span></span><span class="small">${en ? "People" : "Personas"} ›</span></button>`).join("")}</div></section>`;
+  }
+  async function loadCoPeople() {
+    S.coPeopleLoading = true;
+    try { const r = await sb.from("company_people").select("*").order("created_at"); S.coPeople = r.error ? [] : r.data || []; }
+    finally { S.coPeopleLoading = false; if (S.view === "company") renderCompany(); }
+  }
+  // The six job roles, described from what each can really do in this app.
+  const JOB_ROLES = [
+    ["lead", "brief", ["Lead", "Encargado"], ["Runs the job, crew & scorecard", "Lleva la obra, el equipo y el reporte"]],
+    ["admin", "file", ["Job admin", "Admin. de obra"], ["Job operations and money", "Operación y dinero de la obra"]],
+    ["decision", "home", ["Homeowner", "Dueño de casa"], ["Updates, choices, approvals & payments", "Avances, elecciones, aprobaciones y pagos"]],
+    ["designer", "pencil", ["Designer", "Diseñador"], ["Files & finish choices, no money", "Archivos y acabados, sin dinero"]],
+    ["sub", "tool", ["Subcontractor", "Subcontratista"], ["Only their assigned work", "Solo su trabajo asignado"]],
+    ["viewer", "eye", ["Viewer", "Solo ver"], ["Read-only updates", "Solo ver avances"]],
+  ];
+  function modalJobPerson(jobId, role0) {
+    const en = L() === "en"; const jobs = S.co === "owner" ? S.jobs : S.jobs.filter((j) => j.role === "owner");
+    let role = role0 || "lead", lang = "en";
+    openModal(en ? "Add person to a job" : "Agregar persona a una obra", `<span class="small">${en ? "Owners only" : "Solo dueños"}</span>
+      <label class="f">${t("name")}<input class="in" id="jpN" autocomplete="off"></label>
+      <label class="f">${t("email")}<input class="in" id="jpE" type="email" autocomplete="off" inputmode="email"></label>
+      <label class="f">${en ? "Job" : "Obra"}<select class="in" id="jpJ">${jobs.map((j) => `<option value="${j.project_id}" ${j.project_id === jobId ? "selected" : ""}>${esc(j.name)}${j.is_pilot ? " (pilot)" : ""}</option>`).join("")}</select></label>
+      <div class="f">${en ? "Role on this job" : "Papel en esta obra"}<div class="rolegrid" role="radiogroup">${JOB_ROLES.map(([k, i, n, d]) => `<button class="rolecard" role="radio" data-r="${k}" aria-checked="${k === role}">${ic(i, 20, 2)}<b>${n[en ? 0 : 1]}</b><span>${d[en ? 0 : 1]}</span></button>`).join("")}</div></div>
+      <div class="seg" role="group" aria-label="${esc(t("language"))}"><button data-l="en" aria-pressed="true">English</button><button data-l="es-MX-SON" aria-pressed="false">Español</button></div>
+      <section class="card quiet"><b>${en ? "This role applies to this job only." : "Este papel es solo para esta obra."}</b><span class="small">${en ? "Add office team members and owners in People > Company." : "El equipo de oficina se agrega en Personas > Empresa."}</span></section>
+      <button class="btn primary" id="jpSend">${en ? "Send invite by email" : "Mandar invitación por correo"}</button>`, (m) => {
+      m.querySelectorAll(".rolecard").forEach((b) => (b.onclick = (e) => { e.preventDefault(); role = b.dataset.r; m.querySelectorAll(".rolecard").forEach((x) => x.setAttribute("aria-checked", x === b)); }));
+      m.querySelectorAll("[data-l]").forEach((b) => (b.onclick = (e) => { e.preventDefault(); lang = b.dataset.l; m.querySelectorAll("[data-l]").forEach((x) => x.setAttribute("aria-pressed", x === b)); }));
+      m.querySelector("#jpSend").onclick = (e) => {
+        const email = val(m, "jpE").toLowerCase(), name = val(m, "jpN"), P = val(m, "jpJ");
+        if (!/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(email)) { toast(en ? "Enter a valid email." : "Correo no válido."); return; }
+        const sug = emailSuggest(email);
+        if (sug && m.dataset.sugOk !== email) { m.dataset.sugOk = email; toast((en ? "Did you mean " : "¿Quisiste decir ") + sug + "? " + (en ? "Tap Send again to keep it." : "Toca Mandar otra vez.")); return; }
+        // Designer = a homeowner-side person who doesn't see money (the database role stays "decision").
+        const dbRole = role === "designer" ? "decision" : role;
+        const btn = e.target; btn.disabled = true; btn.textContent = "…";
+        api("people", { action: "invite", project_id: P, name, email, role: dbRole, language: lang, sees_money: role === "decision" || ["lead", "admin"].includes(role) })
+          .then((r) => { closeModal(true); toast(r.emailed === false ? (r.message || "Email not sent") : "✓ " + (en ? "Invite sent to " : "Invitación enviada a ") + email); })
+          .catch((er) => { btn.disabled = false; btn.textContent = en ? "Send invite by email" : "Mandar invitación por correo"; toast(er.message || t("not_saved")); });
+      };
+    });
+  }
+  function modalCoPerson(email) {
+    const en = L() === "en"; const p = email ? (S.coPeople || []).find((x) => x.email === email) : null;
+    let role = p ? p.role : "office", lang = p ? p.language : "en";
+    openModal(p ? (p.name || p.email) : (en ? "Add to the company" : "Agregar a la empresa"), `
+      ${p ? `<div class="small">${esc(p.email)}</div>` : `<label class="f">${t("name")}<input class="in" id="cpN" autocomplete="off"></label><label class="f">${t("email")}<input class="in" id="cpE" type="email" autocomplete="off" inputmode="email"></label>`}
+      <div class="f">${t("role")}<div class="rolegrid two" role="radiogroup">
+        <button class="rolecard" role="radio" data-r="office" aria-checked="${role === "office"}">${ic("file", 20, 2)}<b>${en ? "Office team" : "Oficina"}</b><span>${en ? "Every Mason Pacific job's day. No money, totals or backups." : "El día a día. Sin dinero."}</span></button>
+        <button class="rolecard" role="radio" data-r="owner" aria-checked="${role === "owner"}">${ic("shield", 20, 2)}<b>${en ? "Owner" : "Dueño"}</b><span>${en ? "Everything: every job, money, totals, backups, people." : "Todo: obras, dinero, respaldos."}</span></button></div></div>
+      <div class="seg" role="group" aria-label="${esc(t("language"))}"><button data-l="en" aria-pressed="${lang === "en"}">English</button><button data-l="es-MX-SON" aria-pressed="${lang === "es-MX-SON"}">Español</button></div>
+      <button class="btn primary" id="cpSave">${p ? t("save") : (en ? "Send invite by email" : "Mandar invitación")}</button>
+      ${p ? `<button class="btn ghost" id="cpRm" style="color:var(--err);border-color:var(--err)">${t("remove")}</button><div class="small">${en ? "Removing ends their company access right away. Anything they did stays on record." : "Quitar termina su acceso. Lo que hicieron queda guardado."}</div>` : ""}`, (m) => {
+      m.querySelectorAll(".rolecard").forEach((b) => (b.onclick = (e) => { e.preventDefault(); role = b.dataset.r; m.querySelectorAll(".rolecard").forEach((x) => x.setAttribute("aria-checked", x === b)); }));
+      m.querySelectorAll("[data-l]").forEach((b) => (b.onclick = (e) => { e.preventDefault(); lang = b.dataset.l; m.querySelectorAll("[data-l]").forEach((x) => x.setAttribute("aria-pressed", x === b)); }));
+      m.querySelector("#cpSave").onclick = async (e) => {
+        const em = p ? p.email : val(m, "cpE").toLowerCase(), nm = p ? p.name : val(m, "cpN");
+        if (!/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(em)) { toast(en ? "Enter a valid email." : "Correo no válido."); return; }
+        const btn = e.target; btn.disabled = true;
+        try { const r = await api("people", { action: "company_invite", email: em, name: nm, role, language: lang }); closeModal(true); toast(r.emailed === false && !p ? (r.message || "Email not sent") : "✓ " + t("saved")); S.coPeople = null; renderCompany(); }
+        catch (er) { btn.disabled = false; toast(er.message || t("not_saved")); }
+      };
+      const rm = m.querySelector("#cpRm"); if (rm) rm.onclick = async (e) => { e.target.disabled = true; try { await api("people", { action: "company_remove", email: p.email }); closeModal(true); toast("✓ " + t("saved")); S.coPeople = null; renderCompany(); } catch (er) { e.target.disabled = false; toast(er.message || t("not_saved")); } };
+    });
+  }
+  // New job (owners). A logo picture is shrunk on the phone and kept with the job.
+  function shrinkLogo(file) {
+    return new Promise((res, rej) => {
+      const img = new Image(); const url = URL.createObjectURL(file);
+      img.onload = () => { const k = Math.min(1, 600 / Math.max(img.width, img.height)); const c = document.createElement("canvas"); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k); c.getContext("2d").drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url); let d = c.toDataURL("image/png"); if (d.length > 300000) d = c.toDataURL("image/jpeg", 0.85); res(d); };
+      img.onerror = () => { URL.revokeObjectURL(url); rej(new Error(L() === "en" ? "That picture couldn't be read." : "No se pudo leer la imagen.")); };
+      img.src = url;
+    });
+  }
+  function modalJob(row) {
+    const en = L() === "en"; let logo = null;
+    openModal(row ? (en ? "Job details" : "Datos de la obra") : (en ? "New job" : "Nueva obra"), `
+      <label class="f">${en ? "Job name (the family's name works well)" : "Nombre de la obra"}<input class="in" id="njN" value="${esc(row ? row.name : "")}" placeholder="${en ? "Smith Kitchen" : "Cocina Smith"}" autocomplete="off"></label>
+      <label class="f">${en ? "Address" : "Dirección"}<input class="in" id="njA" value="${esc(row ? row.address || "" : "")}" placeholder="123 Main St, Oceanside" autocomplete="off"></label>
+      <label class="f">${en ? "Target finish (optional)" : "Fecha meta (opcional)"}<input class="in" id="njT" type="date" value="${esc(row && row.target_finish ? row.target_finish : "")}"></label>
+      ${row ? `<label class="f">${en ? "Status" : "Estado"}<select class="in" id="njS">${[["upcoming", "Upcoming", "Por empezar"], ["active", "Active", "Activa"], ["done", "Done", "Terminada"]].map(([k, a, b]) => `<option value="${k}" ${(row.status || "active") === k ? "selected" : ""}>${en ? a : b}</option>`).join("")}</select></label>` : ""}
+      <div class="f">${en ? "Job logo (shows in the app header and on your jobs list)" : "Logo de la obra"}<div class="rowh" style="justify-content:flex-start;gap:12px"><span id="njPrev">${row ? logoTile(row, "lg") : `<span class="jlogo ji lg">MP</span>`}</span><label class="btn ghost small" style="position:relative">${en ? "Choose picture" : "Escoger imagen"}<input type="file" id="njL" accept="image/*" style="position:absolute;inset:0;opacity:0"></label></div><span class="small">${en ? "Emails, PDFs and the phone icon always use the Mason Pacific logo." : "Correos, PDF e ícono siempre usan el logo de Mason Pacific."}</span></div>
+      <button class="btn primary" id="njSave">${row ? t("save") : (en ? "Create job" : "Crear obra")}</button>`, (m) => {
+      m.querySelector("#njL").onchange = async (e) => { const f = e.target.files[0]; if (!f) return; try { logo = await shrinkLogo(f); m.querySelector("#njPrev").innerHTML = `<span class="jlogo lg"><img src="${logo}" alt=""></span>`; modalDirty = true; } catch (er) { toast(er.message); } };
+      m.querySelector("#njSave").onclick = async (e) => {
+        const name = val(m, "njN"); if (!name) { toast(en ? "Give the job a name." : "Ponle nombre."); return; }
+        const btn = e.target; btn.disabled = true; btn.textContent = "…";
+        try {
+          let id = row && row.project_id;
+          if (row) { const r = await sb.rpc("update_job", { p: id, p_name: name, p_address: val(m, "njA"), p_target: val(m, "njT") || null, p_status: val(m, "njS") || null, p_logo: logo }); if (r.error || r.data !== "ok") throw new Error(t("not_saved")); }
+          else { const r = await sb.rpc("create_job", { p_name: name, p_address: val(m, "njA"), p_target: val(m, "njT") || null, p_logo: logo }); if (r.error) throw new Error(r.error.message === "owners only" ? (en ? "Only company owners can add jobs." : "Solo los dueños agregan obras.") : t("not_saved")); id = r.data; }
+          closeModal(true); toast("✓ " + t("saved"));
+          await refreshJobs();
+          if (!row) { S.sum = Object.assign({}, S.sum); renderCompany(); modalJobPerson(id, "lead"); }
+          else if (S.view === "job" && S.project && S.project.id === id) { const j = jobRow(id); S.project.name = j.name; S.project.address = j.address; S.project.logo_url = jobLogo(j); render(); }
+          else renderCompany();
+        } catch (er) { btn.disabled = false; btn.textContent = row ? t("save") : (en ? "Create job" : "Crear obra"); toast(er.message || t("not_saved")); }
+      };
+    });
+  }
+  async function refreshJobs() { const r = await sb.rpc("my_jobs"); if (!r.error && Array.isArray(r.data)) { S.jobs = r.data; S.projects = S.jobs; LS.set("ra-jobs", S.jobs); } }
+
+  // ---- 05 Backups (owners)
+  async function loadBackupHealth() {
+    if (S.bkLoading || !coOwner()) return; S.bkLoading = true;
+    try { const P = (S.jobs[0] || {}).project_id; const r = await fetch(`/api/backup?status=1&project_id=${P}`, { headers: { Authorization: "Bearer " + (await token()) } }); const j = await r.json().catch(() => null); S.bk = j && j.ok ? j : { ok: false, err: (j && j.message) || "HTTP " + r.status }; }
+    catch (e) { S.bk = { ok: false, err: e.message }; }
+    finally { S.bkLoading = false; if (S.view === "company") renderCompany(); }
+  }
+  function coBackups() {
+    const en = L() === "en", b = S.bk;
+    if (!coOwner()) return `<section class="card"><span class="muted">${t("owner_only")}</span></section>`;
+    if (!b) return `<section class="card skel" aria-busy="true"><span class="sk"></span><span class="sk short"></span></section>`;
+    if (!b.ok) return `<section class="card"><b>! ${en ? "Couldn't check the backups" : "No se pudieron revisar los respaldos"}</b><span class="small">${esc(b.err || "")}</span><button class="btn ghost" data-act="bk-retry">${en ? "Retry" : "Reintentar"}</button></section>`;
+    const bad = b.nights.filter((n) => n.state === "failed").length, last = b.last_night;
+    const healthy = last === "ok" && !(b.mirror && b.mirror.failures_in_a_row > 1);
+    const dot = (n) => `<span class="nd ${n.state}" title="${esc(n.day)}" aria-label="${esc(fDate(n.day))}: ${n.state === "ok" ? "OK" : n.state === "failed" ? (en ? "failed" : "falló") : (en ? "no record" : "sin registro")}">${n.state === "ok" ? "✓" : n.state === "failed" ? "×" : "–"}</span>`;
+    const layer = (name, note, on, label) => `<div class="item"><span class="grow"><span class="ttl">${name}</span><span class="small">${note}</span></span><span class="chip ${on === true ? "c-ok" : on === false ? "c-mute" : "c-warn"}">${label}</span></div>`;
+    return `<section class="card ${healthy ? "" : "warnc"}"><div class="rowh" style="justify-content:flex-start;gap:12px"><span class="bigck ${healthy ? "" : "bad"}" aria-hidden="true">${healthy ? "✓" : "!"}</span><div><h2>${healthy ? (en ? "All backups healthy" : "Respaldos al día") : (en ? "A backup needs a look" : "Un respaldo necesita revisión")}</h2><span class="small">${en ? "Last checked" : "Revisado"} ${esc(fAgo(b.checked_at))}</span></div></div></section>
+      <h2 class="sh">${en ? "Last 14 nights" : "Últimas 14 noches"}</h2><section class="card"><div class="nights">${b.nights.map(dot).join("")}</div><div class="rowh small"><span>${en ? "14 nights ago" : "Hace 14 noches"}</span><span>${en ? "Last night" : "Anoche"}</span></div><span class="small">✓ OK · × ${en ? "Failed" : "Falló"} · – ${en ? "No record (before automatic backups started)" : "Sin registro"}${bad ? ` · ${bad} ${en ? "failed" : "fallaron"}` : ""}</span></section>
+      <h2 class="sh">${en ? "Backup layers" : "Capas de respaldo"}</h2><section class="card"><div class="list">
+        ${layer(en ? "Archive only" : "Solo archivar", en ? "Nothing is ever deleted (blocked in the database)" : "Nunca se borra nada", true, "✓ ON")}
+        ${layer(en ? "Supabase daily backup" : "Respaldo diario de Supabase", en ? "Part of the Supabase plan · last 7 days kept" : "Parte del plan de Supabase", null, en ? "Plan" : "Plan")}
+        ${layer(en ? "Nightly copy to R2" : "Copia nocturna en R2", `${en ? "90 nights + 1 per month forever" : "90 noches + 1 por mes"}${b.nightly && b.nightly.at ? ` · ${en ? "Last" : "Última"} ${esc(fAgo(b.nightly.at))}` : ""}${b.monthly && b.monthly.count ? ` · ${b.monthly.count} ${en ? "monthly" : "mensuales"}` : ""}`, last === "ok", last === "ok" ? "✓ ON" : "! " + (en ? "Check" : "Revisar"))}
+        ${layer(en ? "Photos & files copy" : "Copia de fotos y archivos", `${en ? "Second bucket" : "Segundo bucket"}${b.copies != null ? ` · ${b.copies.toLocaleString("en-US")} ${en ? "files" : "archivos"}` : ""}${b.mirror && b.mirror.last_run_at ? ` · ${en ? "Last" : "Última"} ${esc(fAgo(b.mirror.last_run_at))}` : ""}`, b.second_bucket && !(b.mirror && b.mirror.failures_in_a_row > 1), b.second_bucket ? "✓ ON" : (en ? "Not connected" : "Sin conectar"))}
+        ${layer(en ? "Point-in-time recovery" : "Recuperación a cualquier segundo", en ? "Restore to any second · a paid Supabase add-on · turn on with the first big Mason Pacific contract" : "Opción de pago de Supabase", false, "OFF")}
+        ${layer(en ? "Monthly restore test" : "Prueba mensual", en ? "Follow the checklist (RESTORE-TEST) once a month; the app doesn't record it yet" : "Seguir la lista una vez al mes", null, en ? "Manual" : "Manual")}
+      </div></section>
+      <div class="small">${en ? "Owners get an email the next morning if a backup misses a night." : "Los dueños reciben un correo si falla un respaldo."}</div>
+      <button class="btn primary" data-act="bk-now">${en ? "Back up now and download" : "Respaldar y descargar"}</button>`;
+  }
+  async function backupNow(btn) {
+    const en = L() === "en"; const P = (S.jobs[0] || {}).project_id; btn.disabled = true; btn.textContent = en ? "Saving… (about a minute)" : "Guardando…";
+    try {
+      const r = await api("backup", { project_id: P });
+      const res = await fetch(`/api/backup?project_id=${P}&key=${encodeURIComponent(r.key)}`, { headers: { Authorization: "Bearer " + (await token()) } });
+      if (!res.ok) throw new Error(en ? "Saved, but the download didn't start." : "Guardado, pero no se descargó.");
+      const blob = await res.blob(); const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "remodel-app-" + r.key.split("/").pop(); document.body.appendChild(a); a.click(); a.remove();
+      toast(`✓ ${r.tables} ${en ? "tables saved" : "tablas guardadas"}`); S.bk = null; loadBackupHealth();
+    } catch (e) { toast(e.message || t("not_saved")); }
+    finally { btn.disabled = false; btn.textContent = en ? "Back up now and download" : "Respaldar y descargar"; }
+  }
+  function coAct(a, el) {
+    switch (a) {
+      case "settings": modalCoSettings(); break;
+      case "new-job": modalJob(null); break;
+      case "job-person": modalJobPerson(null, "lead"); break;
+      case "co-person": modalCoPerson(el.dataset.email); break;
+      case "co-go": location.hash = "jobs/" + el.dataset.to; break;
+      case "co-retry": S.sumAt = 0; loadSummaries(true); break;
+      case "bk-retry": S.bk = null; loadBackupHealth(); break;
+      case "bk-now": backupNow(el); break;
+    }
+  }
+  function modalCoSettings() {
+    const en = L() === "en";
+    openModal(t("settings"), `<div class="f" style="font-size:13px;font-weight:600">${t("language")}</div>
+      <div class="seg" role="group" aria-label="${esc(t("language"))}" style="align-self:flex-start"><button data-l="en" aria-pressed="${L() === "en"}">English</button><button data-l="es-MX-SON" aria-pressed="${L() !== "en"}">Español</button></div>
+      <div class="small">${en ? "Alerts, phone number and quiet hours are set inside each job (open a job, then the gear)." : "Avisos y teléfono se ajustan dentro de cada obra."}</div>
+      <div class="small">${esc(S.email)} · ${S.co === "owner" ? (en ? "Company owner" : "Dueño") : S.co === "office" ? (en ? "Office team" : "Oficina") : t("lead")}</div>
+      <button class="btn ghost" id="out" style="color:var(--err);border-color:var(--err)">${t("sign_out")}</button>`, (m) => {
+      m.querySelectorAll("[data-l]").forEach((b) => (b.onclick = () => { S.lang = b.dataset.l; LS.set("ra-lang", S.lang); LS.set("ra-lang-set", true); document.documentElement.lang = L() === "en" ? "en" : "es"; m.querySelectorAll("[data-l]").forEach((x) => x.setAttribute("aria-pressed", x === b)); closeModal(true); renderCompany(); }));
+      m.querySelector("#out").onclick = async () => { if (OUT.length && !confirm(L() === "en" ? "Some messages haven't sent yet. Sign out anyway?" : "Hay mensajes sin enviar. ¿Salir de todos modos?")) return; await sb.auth.signOut(); localStorage.clear(); location.reload(); };
+    });
+  }
+
+  /* ------------------------------------------------------------------ Job scorecards */
+  // 06 Lead (and anyone on the job team): no dollars anywhere. Budget = three status lights from the database.
+  // 07 Owner: the same operations plus the job's money. "See exactly what the lead sees" opens 06.
+  const LIGHT = { ok: ["c-ok", "On track", "Al día"], watch: ["c-warn", "Watch", "Ojo"], over: ["c-err", "Over", "Pasado"], none: ["c-mute", "No budget yet", "Sin presupuesto"] };
+  const light = (k) => { const x = LIGHT[k] || LIGHT.none; return `<span class="chip ${x[0]}"><span class="dotc" aria-hidden="true"></span>${L() === "en" ? x[1] : x[2]}</span>`; };
+  async function loadLights() {
+    if (S.lightsFor === S.project.id && S.lights && Date.now() - S.lightsAt < 60e3) return;
+    const P = S.project.id; S.lightsFor = P;
+    const r = await sb.rpc("budget_lights", { p: P });
+    if (S.project && S.project.id === P) { S.lights = !r.error && r.data && r.data.ok ? r.data : { ok: false, missing: !!r.error }; S.lightsAt = Date.now(); if (S.page && S.page.type === "scorecard") render(); }
+  }
+  const monWeek = () => { const td = today(), mon = addDays(td, -((parseD(td).getDay() + 6) % 7)); return [...Array(7)].map((_, i) => addDays(mon, i)); };
+  function scoreOps(en) {
+    const td = today(), wk = monWeek(), arrW = arrivals(wk[0], wk[6]), arrSub = arrivals(addDays(td, -55), td, true);
+    const prog = jobProgress(S.project.target_finish || (jobRow(S.project.id) || {}).target_finish);
+    const logs = S.D.crewLogs || []; const hrs = logs.reduce((s, l) => s + Number(l.total_hours || 0), 0), hrsWk = logs.filter((l) => l.work_day >= wk[0] && l.work_day <= wk[6]).reduce((s, l) => s + Number(l.total_hours || 0), 0);
+    const canceled = S.D.visits.filter((v) => v.crew_status === "canceled").map((v) => ({ v, cur: curVersion(v) }));
+    const reason = canceled.length ? (recText("visit_version", canceled[canceled.length - 1].cur && canceled[canceled.length - 1].cur.id, "change_note", canceled[canceled.length - 1].cur && canceled[canceled.length - 1].cur.change_note) || "") : "";
+    const up = visitRows().filter((r) => r.cur.visit_date >= td && r.v.crew_status !== "canceled" && r.cur.needs_access);
+    const conf = up.filter((r) => accessState(r).state === "confirmed").length;
+    const dec = decisionsWaiting(); const punch = (S.D.punch || []).filter((p) => p.status !== "done" && !p.archived_at);
+    const punchAge = punch.length ? Math.round(punch.reduce((s, p) => s + Math.max(0, dayDiff(ymd(new Date(p.created_at)), td)), 0) / punch.length) : null;
+    const rep = replyStats();
+    return { arrW, arrSub, prog, hrs, hrsWk, canceled, reason, up, conf, dec, punch, punchAge, rep };
+  }
+  function pageScorecard(asLead) {
+    const en = L() === "en"; loadLights();
+    const owner = isOwner() && S.seesMoney && !asLead && !S.officeOnly;
+    const o = scoreOps(en), lt = S.lights || {};
+    const wk = monWeek(); const dn = en ? ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] : ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"];
+    const dayMark = (d) => { const st = o.arrW.byDay[d]; return st === "ontime" ? `<span class="dm ok" aria-label="${en ? "on time" : "a tiempo"}">✓</span>` : st === "late" ? `<span class="dm late" aria-label="${en ? "late" : "tarde"}">!</span>` : st === "unknown" ? `<span class="dm unk" aria-label="${en ? "no Arrived tap" : "sin dato"}">?</span>` : `<span class="dm none" aria-label="${en ? "no crew scheduled" : "sin equipo"}">–</span>`; };
+    const row = (k, v) => `<div class="kvrow"><span>${k}</span><b>${v}</b></div>`;
+    const varMarker = () => {
+      const late = o.prog.late; if (late == null) return `<span class="small">${en ? "No target finish set. Owners can add one in the gear > Job details." : "Sin fecha meta."}</span>`;
+      const x = Math.max(0, Math.min(100, 50 + (late / 5) * 50));
+      return `<div class="vartrack" role="img" aria-label="${late === 0 ? (en ? "on target" : "en la meta") : Math.abs(late) + (en ? (late > 0 ? " days behind target" : " days ahead of target") : " días")}"><span class="vt"></span><span class="vmark" aria-hidden="true"></span><span class="vdot ${late > 0 ? "late" : ""}" style="left:${x}%"></span></div>
+        <div class="rowh small"><span>${en ? "5 days early" : "5 días antes"}</span><span>${en ? "Target" : "Meta"}</span><span>${en ? "5 days late" : "5 días tarde"}${Math.abs(late) > 5 ? " +" : ""}</span></div>`;
+    };
+    const lateTxt = o.prog.late == null ? "" : o.prog.late > 0 ? `<span class="chip c-warn">! ${o.prog.late} ${en ? (o.prog.late === 1 ? "day behind" : "days behind") : "días tarde"}</span>` : o.prog.late < 0 ? `<span class="chip c-ok">✓ ${-o.prog.late} ${en ? "days early" : "días antes"}</span>` : `<span class="chip c-ok">✓ ${en ? "On target" : "En la meta"}</span>`;
+    const ops = `
+      <h2 class="sh">${en ? "Crew" : "Equipo"}</h2>
+      <section class="card"><div class="rowh" style="align-items:flex-start"><div><h2>${en ? "Crew on time" : "Llegadas a tiempo"}</h2><span class="small">${o.arrW.known ? `${o.arrW.ontime} ${en ? "of" : "de"} ${o.arrW.known} ${en ? "arrivals this week" : "llegadas esta semana"}` : (en ? "No arrivals with a time window this week" : "Sin llegadas con horario esta semana")}</span>
+        <span class="small"><b>${o.arrW.late}</b> ${en ? "late" : "tarde"} · <b>${o.arrW.unknown}</b> ${en ? "no Arrived tap" : "sin toque"}</span></div>${ring(o.arrW.rate, 96, en ? "Crew on time" : "A tiempo")}</div>
+        <div class="week">${wk.map((d, i) => `<span class="wd"><span class="small">${dn[i]}</span>${dayMark(d)}</span>`).join("")}</div>
+        <span class="small">✓ ${en ? "On time" : "A tiempo"} · ! ${en ? "Late" : "Tarde"} · ? ${en ? "No Arrived tap" : "Sin toque"} · – ${en ? "No crew" : "Sin equipo"}</span></section>
+      <section class="card"><div class="rowh"><b>${en ? "Crew hours logged" : "Horas del equipo"}</b><b>${Math.round(o.hrs * 10) / 10} ${en ? "hrs" : "h"}</b></div><span class="small">${Math.round(o.hrsWk * 10) / 10} ${en ? "hrs this week · from Done for today" : "h esta semana"} · ${en ? "an hours plan isn't set in the app yet" : "aún no hay plan de horas"}</span></section>
+      <h2 class="sh">${en ? "Schedule" : "Agenda"}</h2>
+      <section class="card"><div class="rowh"><b>${en ? "Finish vs target" : "Fin vs meta"}</b>${lateTxt}</div>${varMarker()}
+        ${row(en ? "Planned finish" : "Fin planeado", o.prog.finish ? esc(fDate(o.prog.finish)) : "—")}
+        ${row(en ? "Work days lost" : "Días perdidos", o.canceled.length ? `${o.canceled.length}${o.reason ? " · " + esc(o.reason) : ""}` : "0")}
+        ${row(en ? "Upcoming visits confirmed" : "Visitas confirmadas", o.up.length ? Math.round((o.conf / o.up.length) * 100) + "% (" + o.conf + "/" + o.up.length + ")" : "—")}</section>
+      <h2 class="sh">${en ? "Homeowner" : "Familia"}</h2>
+      <section class="card"><div class="rowh"><b>${en ? "Decisions waiting" : "Decisiones pendientes"}</b><b class="kbig sm">${o.dec.length}</b></div>
+        ${o.dec.length ? `<div class="chips">${o.dec.slice(0, 6).map((d) => `<span class="chip ${d.blocks ? "c-warn" : "c-mute"}">${d.blocks ? "! " : ""}${esc(d.x.title)}${d.age != null ? " · " + d.age + (en ? (d.age === 1 ? " day" : " days") : " d") : ""}</span>`).join("")}</div>` : `<span class="small">${en ? "Nothing waiting on the family." : "Nada pendiente de la familia."}</span>`}
+        ${o.dec.find((d) => d.blocks) ? `<span class="small"><b>${en ? "Needed this week" : "Se necesita esta semana"}</b> · ${esc(o.dec.find((d) => d.blocks).x.title)}</span>` : ""}</section>
+      <h2 class="sh">${en ? "Quality & messages" : "Calidad y mensajes"}</h2>
+      <section class="card">${row(en ? "Punch items open" : "Detalles abiertos", o.punch.length + (o.punchAge != null ? ` · ${o.punchAge} ${en ? "days avg" : "días prom."}` : ""))}
+        ${row(en ? "Subs on time (8 weeks)" : "Subs a tiempo (8 sem.)", o.arrSub.rate == null ? (en ? "Not known yet" : "Sin dato") : o.arrSub.rate + "%")}
+        ${row(en ? "Team reply time to the family" : "Tiempo de respuesta", o.rep.avgHrs == null ? "—" : o.rep.avgHrs + (en ? " hrs avg" : " h prom."))}
+        ${row(en ? "Unanswered over 24 hrs" : "Sin respuesta > 24 h", o.rep.unanswered)}</section>`;
+    const leadMoney = `
+      <h2 class="sh">${en ? "Payments" : "Pagos"}</h2>
+      <section class="card">${row(en ? "Next payment step" : "Siguiente pago", lt.ok ? esc(lt.pay_next || (en ? "All paid" : "Todo pagado")) : "—")}${row(en ? "Late payment requests (7+ days)" : "Pagos atrasados (7+ días)", lt.ok ? lt.pay_late : "—")}</section>
+      <h2 class="sh">${en ? "Budget lights" : "Semáforo del presupuesto"}</h2><div class="small sub2">${lt.ok ? (en ? "Updated weekly · through " : "Semanal · hasta ") + esc(fDate(lt.asof)) : ""}</div>
+      <section class="card">${lt.ok ? `<div class="kvrow"><span>${en ? "Materials" : "Materiales"}</span>${light(lt.materials)}</div><div class="kvrow"><span>${en ? "Labor hours" : "Horas de mano de obra"}</span>${light(lt.labor)}</div><div class="kvrow"><span>${en ? "Subcontractors" : "Subcontratistas"}</span>${light(lt.subs)}</div>`
+        : `<span class="small">${lt.missing ? (en ? "Budget lights turn on after Marc runs the master-layer SQL." : "El semáforo se activa con el SQL.") : (en ? "Loading…" : "Cargando…")}</span>`}</section>
+      <section class="card"><div class="kvrow"><span>${en ? "Sub invoice check" : "Revisión de facturas de subs"}</span><b>${!lt.ok ? "—" : lt.sub_invoices === "match" ? "✓ " + (en ? "Match confirmed" : "Coinciden") : lt.sub_invoices === "check" ? "! " + (en ? "Paid over agreed price" : "Pagado de más") : (en ? "No sub agreements" : "Sin acuerdos")}</b></div></section>`;
+    if (!owner) return `<div class="small sub2">${en ? "This job only · no dollar amounts" : "Solo esta obra · sin montos"} · ${en ? "Updated" : "Actualizado"} ${esc(fAgo(new Date(S.loadedAt || Date.now()).toISOString()))}</div>${ops}${leadMoney}`;
+    // ---- owner money (07)
+    const J = moneyReady() ? jobTotals() : null; const rev = revenueParts();
+    if (!J) return `<section class="card"><span class="muted">${en ? "Job money isn't turned on for this job yet." : "Dinero de la obra no está activo."}</span></section>${ops}`;
+    const revenue = rev.revenue, owed = revenue - rev.received;
+    const sc = Math.max(revenue, J.spent, rev.received, 1);
+    const pctOf = (v) => Math.max(0, Math.min(100, (v / sc) * 100));
+    const marginA = revenue ? Math.round(((revenue - J.projected) / revenue) * 100) : null;
+    const marginE = revenue && J.budget ? Math.round(((revenue - J.budget) / revenue) * 100) : null;
+    const mMax = Math.max(40, (marginA || 0) + 10, (marginE || 0) + 10);
+    const bud = { materials: 0, labor: 0, subs: 0 }; J.works.forEach((r) => { bud.materials += r.w.budget.materials; bud.labor += r.w.budget.labor; bud.subs += r.w.budget.subs; });
+    const act = { materials: 0, labor: 0, subs: 0 }; J.works.forEach((r) => { act.materials += r.w.actual.materials; act.labor += r.w.actual.labor; act.subs += r.w.actual.subs; });
+    act.materials += J.unlinkedCents;
+    const bullet = (k, label) => {
+      const b = bud[k], a = act[k];
+      const w = b ? Math.min(100, (a / b) * 80) : a ? 100 : 0; const over = b && a > b;
+      return `<div class="bul"><div class="rowh"><b>${label}</b><span class="small"><b>${fM(a)}</b> / ${b ? fM(b) : (en ? "no budget" : "sin presupuesto")}${over ? ` · <b style="color:var(--err)">! ${en ? "Over" : "Pasado"} ${fM(a - b)}</b>` : ""}</span></div>
+        <div class="btrack" role="img" aria-label="${esc(label)}: ${fM(a)} ${en ? "of" : "de"} ${b ? fM(b) : "—"}"><i class="${over ? "over" : ""}" style="width:${w}%"></i>${b ? `<span class="bmark" style="left:80%"></span>` : ""}</div></div>`;
+    };
+    const subsOver = (S.D.subAgreements || []).filter((g) => !g.archived_at).reduce((s, g) => { const paid = (S.D.costs || []).filter((c) => c.agreement_id === g.id).reduce((t2, c) => t2 + costAmt(c), 0); return s + Math.max(0, paid - Number(g.agreed_cents || 0)); }, 0);
+    const nextSch = (S.D.schedule || []).find((ps) => !(S.D.payments || []).some((p) => p.schedule_id === ps.id && p.status === "received"));
+    const latePays = (S.D.payments || []).filter((p) => p.status === "requested" && Date.now() - new Date(p.requested_at || p.created_at) > 7 * 864e5).length;
+    return `<div class="small sub2">${en ? "Owners only" : "Solo dueños"} · ${en ? "Updated" : "Actualizado"} ${esc(fAgo(new Date(S.loadedAt || Date.now()).toISOString()))}</div>
+      <h2 class="sh">${en ? "Job financials" : "Finanzas de la obra"}</h2>
+      <section class="card"><span class="small">${en ? "Contract includes approved changes and upgrades" : "El contrato incluye cambios aprobados"}</span>
+        <div class="fintrack" role="img" aria-label="${en ? "Cost to date" : "Costo"} ${fM(J.spent)}, ${en ? "collected" : "cobrado"} ${fM(rev.received)}, ${en ? "contract" : "contrato"} ${fM(revenue)}"><i class="cost" style="width:${pctOf(J.spent)}%"></i><span class="coll" style="left:${pctOf(rev.received)}%"></span></div>
+        <div class="rowh small"><span>$0</span><span>${en ? "Contract total" : "Total del contrato"}</span></div>
+        ${row(en ? "Contract" : "Contrato", fM(revenue))}${row(`<span class="key cost"></span>${en ? "Cost to date" : "Costo a la fecha"}`, fM(J.spent))}${row(`<span class="key coll"></span>${en ? "Collected" : "Cobrado"}`, fM(rev.received))}${row(en ? "Still owed" : "Por cobrar", fM(owed))}</section>
+      <section class="card focal"><div class="rowh"><b>${en ? "Margin" : "Margen"}</b><b class="kbig">${pctTxt(marginA)}</b></div>
+        ${marginA == null ? `<span class="small">${en ? "Needs a contract amount." : "Falta el monto del contrato."}</span>` : `<div class="mtrack" role="img" aria-label="${en ? "Projected margin" : "Margen proyectado"} ${marginA}%${marginE != null ? (en ? ", budgeted " : ", presupuestado ") + marginE + "%" : ""}"><i style="width:${Math.max(0, Math.min(100, (marginA / mMax) * 100))}%"></i>${marginE != null ? `<span class="bmark" style="left:${Math.max(0, Math.min(100, (marginE / mMax) * 100))}%"></span>` : ""}</div>
+        <div class="rowh small"><span>0%</span><span>${mMax}%</span></div><span class="small"><b>${marginA}% ${en ? "projected" : "proyectado"}</b>${marginE != null ? ` · ${marginE}% ${en ? "if every budget holds" : "si se cumplen los presupuestos"}` : ` · ${en ? "budgets not set" : "sin presupuestos"}`}</span>`}</section>
+      <h2 class="sh">${en ? "Budget by category" : "Presupuesto por categoría"}</h2>
+      <section class="card"><span class="small">${en ? "Spent / Budget · the line marks the budget" : "Gastado / Presupuesto"}</span>${bullet("materials", catName("materials"))}${bullet("labor", catName("labor"))}${bullet("subs", catName("subs"))}</section>
+      <h2 class="sh">${en ? "Watch list" : "Para vigilar"}</h2>
+      <section class="card">${row(en ? "Change orders vs contract" : "Cambios vs contrato", rev.total ? Math.round(((rev.changes + rev.extras) / rev.total) * 100) + "%" : "—")}${row(en ? "Receipts with no work linked" : "Recibos sin trabajo", fM(J.unlinkedCents))}${row(en ? "Subs paid over agreed price" : "Subs pagados de más", fM(subsOver))}${row(en ? "Labor cost vs plan" : "Mano de obra vs plan", !bud.labor ? "—" : act.labor > bud.labor ? "! " + fM(act.labor - bud.labor) + (en ? " over" : " de más") : fM(bud.labor - act.labor) + (en ? " under" : " abajo"))}</section>
+      <h2 class="sh">${en ? "Job operations" : "Operación de la obra"}</h2>
+      <section class="card">${row(en ? "Crew on time (this week)" : "A tiempo (semana)", pctTxt(o.arrW.rate))}${row(en ? "Finish vs target" : "Fin vs meta", o.prog.late == null ? "—" : o.prog.late > 0 ? o.prog.late + (en ? " days behind" : " días tarde") : o.prog.late < 0 ? -o.prog.late + (en ? " days early" : " días antes") : (en ? "On target" : "En la meta"))}${row(en ? "Decisions waiting" : "Decisiones pendientes", o.dec.length)}${row(en ? "Punch items open" : "Detalles abiertos", o.punch.length)}${row(en ? "Team reply time" : "Respuesta del equipo", o.rep.avgHrs == null ? "—" : o.rep.avgHrs + (en ? " hrs avg" : " h"))}</section>
+      <button class="btn ghost" data-go="scorecard/lead">${en ? "See exactly what the lead sees" : "Ver lo que ve el encargado"} ›</button>
+      <h2 class="sh">${en ? "Payment detail" : "Detalle de pagos"}</h2>
+      <section class="card">${row(en ? "Next payment" : "Siguiente pago", nextSch ? esc(nextSch.label) + " · " + fM(nextSch.amount_cents) : (en ? "All paid" : "Todo pagado"))}${row(en ? "Still owed" : "Por cobrar", fM(owed))}${row(en ? "Late payment requests (7+ days)" : "Pagos atrasados", latePays)}</section>`;
+  }
+
   /* ------------------------------------------------------------------ boot */
   if ("serviceWorker" in navigator) window.addEventListener("load", () => navigator.serviceWorker.register("/sw.js").catch(() => {}));
   async function boot() {
@@ -3395,14 +4040,11 @@
     const { data } = await sb.auth.getSession();
     await onSession(data.session);
     sb.auth.onAuthStateChange((evt, s) => {
-      if (evt === "SIGNED_IN" && !S.project) onSession(s);
+      if (evt === "SIGNED_IN" && !S.project && S.view !== "company") onSession(s);
       else if (evt === "TOKEN_REFRESHED") S.session = s;
-      else if (evt === "SIGNED_OUT") { S.project = null; showLogin("email"); }
+      else if (evt === "SIGNED_OUT") { S.project = null; S.view = "job"; showLogin("email"); }
     });
   }
-  // project settings and branding come with the project row
-  const _onSession = onSession;
-  onSession = async function (s) { await _onSession(s); if (S.project) { const r = await sb.from("projects").select("settings,branding").eq("id", S.project.id).maybeSingle(); if (r.data) { S.project.settings = r.data.settings || {}; S.project.branding_business = (r.data.branding || {}).business; if (leadFull() && !S.D.crewRates) loadAll(); else render(); } } };
   window.RA = { S, render, loadAll }; // for testing
   document.readyState === "loading" ? document.addEventListener("DOMContentLoaded", boot) : boot();
 })();

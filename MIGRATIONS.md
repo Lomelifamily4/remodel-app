@@ -3,7 +3,8 @@
 ## Where data lives
 | Data | Where |
 |---|---|
-| Projects, people, rooms, work, visits, chat, tasks, money, approvals | Supabase Postgres tables in `supabase/schema.sql` |
+| Projects (jobs), people, rooms, work, visits, chat, tasks, money, approvals | Supabase Postgres tables in `supabase/schema.sql` and the dated files in `supabase/changes/` |
+| Company owners and office team | `company_people` (2026-12-13 change). Archived with `status = removed`, never deleted |
 | Every photo, video, voice note and PDF | Cloudflare R2 bucket `remodel-app-files` **and** Supabase storage bucket `files`, same key (`<project>/<uuid>.<ext>`) |
 | Drafts and messages not yet sent | The phone's IndexedDB outbox (`ra-outbox`) until the server confirms |
 | Offline copy of the last screen data | The phone's localStorage (`ra-cache-<project>`) |

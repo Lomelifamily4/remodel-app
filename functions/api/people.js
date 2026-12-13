@@ -5,9 +5,11 @@
 //   {action:"update", project_id, email, role, sees_money}
 //   {action:"remove", project_id, email}
 //   {action:"change_email", project_id, email, new_email}   fix a typo before they sign in
+//   {action:"company_invite", email, name, role: "owner"|"office", language}   company owners only (checked by the database)
+//   {action:"company_remove", email}
 // Nothing is deleted: removing sets status "removed", which cuts access at once. Their messages and approvals stay.
 // The owner row can't be changed here, and nobody can be made owner here.
-import { json, bearer, caller, db, sendEmail, emailHtml, isUuid, configured } from "../../lib/server.js";
+import { json, bearer, caller, db, sendEmail, emailHtml, isUuid, configured, rpcAsUser } from "../../lib/server.js";
 
 const ROLES = ["admin", "lead", "decision", "sub", "viewer"];
 const okEmail = (e) => /^[^@\s<>"(),;:]+@[^@\s<>"(),;:]+\.[a-z]{2,}$/i.test(e || "");
@@ -44,9 +46,44 @@ async function sendInvite(env, project, m, inviterName, appUrl) {
   return sendEmail(env, { to: m.email, subject, text: lines.join("\n\n") + `\n\n${appUrl}`, html: emailHtml(lines, { url: appUrl, label: es ? "Iniciar sesión" : "Sign in" }) });
 }
 
+// Company people: owners (all jobs, all money) and the office team (Mason Pacific jobs, no money). The database
+// function decides who may do this (company owners only), so this only sends the email once it said ok.
+async function companyPeople(request, env, body) {
+  const token = bearer(request);
+  const who = await caller(env, token, null);
+  if (!who) return json({ ok: false, code: "not_granted", message: "Sign in again." }, 401);
+  const email = String(body.email || "").trim().toLowerCase();
+  if (!okEmail(email)) return json({ ok: false, code: "bad_email", message: "That email address doesn't look right." }, 400);
+  if (body.action === "company_remove") {
+    const r = await rpcAsUser(env, token, "remove_company_person", { p_email: email });
+    if (r !== "ok") return json({ ok: false, code: r || "not_allowed", message: r === "cant_remove_self" ? "You can't remove yourself." : "Only company owners can do this." }, 403);
+    return json({ ok: true });
+  }
+  const role = body.role === "owner" ? "owner" : "office";
+  const language = body.language === "es-MX-SON" ? "es-MX-SON" : "en";
+  const name = String(body.name || "").trim().slice(0, 80);
+  const r = await rpcAsUser(env, token, "set_company_person", { p_email: email, p_name: name, p_role: role, p_language: language });
+  if (r !== "ok") return json({ ok: false, code: r || "not_allowed", message: r === "cant_change_self" ? "You can't change your own role." : "Only company owners can add company people." }, 403);
+  const me = (await db(env, "GET", `company_people?email=eq.${encodeURIComponent(who.email)}&select=name`))[0];
+  const inviter = (me && me.name) || "Marc";
+  const appUrl = env.APP_URL || new URL(request.url).origin;
+  const account = await ensureAuthUser(env, email);
+  const es = language === "es-MX-SON"; const first = name.split(/\s+/)[0] || (es ? "Hola" : "there");
+  const what = role === "owner"
+    ? (es ? "como dueño: verás todas las obras, el dinero, los totales de la empresa y los respaldos." : "as an owner: you'll see every job, the money, company totals and backups.")
+    : (es ? "al equipo de oficina: verás la agenda y el trabajo de todas las obras de Mason Pacific. El dinero y los totales son solo para los dueños." : "to the office team: you'll see the schedule and daily work on every Mason Pacific job. Money and company totals stay with the owners.");
+  const lines = es ? [`Hola ${first},`, `${inviter} te agregó a la app de Mason Pacific Remodeling ${what}`, `1. Toca Iniciar sesión. 2. Escribe este correo (${email}). 3. Escribe el código de 6 dígitos que te mandamos. No necesitas contraseña.`, `Agrégala a tu pantalla de inicio: en iPhone ábrela en Safari, toca Compartir y luego Agregar a inicio.`]
+    : [`Hi ${first},`, `${inviter} added you to the Mason Pacific Remodeling app ${what}`, `1. Tap Sign in. 2. Enter this email address (${email}). 3. Type the 6-digit code we email you. No password needed.`, `Add it to your home screen: on iPhone, open the link in Safari, tap Share, then Add to Home Screen.`];
+  const sent = await sendEmail(env, { to: email, subject: es ? "Te invitaron a la app de Mason Pacific Remodeling" : "You're invited to the Mason Pacific Remodeling app", text: lines.join("\n\n") + `\n\n${appUrl}`, html: emailHtml(lines, { url: appUrl, label: es ? "Iniciar sesión" : "Sign in" }) });
+  return json({ ok: true, account, emailed: sent.ok, message: sent.ok ? undefined : "Saved, but the invite email didn't send: " + sent.error });
+}
+
 export async function onRequestPost({ request, env }) {
   if (!configured(env)) return json({ ok: false, code: "not_configured", message: "The server keys aren't set up in Cloudflare yet." }, 503);
   let body; try { body = await request.json(); } catch (e) { body = {}; }
+  if (body.action === "company_invite" || body.action === "company_remove") {
+    try { return await companyPeople(request, env, body); } catch (e) { return json({ ok: false, code: "error", message: String(e.message || e).slice(0, 300) }, 500); }
+  }
   if (!isUuid(body.project_id)) return json({ ok: false, code: "bad_request" }, 400);
   const who = await caller(env, bearer(request), body.project_id);
   if (!who) return json({ ok: false, code: "not_granted", message: "Sign in again." }, 401);
@@ -66,7 +103,8 @@ export async function onRequestPost({ request, env }) {
     if ((existing && existing.role !== "sub") || newRole !== "sub" || (body.action === "update" && body.role && body.role !== "sub")) return json({ ok: false, code: "lead_subs_only", message: "As project lead you can add subcontractors only. Ask Marc for anyone else." }, 403);
   }
   const me = (await db(env, "GET", `members?project_id=eq.${P}&email=eq.${encodeURIComponent(who.email)}&select=name`))[0];
-  const inviter = (me && me.name) || "Marc";
+  const meCo = me && me.name ? null : (await db(env, "GET", `company_people?email=eq.${encodeURIComponent(who.email)}&select=name`).catch(() => []))[0];
+  const inviter = (me && me.name) || (meCo && meCo.name) || "Marc";
   const appUrl = env.APP_URL || new URL(request.url).origin;
   const filt = `members?project_id=eq.${P}&email=eq.${encodeURIComponent(email)}`;
 
