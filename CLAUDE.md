@@ -11,6 +11,6 @@ Marc Lomeli's private contractor–client app. One Cloudflare Worker (`src/worke
 - One live copy: update this repo in place. Never make a new app or copy.
 - Test locally (headless browser with the mock in `test/`) before pushing. Check for console errors.
 
-Design rules: pop-ups close with an X in the top-right corner, never swipe-down; closing with unsaved input asks first. Full pages use a back arrow. Status always shows as text or an icon, never color alone. Palette: canvas #F7F5F0, ink #192B38, primary #214B66, accent orange #FF5C18 used sparingly.
+Design rules: pop-ups close with an X in the top-right corner, never swipe-down; closing with unsaved input asks first. Full pages use a back arrow. Status always shows as text or an icon, never color alone. Look (Mason Pacific, live 2026-12-12, `public/look-mp.css`, on via `data-look="mp"` in index.html): navy #0B1F3A, canvas #FBFAF6, cards white, secondary text #46586B, borders #D9DFE5, gold #C9A24B as the one focal accent; green/amber/red per the design brief. Inter, tabular figures. Buttons 48 tall, touch targets 44. Project header shows the project's own logo; app icon, emails, PDFs and printouts carry the Mason Pacific MP logo.
 
 Language: Ramon uses Español (México, Sonora). Translation keeps job-site English words (drywall, tape, trim, caulk, primer, grout) and converts spoken numbers and dates to digits. The original message is always kept.
