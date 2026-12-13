@@ -2815,6 +2815,8 @@
       <button class="btn primary" id="save">${t("save")}</button>
       ${isOwner() ? `<button class="btn ghost" id="people">${ic("people", 20)} ${t("people")}</button>` : leadSubs() ? `<button class="btn ghost" id="people">${ic("people", 20)} ${L() === "en" ? "Subcontractors" : "Subcontratistas"}</button>` : ""}
       <button class="btn ghost" id="push">${L() === "en" ? "Turn on alerts on this phone" : "Activar avisos en este teléfono"}</button>
+      ${isOwner() ? `<section class="card" style="gap:8px"><b>${L() === "en" ? "Backup" : "Respaldo"}</b><div class="small">${L() === "en" ? "Saves every table and every row to the private backup storage, with today's date. Nothing is changed." : "Guarda todas las tablas en el almacenamiento privado, con la fecha de hoy. No cambia nada."}</div>
+        <button class="btn ghost" id="bk">${L() === "en" ? "Back up now" : "Respaldar ahora"}</button><div id="bkOut"></div></section>` : ""}
       <div class="small">${esc(S.email)} · ${esc(t(S.role))}</div><div class="small" id="appVer">${L() === "en" ? "App version: checking…" : "Versión: revisando…"}</div><button class="btn ghost" id="out" style="color:var(--err);border-color:var(--err)">${t("sign_out")}</button>`, (m) => {
       let lang = L();
       m.querySelectorAll("[data-l]").forEach((b) => (b.onclick = () => { lang = b.dataset.l; m.querySelectorAll("[data-l]").forEach((x) => x.setAttribute("aria-pressed", x === b)); modalDirty = true; }));
@@ -2828,6 +2830,28 @@
       });
       const pp = m.querySelector("#people"); if (pp) pp.onclick = () => { closeModal(true); go("people"); };
       m.querySelector("#push").onclick = () => enablePush();
+      const bk = m.querySelector("#bk");
+      if (bk) bk.onclick = async () => {
+        const en = L() === "en", out = m.querySelector("#bkOut");
+        bk.disabled = true; bk.textContent = en ? "Backing up… (keep the app open)" : "Respaldando…"; out.innerHTML = "";
+        try {
+          const r = await api("backup", { project_id: S.project.id });
+          const rows = Object.values(r.counts).reduce((t2, n) => t2 + (n || 0), 0), bad = Object.keys(r.errors || {});
+          out.innerHTML = `<div class="small" style="background:var(--line2);padding:8px;border-radius:8px;line-height:1.5"><b>${bad.length ? "⚠ " + (en ? "Saved, with problems" : "Guardado, con problemas") : "✓ " + (en ? "Backup saved" : "Respaldo guardado")}</b><br>
+            ${en ? "File" : "Archivo"}: <b>${esc(r.key)}</b><br>${r.tables} ${en ? "tables" : "tablas"} · ${rows.toLocaleString()} ${en ? "rows" : "filas"} · ${(r.bytes / 1048576).toFixed(2)} MB
+            ${bad.length ? `<br>${en ? "Couldn't read" : "No se leyó"}: ${esc(bad.join(", "))}` : ""}
+            <details><summary>${en ? "Rows per table" : "Filas por tabla"}</summary>${Object.entries(r.counts).map(([k, n]) => `${esc(k)}: ${n == null ? "—" : n}`).join("<br>")}</details></div>
+            <button class="btn small ghost" id="bkDl">${en ? "Download a copy" : "Descargar una copia"}</button>`;
+          m.querySelector("#bkDl").onclick = async () => {
+            const res = await fetch(`/api/backup?project_id=${S.project.id}&key=${encodeURIComponent(r.key)}`, { headers: { Authorization: "Bearer " + (await token()) } });
+            if (!res.ok) { toast(t("not_saved")); return; }
+            const url = URL.createObjectURL(await res.blob()), a2 = document.createElement("a");
+            a2.href = url; a2.download = "remodel-app-" + r.key.split("/").pop(); document.body.appendChild(a2); a2.click(); a2.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000);
+          };
+          bk.textContent = en ? "Back up again" : "Respaldar otra vez";
+        } catch (e) { out.innerHTML = `<div class="small" style="color:var(--err)">✕ ${esc(en ? "Backup didn't finish: " : "No se terminó: ")}${esc(e.message || "")}</div>`; bk.textContent = en ? "Try again" : "Intentar otra vez"; }
+        bk.disabled = false;
+      };
       fetch("/api/version", { cache: "no-store" }).then((r) => r.json()).then((v) => {
         const el = m.querySelector("#appVer"); if (!el) return;
         el.textContent = (L() === "en" ? "App updated " : "App actualizada ") + (v.timestamp ? fWhen(v.timestamp) : "—") + (v.id ? " · " + String(v.id).slice(0, 8) : "");

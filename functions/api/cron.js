@@ -12,7 +12,9 @@ const HOURLY = ["approvals", "payments", "payment_schedule", "contract", "messag
   "changes", "change_versions", "members", "tasks", "household_blocks", "activities", "rooms"];
 const ALL = HOURLY.concat(["projects", "threads", "message_edits", "message_reads", "attachments", "glossary", "selections", "selection_versions",
   "invoices", "costs", "documents", "punch_items", "flag_reviews", "outbox", "audit_log",
-  "work_budgets", "materials", "change_costs", "option_costs", "sub_agreements", "crew", "crew_rates", "crew_logs", "message_reactions", "store_finds"]);
+  "work_budgets", "materials", "change_costs", "option_costs", "sub_agreements", "crew", "crew_rates", "crew_logs", "message_reactions", "store_finds",
+  "agreements", "agreement_signatures", "esign_consents", "room_items", "cost_lines", "record_translations", "push_subscriptions"]);
+export const ALL_TABLES = ALL;
 
 function same(a, b) { a = String(a || ""); b = String(b || ""); if (!a || a.length !== b.length) return false; let d = 0; for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i); return d === 0; }
 function pacific() {
@@ -20,7 +22,7 @@ function pacific() {
   const g = (t) => p.find((x) => x.type === t).value;
   return { day: `${g("year")}-${g("month")}-${g("day")}`, hour: g("hour") };
 }
-async function dumpTable(env, t) {
+export async function dumpTable(env, t) {
   const out = []; let from = 0;
   for (;;) {
     const rows = await db(env, "GET", `${t}?select=*&offset=${from}&limit=1000`);
@@ -28,6 +30,18 @@ async function dumpTable(env, t) {
     if (from > 200000) break;
   }
   return out;
+}
+// Every table, every row, into one JSON file in the private R2 bucket. Returns the file name and row counts.
+export async function fullBackup(env, key, kind) {
+  const data = {}, counts = {}, errors = {};
+  for (const t of ALL) {
+    try { data[t] = await dumpTable(env, t); counts[t] = data[t].length; if (counts[t] > 200000) errors[t] = "over 200,000 rows: partial"; }
+    catch (e) { errors[t] = String(e.message || e).slice(0, 160); counts[t] = null; }
+  }
+  const body = JSON.stringify({ at: new Date().toISOString(), kind, tables: ALL.length, counts, errors, data });
+  await env.FILES.put(key, body, { httpMetadata: { contentType: "application/json" } });
+  const check = await env.FILES.head(key);
+  return { key, counts, errors, bytes: check ? check.size : 0, saved: !!check };
 }
 async function sendDue(env) {
   const due = await db(env, "GET", `outbox?status=eq.queued&send_after=lte.${new Date().toISOString()}&order=created_at&limit=50&select=*`);

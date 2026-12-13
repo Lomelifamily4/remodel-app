@@ -7,6 +7,7 @@ import * as translate from "../functions/api/translate.js";
 import * as people from "../functions/api/people.js";
 import * as notify from "../functions/api/notify.js";
 import * as cron from "../functions/api/cron.js";
+import * as backup from "../functions/api/backup.js";
 import * as pushKey from "../functions/api/push-key.js";
 import * as health from "../functions/api/health.js";
 import * as version from "../functions/api/version.js";
@@ -16,7 +17,7 @@ import * as agreementPdf from "../functions/api/agreement-pdf.js";
 
 const ROUTES = {
   "/api/upload": upload, "/api/file": file, "/api/translate": translate, "/api/people": people,
-  "/api/notify": notify, "/api/cron": cron, "/api/push-key": pushKey, "/api/health": health, "/api/version": version, "/api/receipt": receipt, "/api/product": product, "/api/agreement-pdf": agreementPdf,
+  "/api/notify": notify, "/api/cron": cron, "/api/backup": backup, "/api/push-key": pushKey, "/api/health": health, "/api/version": version, "/api/receipt": receipt, "/api/product": product, "/api/agreement-pdf": agreementPdf,
 };
 
 export default {
