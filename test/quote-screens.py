@@ -69,7 +69,7 @@ with sync_playwright() as p:
             pg.click("nav.tabs [data-tab=rooms]"); pg.wait_for_timeout(200); pg.click("main [data-go^='room/']:has-text('Guest bath')"); pg.wait_for_timeout(400)
             pg.click("main [data-act=room-item][data-id=rq1]"); pg.wait_for_timeout(300); shot("4-ramon-reads")
             t = pg.inner_text("#modal")
-            for must in ["Unos 1,000 sq ft", "Sí, carpet", "Cambiar", "Ramon lo compra", "Esperando precio"]:
+            for must in ["Unos 1,000 sq ft", "Sí, carpet", "Cambiar", "El encargado lo compra", "Esperando precio"]:
                 if must not in t: errors.append(f"lead: request missing {must!r} in Spanish")
             pg.click("#modal #qPrice"); pg.wait_for_timeout(250)
             pg.fill("#modal #kP", "8900"); pg.fill("#modal #kD", "3"); pg.fill("#modal #kC", "5480")

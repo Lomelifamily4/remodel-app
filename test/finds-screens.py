@@ -84,7 +84,7 @@ with sync_playwright() as p:
             pg.evaluate("window.RA.loadAll()"); pg.wait_for_timeout(400)
             pg.click("main [data-go=wishlist]"); pg.wait_for_timeout(300)
             t = main()
-            assert "Waiting for Ramon" in t and "Lighting ideas" in t and "Ask Ramon to get it" in t, t[:600]
+            assert "Waiting for the project lead" in t and "Lighting ideas" in t and "Ask the project lead to get it" in t and "Ramon" not in t, t[:600]
             assert pg.locator("header.top h1").inner_text() == "Wishlist" and pg.locator("header.top [data-act=back]").count() == 1
             shot("3-wishlist", True)
             pg.click("main [data-act=find-ask]"); pg.wait_for_timeout(500)

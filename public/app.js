@@ -499,7 +499,7 @@
       if (a && a.id && $app.contains(a)) { focusId = a.id; try { selStart = a.selectionStart; selEnd = a.selectionEnd; } catch (e) {} }
     }
     S.lastPageKey = pageKey;
-    const sub = S.page ? "" : `<div class="sub">${esc(S.project.branding_business || "Ramon Rodriguez")} · ${esc(t("lead"))}</div>`;
+    const sub = S.page ? "" : `<div class="sub">${esc(S.project.branding_business || "Mason Pacific Remodeling")} · ${esc(t("lead"))}</div>`;
     const title = S.page ? pageTitle() : S.project.name;
     const left = S.page ? `<button class="iconbtn" data-act="back" aria-label="${t("close") === "Close" ? "Back" : "Atrás"}">${ic("back", 22, 2)}</button>` : "";
     // New look: navy band with the project's own logo and a big page title (tab pages); compact navy bar with a back arrow (inner pages).
@@ -530,7 +530,7 @@
     return t(S.tab);
   }
   function tabSub() {
-    const who = S.project.branding_business || "Ramon Rodriguez";
+    const who = S.project.branding_business || "Mason Pacific Remodeling";
     if (S.tab === "project") return `${who} · ${t(S.role) || ""}`.replace(/ · $/, "");
     return S.project.name;
   }
@@ -582,7 +582,7 @@
       <button class="btn amber quick" data-act="quick" data-k="late" data-id="${row.v.id}">${t("running_late")}</button>
       <button class="btn primary quick" data-act="quick" data-k="arrived" data-id="${row.v.id}">${t("arrived")}</button>
       <button class="btn green quick" data-act="quick" data-k="done" data-id="${row.v.id}">${t("done_today")}</button></section>
-      <div class="small" style="margin-top:-4px">${isSub() ? (L() === "en" ? "The family and Ramon see it in the app." : "La familia y Ramon lo ven en la app.") : L() === "en" ? "The family sees it here and you get a text ready to send." : "La familia lo ve aquí y se abre un texto listo para enviar."}</div>`;
+      <div class="small" style="margin-top:-4px">${isSub() ? (L() === "en" ? "The family and the project lead see it in the app." : "La familia y el encargado lo ven en la app.") : L() === "en" ? "The family sees it here and you get a text ready to send." : "La familia lo ve aquí y se abre un texto listo para enviar."}</div>`;
   }
   function flagsCard(limit) {
     const fl = computeFlags().filter((f) => !(isFamily() && f.key.startsWith("sel:"))); if (!fl.length) return "";
@@ -623,7 +623,7 @@
       sub: `${a.amount_cents ? (a.amount_cents > 0 ? "+" : "−") + fMoney(Math.abs(a.amount_cents)) + " · " : ""}${a.level === 2 ? (en ? "Needs your signature" : "Falta tu firma") : (en ? "One tap to confirm" : "Un toque para confirmar")}`,
       act: "agreement", id: a.id, btn: a.level === 2 ? (en ? "Review & sign" : "Revisar y firmar") : (en ? "Review & confirm" : "Revisar y confirmar") }));
     if (fam) (S.D.payments || []).filter((p) => p.status === "requested").forEach((p) => { const sch = S.D.schedule.find((x) => x.id === p.schedule_id) || {};
-      out.push({ rank: 2, chip: ["c-warn", en ? "Pay" : "Pagar"], title: `${sch.label || t("payments")} · ${fMoney(p.amount_cents)}`, sub: `${en ? "Pay" : "Pagar a"} ${S.project.branding_business || "Ramon Rodriguez"} ${en ? "by Zelle, then tap I sent it" : "por Zelle y toca Ya lo mandé"}`, act: "pay-sent", id: p.id, btn: t("i_sent_it") }); });
+      out.push({ rank: 2, chip: ["c-warn", en ? "Pay" : "Pagar"], title: `${sch.label || t("payments")} · ${fMoney(p.amount_cents)}`, sub: `${en ? "Pay" : "Pagar a"} ${S.project.branding_business || "Mason Pacific Remodeling"} ${en ? "by Zelle, then tap I sent it" : "por Zelle y toca Ya lo mandé"}`, act: "pay-sent", id: p.id, btn: t("i_sent_it") }); });
     if (fam) (S.D.selections || []).filter((x) => !x.chosen_option && !x.archived_at).sort((a, b) => (a.need_by || "9").localeCompare(b.need_by || "9")).forEach((x) => { const by = x.need_by ? addDays(x.need_by, -(x.lead_days || 0)) : null;
       out.push({ rank: by && by <= addDays(today(), 3) ? 0 : 3, chip: [by && by <= addDays(today(), 3) ? "c-err" : "c-warn", en ? "Choose" : "Elegir"], title: `${en ? "Choose" : "Elige"}: ${x.title}${x.room_id ? " · " + roomName(x.room_id) : ""}`,
         sub: by ? `${en ? "Choose by" : "Elige antes del"} ${fDate(by)}${x.lead_days ? ` · ${x.lead_days} ${en ? "days to arrive" : "días en llegar"}` : ""}` : "", act: "sel", id: x.id, btn: en ? "See options" : "Ver opciones" }); });
@@ -646,7 +646,7 @@
     const add = canDecide() ? `<button class="btn small ghost" data-act="add-task">${t("add_task")}</button>` : "";
     if (!todo.length) return `<section class="card"><div class="rowh"><h2>${en ? "Your turn" : "Te toca"}</h2>${add}</div><b>✓ ${en ? "You're all caught up. Nothing is waiting on you." : "Estás al día. No te toca nada."}</b></section>`;
     return `<section class="card" style="border:2px solid var(--primary)"><div class="rowh"><h2>${en ? "Your turn" : "Te toca"} · ${todo.length}</h2>${add}</div>
-      <div class="small">${en ? "These keep the job moving. Ramon sees when they're done." : "Esto mantiene la obra avanzando. Ramon ve cuando lo completas."}</div>
+      <div class="small">${en ? "These keep the job moving. The project lead sees when they're done." : "Esto mantiene la obra avanzando. El encargado ve cuando lo completas."}</div>
       <div class="list">${todo.slice(0, SHOW).map(todoRow).join("")}</div>${todo.length > SHOW ? `<details><summary class="small">${en ? "Show all" : "Ver todos"} (${todo.length})</summary><div class="list">${todo.slice(SHOW).map(todoRow).join("")}</div></details>` : ""}</section>`;
   }
   function viewProject() {
@@ -728,7 +728,7 @@
     return `${banner}
       <section class="card"><div class="big" style="font-family:var(--head);font-size:22px;font-weight:700">${esc(fDate(row.cur.visit_date, { weekday: "long", month: "short", day: "numeric" }))}</div>
         <div>${t("crew_arrives")} ${esc(fWin(row.cur.arrive_from, row.cur.arrive_to))}</div>
-        <div class="muted">${row.cur.work_until ? t("work_until") + " " + esc(fTime(row.cur.work_until)) : ""}${row.act && row.act.done_by ? " · " + t("done_by") + ": " + esc(row.act.done_by === "crew" ? (L() === "en" ? "Ramon's crew" : "Equipo de Ramon") : row.act.done_by) : ""}</div>
+        <div class="muted">${row.cur.work_until ? t("work_until") + " " + esc(fTime(row.cur.work_until)) : ""}${row.act && row.act.done_by ? " · " + t("done_by") + ": " + esc(row.act.done_by === "crew" ? (L() === "en" ? "Project lead's crew" : "Equipo del encargado") : row.act.done_by) : ""}</div>
         ${scopeText(row.act) ? `<div class="small" style="color:var(--ink)"><b>${L() === "en" ? "Includes:" : "Incluye:"}</b> ${esc(scopeText(row.act))}</div>` : ""}
         <div class="grid2"><div class="chip ${v.crew_status === "late" ? "c-warn" : v.crew_status === "canceled" ? "c-err" : "c-ok"}" style="flex-direction:column;align-items:flex-start;border-radius:10px;padding:10px;white-space:normal"><span style="font-size:11px">${t("crew")}</span><span style="font-size:14px">${esc(crewTxt)}</span></div>
         <div class="chip ${acc.state === "confirmed" ? "c-ok" : acc.state === "na" ? "c-mute" : "c-warn"}" style="flex-direction:column;align-items:flex-start;border-radius:10px;padding:10px;white-space:normal"><span style="font-size:11px">${t("access")}</span><span style="font-size:14px">${esc(accTxt)}</span></div></div>${history}</section>
@@ -788,14 +788,14 @@
   function modalSelection(sel) {
     const opts = selOptions(sel); const en = L() === "en";
     const picked = sel.chosen_option;
-    const html = `<div class="small">${sel.need_by ? (en ? "Needed by " : "Se necesita el ") + esc(fDate(sel.need_by)) : ""}${sel.lead_days ? " · " + sel.lead_days + (en ? " days to arrive" : " días de entrega") : ""}${sel.buyer ? " · " + (en ? "Bought by " : "Compra: ") + esc(sel.buyer === "family" ? (en ? "the family" : "la familia") : (en ? "Ramon" : "Ramon")) : ""} · v${sel.current_version}</div>
+    const html = `<div class="small">${sel.need_by ? (en ? "Needed by " : "Se necesita el ") + esc(fDate(sel.need_by)) : ""}${sel.lead_days ? " · " + sel.lead_days + (en ? " days to arrive" : " días de entrega") : ""}${sel.buyer ? " · " + (en ? "Bought by " : "Compra: ") + esc(sel.buyer === "family" ? (en ? "the family" : "la familia") : (en ? "the project lead" : "el encargado")) : ""} · v${sel.current_version}</div>
       ${opts.map((o) => `<div class="card" style="gap:6px;${picked === o.key ? "border:2px solid var(--primary)" : ""}">${o.attachment_id ? `<img src="${fileUrl(o.attachment_id)}" alt="${esc(o.name)}" loading="lazy" data-act="view-photo" data-id="${esc(o.attachment_id)}" style="width:100%;max-height:220px;object-fit:cover;border-radius:10px;cursor:pointer">` : ""}<b>${picked === o.key ? "✓ " : ""}${esc(o.name)}</b>
         <span class="small">${o.price_delta_cents ? "+" + fMoney(o.price_delta_cents) : (en ? "No extra cost" : "Sin costo extra")}${o.days_delta ? " · +" + o.days_delta + (en ? " days" : " días") : ""}${o.link ? ` · <a href="${esc(/^https?:\/\//.test(o.link) ? o.link : "#")}" target="_blank" rel="noopener noreferrer">${en ? "Product link" : "Ver producto"}</a>` : ""}</span>
         ${canDecide() && !isTeam() && picked !== o.key ? `<button class="btn small primary" data-pick="${esc(o.key)}" style="align-self:flex-start">${en ? "Choose this" : "Elegir"}</button>` : ""}</div>`).join("") || `<div class="empty">${en ? "Options coming soon." : "Pronto habrá opciones."}</div>`}
       ${canDecide() && !isTeam() ? `<div class="small">${t("decision_note")} ${en ? "A price difference becomes part of the job once you choose." : ""}</div>` : ""}
       ${(() => { const o = picked && opts.find((k) => k.key === picked); if (!o || !o.price_delta_cents || !agrReady()) return ""; const ag = choiceAgreement(sel);
         if (ag) return `<div class="row" style="align-items:center">${agrChip(ag)}<button class="btn small ${waitingOnMe(ag) ? "primary" : "ghost"}" data-act="${ag.status === "draft" && isTeam() ? "agreement-send" : "agreement"}" data-id="${ag.id}">A-${ag.number}</button></div>`;
-        return isTeam() ? `<button class="btn primary" id="makeAg">${en ? "Make the agreement to sign (price changes)" : "Hacer el acuerdo para firmar (cambia el precio)"}</button>` : `<div class="small">${en ? "This changes the price, so Ramon will send it for your signature." : "Cambia el precio; Ramon lo mandará para firmar."}</div>`; })()}
+        return isTeam() ? `<button class="btn primary" id="makeAg">${en ? "Make the agreement to sign (price changes)" : "Hacer el acuerdo para firmar (cambia el precio)"}</button>` : `<div class="small">${en ? "This changes the price, so the project lead will send it for your signature." : "Cambia el precio; el encargado lo mandará para firmar."}</div>`; })()}
       ${isTeam() ? `<label class="f">${en ? "Order status" : "Estado del pedido"}<select class="in" id="oSt"><option value="">${t("none")}</option>${["ordered", "received", "installed"].map((k) => `<option value="${k}" ${sel.order_status === k ? "selected" : ""}>${k}</option>`).join("")}</select></label>
         <div class="row"><button class="btn primary" id="saveSt">${t("save")}</button><button class="btn ghost" id="newVer">${en ? "Change options" : "Cambiar opciones"}</button></div>` : ""}
       <button class="btn ghost" data-thread="1">${en ? "Ask about this" : "Preguntar"}</button>`;
@@ -820,7 +820,7 @@
       <label class="f" style="font-size:13px">${o.attachment_id ? (en ? "Photo saved. Pick a new one to replace it." : "Foto guardada. Elige otra para cambiarla.") : (en ? "Photo (optional)" : "Foto (opcional)")}<input class="in oph" type="file" accept="image/*" data-att="${esc(o.attachment_id || "")}"></label></div>`;
     const html = (sel ? "" : `<label class="f">${t("title")}<input class="in" id="sTitle" placeholder="${en ? "Guest bath tile" : "Azulejo del baño"}"></label>
       <div class="grid2"><label class="f">${en ? "Needed by" : "Se necesita el"}<input class="in" type="date" id="sNeed"></label><label class="f">${en ? "Days to arrive" : "Días de entrega"}<input class="in" type="number" id="sLead" min="0"></label></div>
-      <label class="f">${en ? "Who buys it" : "Quién compra"}<select class="in" id="sBuyer"><option value="lead">Ramon</option><option value="family">${en ? "The family" : "La familia"}</option></select></label>`) +
+      <label class="f">${en ? "Who buys it" : "Quién compra"}<select class="in" id="sBuyer"><option value="lead">${en ? "The project lead" : "El encargado"}</option><option value="family">${en ? "The family" : "La familia"}</option></select></label>`) +
       `<div id="oRows" style="display:flex;flex-direction:column;gap:8px">${(prev.length ? prev : [{}, {}]).map(optRow).join("")}</div>
       <button class="btn small ghost" id="addOpt">+ ${en ? "Add option" : "Agregar opción"}</button>
       ${sel ? `<label class="f">${t("change_note")}<input class="in" id="sNote"></label><div class="small">${en ? "Publishing new options clears the earlier choice. It stays in the approval record." : "Las nuevas opciones borran la elección anterior (queda en el registro)."}</div>` : ""}
@@ -885,7 +885,7 @@
   }
   const isTr = (x, f) => itemText(x, f) !== (x[f] || "");
   const trItem = (id) => api("translate", { room_item_id: id }).then(() => loadAll()).catch(() => {});
-  const ITEM_ST = { open: ["c-warn", "Waiting for Ramon", "Esperando a Ramon"], scheduled: ["c-info", "On the schedule", "En la agenda"], done: ["c-ok", "✓ Done", "✓ Hecho"], not_doing: ["c-mute", "Not doing", "No se hará"] };
+  const ITEM_ST = { open: ["c-warn", "Waiting for the project lead", "Esperando al encargado"], scheduled: ["c-info", "On the schedule", "En la agenda"], done: ["c-ok", "✓ Done", "✓ Hecho"], not_doing: ["c-mute", "Not doing", "No se hará"] };
   // Updates: Ramon explains in plain words what the crew is doing. Saved in the room's chat (one record), translated, shown up top.
   // Self-repair: any message still missing its translation after a minute gets translated again (once per message per session).
   const trRetried = new Set();
@@ -949,7 +949,7 @@
       openModal(en ? "What needs to be done" : "Qué hay que hacer", `<label class="f">${en ? "What" : "Qué"}<input class="in" id="iT" placeholder="${en ? "Patch the hole by the window" : "Resanar el hoyo junto a la ventana"}"></label>
         <label class="f">${en ? "Details (optional)" : "Detalles (opcional)"}<textarea class="in" id="iN" rows="3"></textarea></label>
         <label class="f">${en ? "Photos (optional)" : "Fotos (opcional)"}<input class="in" type="file" id="iPh" accept="image/*" multiple></label>
-        <div class="small">${en ? "Ramon gets an alert and will add it to the schedule, or explain if it needs a price change." : "Ramon recibe un aviso y lo agrega a la agenda, o explica si cambia el precio."}</div>
+        <div class="small">${en ? "The project lead gets an alert and will add it to the schedule, or explain if it needs a price change." : "El encargado recibe un aviso y lo agrega a la agenda, o explica si cambia el precio."}</div>
         <button class="btn primary" id="save">${t("save")}</button>`, (m) => {
         m.querySelector("#save").onclick = (e) => saving(e.target, async () => {
           if (!val(m, "iT")) throw new Error(en ? "Say what needs to be done." : "Escribe qué hay que hacer.");
@@ -1094,10 +1094,10 @@
       ${cv && (cv.excludes || []).length ? `<span class="small" style="color:var(--ink)"><b>${L() === "en" ? "Not included:" : "No incluye:"}</b> ${esc(cv.excludes.join(" · "))}</span>` : ""}
       ${cv && cv.valid_until ? `<span class="small">${L() === "en" ? "Price good until" : "Precio válido hasta"} ${esc(fDate(cv.valid_until))}${cv.valid_until < today() ? (L() === "en" ? " · expired" : " · vencido") : ""}</span>` : ""}
       ${cv ? `<span class="small" style="color:var(--ink)">${esc(recText("change_version", cv.id, "scope", cv.scope))}</span>${seeOrig([[recText("change_version", cv.id, "title", ch.title), ch.title], [recText("change_version", cv.id, "scope", cv.scope), cv.scope]])}` : ""}
-      ${!ap && cv && (cv.price_cents == null || cv.days_impact == null) ? `<span class="small" style="color:var(--warn);font-weight:600">${L() === "en" ? "Ramon is still pricing this. You can approve once the price and timing are filled in." : "Falta poner precio y tiempo antes de que lo puedan aprobar."}</span>` : ""}
+      ${!ap && cv && (cv.price_cents == null || cv.days_impact == null) ? `<span class="small" style="color:var(--warn);font-weight:600">${L() === "en" ? "The project lead is still pricing this. You can approve once the price and timing are filled in." : "Falta poner precio y tiempo antes de que lo puedan aprobar."}</span>` : ""}
       ${cv && agrForVersion(cv.id) ? (() => { const ag = agrForVersion(cv.id); return `<div class="row" style="align-items:center;flex-wrap:wrap">${agrChip(ag)}<button class="btn small ${waitingOnMe(ag) ? "primary" : "ghost"}" data-act="${ag.status === "draft" && isTeam() ? "agreement-send" : "agreement"}" data-id="${ag.id}">${waitingOnMe(ag) ? (L() === "en" ? "Review and sign" : "Revisar y firmar") : ag.status === "draft" ? (L() === "en" ? "Sign and send" : "Firmar y mandar") : (L() === "en" ? "Open agreement" : "Ver acuerdo")} A-${ag.number}</button></div>`; })()
       : !ap && isTeam() && agrReady() && cv && cv.price_cents != null && cv.days_impact != null ? `<button class="btn small primary" data-act="agree-make" data-id="${ch.id}">${L() === "en" ? "Make the agreement to sign" : "Hacer el acuerdo para firmar"}</button>`
-      : ap ? `<span class="small">${esc(nameOf(ap.email))} · ${esc(fAgo(ap.created_at))}</span>` : agrReady() && !isTeam() && cv && cv.price_cents != null ? `<span class="small">${L() === "en" ? "Ramon will send this for your signature." : "Ramon lo mandará para firmar."}</span>` : canDecide() && !isTeam() && cv && cv.price_cents != null && cv.days_impact != null ? `<div class="row"><button class="btn small primary" data-act="approve-change" data-id="${ch.id}" data-ver="${ch.current_version}">${t("approve")}</button><button class="btn small ghost" data-act="reply-to" data-id="${m.id}">${t("ask_question")}</button></div>` : ""}</div>`;
+      : ap ? `<span class="small">${esc(nameOf(ap.email))} · ${esc(fAgo(ap.created_at))}</span>` : agrReady() && !isTeam() && cv && cv.price_cents != null ? `<span class="small">${L() === "en" ? "The project lead will send this for your signature." : "El encargado lo mandará para firmar."}</span>` : canDecide() && !isTeam() && cv && cv.price_cents != null && cv.days_impact != null ? `<div class="row"><button class="btn small primary" data-act="approve-change" data-id="${ch.id}" data-ver="${ch.current_version}">${t("approve")}</button><button class="btn small ghost" data-act="reply-to" data-id="${m.id}">${t("ask_question")}</button></div>` : ""}</div>`;
   }
   /* --------------------------- reactions (👍 👎 😊). A reaction is never an agreement. */
   const REACTS = ["👍", "👎", "😊"];
@@ -1328,7 +1328,7 @@
       <section class="card"><h2>${en ? "For the bookkeeper" : "Para contabilidad"}</h2><button class="btn ghost" data-act="export-csv">${en ? "Download spreadsheet (CSV)" : "Descargar hoja (CSV)"}</button><div class="small">${en ? "All receipts, sub payments and crew days. Opens in Excel or Google Sheets. Rows you already sent are marked." : "Todos los recibos, pagos y días de equipo."}</div></section>`;
   }
   /* --------------------------- Store finds: snap a shelf tag in the store -> wishlist -> "Ramon, please get this" -> his shopping list */
-  const FIND_ST = { saved: ["Saved", "Guardado", "c-mute"], requested: ["⏳ Waiting for Ramon", "⏳ Esperando a Ramon", "c-warn"], on_list: ["✓ On Ramon's list", "✓ En la lista de Ramon", "c-ok"],
+  const FIND_ST = { saved: ["Saved", "Guardado", "c-mute"], requested: ["⏳ Waiting for the project lead", "⏳ Esperando al encargado", "c-warn"], on_list: ["✓ On the shopping list", "✓ En la lista de compras", "c-ok"],
     needs_price: ["Needs a price first", "Necesita precio primero", "c-info"], declined: ["Not this one", "Este no", "c-mute"], bought: ["✓ Bought", "✓ Comprado", "c-ok"] };
   const findSt = (st) => { const x = FIND_ST[st] || FIND_ST.saved; return `<span class="chip ${x[2]}">${esc(L() === "en" ? x[0] : x[1])}</span>`; };
   const findList = (f) => f.list_name || (f.room_id ? roomName(f.room_id) : (L() === "en" ? "Other" : "Otros"));
@@ -1344,7 +1344,7 @@
     const en = L() === "en", fs = S.D.finds || [], waiting = fs.filter((f) => f.status === "requested").length;
     return `<section class="card"><div class="rowh"><h2>${en ? "Wishlist" : "Lista de deseos"}${fs.length ? " · " + fs.length : ""}</h2>${fs.length ? `<button class="btn small ghost" data-go="wishlist">${en ? "Open" : "Abrir"}</button>` : ""}</div>
       ${canDecide() ? `<button class="btn primary" data-act="store-find">${ic("cam", 20, 2)} + ${en ? "Store find" : "Algo de la tienda"}</button>` : ""}
-      <div class="small">${fs.length ? (waiting ? `${waiting} ${en ? "waiting for Ramon" : "esperando a Ramon"}` : (en ? "Products you've saved from the store." : "Productos que guardaste de la tienda.")) : (en ? "At the store? Snap the shelf tag and the app reads it: name, price, SKU and a link for Ramon." : "¿En la tienda? Toma foto de la etiqueta y la app la lee: nombre, precio, SKU y un link para Ramon.")}</div></section>`;
+      <div class="small">${fs.length ? (waiting ? `${waiting} ${en ? "waiting for the project lead" : "esperando al encargado"}` : (en ? "Products you've saved from the store." : "Productos que guardaste de la tienda.")) : (en ? "At the store? Snap the shelf tag and the app reads it: name, price, SKU and a link for the project lead." : "¿En la tienda? Toma foto de la etiqueta y la app la lee: nombre, precio, SKU y un link para el encargado.")}</div></section>`;
   }
   function pageWishlist() {
     const en = L() === "en", fs = (S.D.finds || []), sel = S.wishFilter || "";
@@ -1354,14 +1354,14 @@
       return `<div class="item" style="cursor:default;align-items:flex-start">${findThumb(f, 64)}<div class="grow" style="gap:3px"><span class="ttl">${esc(f.name)}${f.qty && Number(f.qty) !== 1 ? " ×" + esc(String(f.qty)) : ""}</span><span class="small">${esc(findSub(f, true))}</span>
         <span>${findSt(f.status)}</span>${f.reply ? `<span class="small">${esc(first(f.replied_by || ""))}: “${esc(f.reply)}”</span>` : ""}
         <div class="row" style="gap:6px;flex-wrap:wrap;margin-top:2px">${link ? `<a class="btn small ghost" href="${esc(link)}" target="_blank" rel="noopener">${en ? "Open on" : "Ver en"} ${esc(f.store || (en ? "store site" : "la tienda"))}</a>` : ""}
-          ${f.status === "saved" && canDecide() ? `<button class="btn small primary" data-act="find-ask" data-id="${f.id}">${en ? "Ask Ramon to get it" : "Pedir a Ramon"}</button>` : ""}
+          ${f.status === "saved" && canDecide() ? `<button class="btn small primary" data-act="find-ask" data-id="${f.id}">${en ? "Ask the project lead to get it" : "Pedir al encargado"}</button>` : ""}
           ${["saved", "requested"].includes(f.status) && mine ? `<button class="btn small ghost" data-act="find-edit" data-id="${f.id}">${en ? "Edit" : "Editar"}</button>` : ""}</div></div></div>`; };
     const groups = [...new Set(shown.map(findList))];
     return `${canDecide() ? `<button class="btn primary" style="min-height:56px;font-size:17px" data-act="store-find">${ic("cam", 22, 2)} + ${en ? "Store find" : "Algo de la tienda"}</button>` : ""}
       ${lists.length > 1 ? `<div class="chips">${[["", (en ? "All" : "Todo") + " · " + fs.length]].concat(lists.map((l) => [l, `${l} · ${fs.filter((f) => findList(f) === l).length}`])).map(([k, lb]) => `<button class="chip ${sel === k ? "" : "c-mute"}" ${sel === k ? 'style="background:var(--primary);color:#fff"' : ""} data-act="wish-filter" data-k="${esc(k)}">${esc(lb)}</button>`).join("")}</div>` : ""}
       ${groups.map((g) => `<section class="card"><h2>${esc(g)}</h2><div class="list">${shown.filter((f) => findList(f) === g).map(item).join("")}</div></section>`).join("")
-        || `<section class="card"><b>${en ? "Nothing saved yet." : "Todavía no hay nada."}</b><div class="small">${en ? "At Home Depot, Lowe's or Floor & Decor, tap + Store find and take a photo of the shelf tag. Add a photo of the product too. The app reads the name, price and item numbers and makes a link Ramon can open." : "En la tienda, toca + Algo de la tienda y toma foto de la etiqueta. La app lee el nombre, el precio y los números y hace un link para Ramon."}</div></section>`}
-      <div class="small">${en ? "Ramon sees “please get this” items on his shopping list. No email goes out for each item; he gets one summary in the evening." : "Ramon ve lo que le pides en su lista de compras. No se manda un correo por cada cosa; le llega un resumen en la tarde."}</div>`;
+        || `<section class="card"><b>${en ? "Nothing saved yet." : "Todavía no hay nada."}</b><div class="small">${en ? "At Home Depot, Lowe's or Floor & Decor, tap + Store find and take a photo of the shelf tag. Add a photo of the product too. The app reads the name, price and item numbers and makes a link the project lead can open." : "En la tienda, toca + Algo de la tienda y toma foto de la etiqueta. La app lee el nombre, el precio y los números y hace un link para el encargado."}</div></section>`}
+      <div class="small">${en ? "The project lead sees “please get this” items on the shopping list. No email goes out for each item; they get one summary in the evening." : "El encargado ve lo que le pides en su lista de compras. No se manda un correo por cada cosa; le llega un resumen en la tarde."}</div>`;
   }
   // The family's in-store flow: photos (or a link) -> read -> check -> wishlist or "please get this".
   function modalStoreFind(existing) {
@@ -1401,11 +1401,11 @@
             <div class="grid2"><label class="f">Store SKU<input class="in" id="sfSku" inputmode="numeric" value="${esc(f.sku || "")}"></label><label class="f">${en ? "Color / finish" : "Color / acabado"}<input class="in" id="sfColor" value="${esc(f.color || "")}"></label></div></details>
           <div class="f">${en ? "Which list?" : "¿En qué lista?"}<div class="chips" style="flex-wrap:wrap;margin-top:6px">${chips.map(([k, lb]) => `<button class="chip ${k === listKey ? "" : "c-mute"}" ${k === listKey ? 'style="background:var(--primary);color:#fff"' : ""} data-list="${esc(k)}" aria-pressed="${k === listKey}">${esc(lb)}</button>`).join("")}<button class="chip c-mute" data-list="new">+ ${en ? "New list" : "Nueva lista"}</button></div></div>
           ${st.newList ? `<label class="f">${en ? "New list name" : "Nombre de la lista"}<input class="in" id="sfNewList" placeholder="${en ? "e.g. Lighting ideas" : "ej. Ideas de luces"}" value="${esc(st.newListName || "")}"></label>` : ""}
-          <div class="grid2" style="grid-template-columns:110px 1fr"><label class="f">${en ? "How many" : "Cuántos"}<input class="in" id="sfQty" inputmode="decimal" value="${esc(String(f.qty || 1))}"></label><label class="f">${en ? "Note for Ramon" : "Nota para Ramon"}<input class="in" id="sfNote" value="${esc(f.note || "")}"></label></div>
-          <button class="btn primary" id="sfAsk">${en ? "Ramon, please get this" : "Ramon, consíguelo por favor"}</button>
+          <div class="grid2" style="grid-template-columns:110px 1fr"><label class="f">${en ? "How many" : "Cuántos"}<input class="in" id="sfQty" inputmode="decimal" value="${esc(String(f.qty || 1))}"></label><label class="f">${en ? "Note for the project lead" : "Nota para el encargado"}<input class="in" id="sfNote" value="${esc(f.note || "")}"></label></div>
+          <button class="btn primary" id="sfAsk">${en ? "Project lead, please get this" : "Encargado, consíguelo por favor"}</button>
           ${!existing || existing.status === "saved" ? `<button class="btn ghost" id="sfSave">${en ? "Just save it to my wishlist" : "Solo guardarlo en mi lista"}</button>` : ""}
           ${existing ? `<button class="btn ghost" id="sfRemove" style="color:var(--err)">${en ? "Remove from wishlist" : "Quitar de la lista"}</button>` : ""}
-          <div class="small">${en ? "Ramon sees it on his shopping list. He'll add it, or let you know if it needs a price first. No emails go out for each item." : "Ramon lo ve en su lista de compras. Lo agrega o te avisa si necesita precio primero. No se manda un correo por cada cosa."}</div>`;
+          <div class="small">${en ? "The project lead sees it on the shopping list and will add it, or let you know if it needs a price first. No emails go out for each item." : "El encargado lo ve en su lista de compras. Lo agrega o te avisa si necesita precio primero. No se manda un correo por cada cosa."}</div>`;
         const keep = () => { const v = (id) => { const el = body.querySelector("#" + id); return el ? el.value.trim() : ""; }; const pr = v("sfPrice").replace(/[$,]/g, "");
           Object.assign(f, { name: v("sfName"), brand: v("sfBrand") || null, store: v("sfStore") || null, unit: v("sfUnit") || null, model: v("sfModel") || null, internet_no: v("sfNet").replace(/\D/g, "") || null, sku: v("sfSku").replace(/\D/g, "") || null, color: v("sfColor") || null,
             price_cents: pr && isFinite(Number(pr)) ? Math.round(Number(pr) * 100) : null, qty: Number(v("sfQty")) > 0 ? Number(v("sfQty")) : 1, note: v("sfNote") || null });
@@ -1633,7 +1633,7 @@
   }
   function modalCrew() {
     const en = L() === "en"; const crew = (S.D.crew || []).filter((c) => c.active !== false); const rates = S.D.crewRates || [];
-    openModal(canRates() ? (en ? "Crew & rates" : "Equipo y tarifas") : (en ? "Crew" : "Equipo"), `<div class="small">${canRates() ? (en ? "Real cost per hour (pay plus taxes and insurance). Only Marc and Mario see rates. Ramon sees daily totals." : "Costo real por hora. Solo Marc y Mario ven las tarifas.") : (en ? "Names for the daily hours sheet." : "Nombres para la hoja de horas.")}</div>
+    openModal(canRates() ? (en ? "Crew & rates" : "Equipo y tarifas") : (en ? "Crew" : "Equipo"), `<div class="small">${canRates() ? (en ? "Real cost per hour (pay plus taxes and insurance). Only owners and the job admin see rates. The project lead sees daily totals." : "Costo real por hora. Solo los dueños y el admin. de la obra ven las tarifas.") : (en ? "Names for the daily hours sheet." : "Nombres para la hoja de horas.")}</div>
       <div class="list">${crew.map((c) => { const r = rates.find((x) => x.crew_id === c.id); return `<div class="item" style="cursor:default"><div class="grow"><span class="ttl">${esc(c.name)}</span></div>${canRates() ? `<label class="f" style="width:110px">$/h<input class="in rate" data-id="${c.id}" inputmode="decimal" value="${r ? (r.rate_cents / 100).toFixed(2) : ""}" placeholder="27.00"></label>` : ""}</div>`; }).join("") || `<span class="muted">${en ? "No crew yet." : "Sin equipo."}</span>`}</div>
       <div class="grid2"><label class="f">${en ? "Add a person" : "Agregar persona"}<input class="in" id="cwN" placeholder="${en ? "Name" : "Nombre"}"></label>${canRates() ? `<label class="f">$/h<input class="in" id="cwR" inputmode="decimal"></label>` : ""}</div>
       <button class="btn primary" id="save">${t("save")}</button>`, (m) => {
@@ -1714,7 +1714,7 @@
     doors: '<rect x="6" y="3" width="12" height="18" rx="1"/><circle cx="15" cy="12" r="1"/>', appliance: '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M5 9h14M8 6h1"/>', other: '<circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/>',
   };
   const YNS = [["yes", "Yes", "Sí"], ["no", "No", "No"], ["unsure", "Not sure", "No sé"]];
-  const BUYER = { k: "buyer", en: "Who buys it?", es: "¿Quién lo compra?", opts: [["contractor", "Ramon buys it", "Ramon lo compra"], ["owner", "We buy it, Ramon installs", "Nosotros lo compramos, Ramon lo instala"]] };
+  const BUYER = { k: "buyer", en: "Who buys it?", es: "¿Quién lo compra?", opts: [["contractor", "The project lead buys it", "El encargado lo compra"], ["owner", "We buy it, the project lead installs", "Nosotros lo compramos, el encargado lo instala"]] };
   const REPL = { k: "spot", en: "Replace or new spot?", es: "¿Cambiar o lugar nuevo?", opts: [["replace", "Replace the one there", "Cambiar el que está"], ["new", "New spot", "Lugar nuevo"]], noteEn: "A new spot may need new wiring or plumbing, so it can cost more and take longer." };
   const QQ = {
     flooring: [{ k: "area", en: "About how many sq ft?", es: "¿Cuántos sq ft más o menos?", type: "area" }, { k: "remove", en: "Take out the old floor?", es: "¿Quitar el piso viejo?", opts: [["carpet", "Yes, carpet", "Sí, carpet"], ["tile", "Yes, tile", "Sí, azulejo"], ["wood", "Yes, wood or vinyl", "Sí, madera o vinil"], ["no", "No", "No"], ["unsure", "Not sure", "No sé"]] }, { k: "base", en: "Baseboards", es: "Baseboards", opts: [["keep", "Keep", "Dejar"], ["replace", "Replace", "Cambiar"], ["unsure", "Not sure", "No sé"]] }, BUYER],
@@ -1724,7 +1724,7 @@
     faucet: [REPL, { k: "qty", en: "How many?", es: "¿Cuántos?", type: "number" }, BUYER],
     cabinets: [{ k: "what", en: "What?", es: "¿Qué?", opts: [["cabinets", "Cabinets", "Gabinetes"], ["counters", "Counters", "Cubiertas"], ["both", "Both", "Los dos"]] }, { k: "size", en: "About how big? (optional)", es: "¿Qué tamaño?", type: "text", ph: "10 ft of upper cabinets" }, { k: "remove", en: "Take out the old ones?", es: "¿Quitar los viejos?", opts: YNS }, BUYER],
     doors: [{ k: "what", en: "What?", es: "¿Qué?", opts: [["interior", "Interior doors", "Puertas interiores"], ["exterior", "Exterior door", "Puerta exterior"], ["hardware", "Handles or hinges only", "Solo manijas o bisagras"]] }, { k: "qty", en: "How many?", es: "¿Cuántos?", type: "number" }, BUYER],
-    appliance: [REPL, { k: "buyer", en: "Who buys it?", es: "¿Quién lo compra?", opts: [["contractor", "Ramon buys it", "Ramon lo compra"], ["owner", "We already have it or will buy it", "Nosotros lo tenemos o lo compramos"]] }],
+    appliance: [REPL, { k: "buyer", en: "Who buys it?", es: "¿Quién lo compra?", opts: [["contractor", "The project lead buys it", "El encargado lo compra"], ["owner", "We already have it or will buy it", "Nosotros lo tenemos o lo compramos"]] }],
     other: [],
   };
   // What Ramon's quote includes by default, per kind (he checks or unchecks; unchecked shows as Not included).
@@ -1739,7 +1739,7 @@
     appliance: [["Remove and haul away the old one", "Quitar y tirar el viejo"], ["Install and hook up", "Instalar y conectar"], ["New outlet, gas or water line", "Contacto, gas o agua nuevos"]],
     other: [["Materials", "Materiales"], ["Labor", "Mano de obra"], ["Clean up and haul away", "Limpieza y tirar escombro"]],
   };
-  const QST = { open: ["c-warn", "Waiting for price", "Esperando precio"], measure: ["c-info", "Ramon will measure", "Ramon va a medir"], priced: ["c-info", "Priced", "Con precio"], scheduled: ["c-info", "On the schedule", "En la agenda"], done: ["c-ok", "✓ Done", "✓ Hecho"], not_doing: ["c-mute", "Not doing", "No se hará"] };
+  const QST = { open: ["c-warn", "Waiting for price", "Esperando precio"], measure: ["c-info", "The project lead will measure", "El encargado va a medir"], priced: ["c-info", "Priced", "Con precio"], scheduled: ["c-info", "On the schedule", "En la agenda"], done: ["c-ok", "✓ Done", "✓ Hecho"], not_doing: ["c-mute", "Not doing", "No se hará"] };
   const qLabel = (k) => (QK[k] || QK.other)[L() === "en" ? 0 : 1];
   function qOpt(q, v) { const o = (q.opts || []).find((x) => x[0] === v); return o ? (L() === "en" ? o[1] : o[2]) : String(v); }
   function qRows(x) { // the family's answers as label / value rows, in the reader's language
@@ -1766,7 +1766,7 @@
   function modalQuoteRequest(roomId) {
     const en = L() === "en";
     const st = { step: "kind", kind: null, rooms: roomId ? [roomId] : [], answers: {}, products: [{}], extras: [], note: "", timing: "now", budget: "", space: [] };
-    const m = openModal(en ? "Ask Ramon for a price" : "Pedir precio", "<div></div>");
+    const m = openModal(en ? "Ask the project lead for a price" : "Pedir precio", "<div></div>");
     const body = m.querySelector(".body"), h2 = m.querySelector("header h2");
     const pill = (attr, v, label, on) => `<button type="button" class="pill" ${attr}="${esc(v)}" aria-pressed="${on ? "true" : "false"}">${esc(label)}</button>`;
     const lab = (t2) => `<div class="f" style="font-size:13px;font-weight:600">${t2}</div>`;
@@ -1791,7 +1791,7 @@
     function draw() {
       const k = st.kind;
       if (st.step === "kind") {
-        h2.textContent = en ? "Ask Ramon for a price" : "Pedir precio";
+        h2.textContent = en ? "Ask the project lead for a price" : "Pedir precio";
         body.innerHTML = `<span class="muted">${en ? "What would you like priced? You'll get the questions that matter for it." : "¿Qué quieres cotizar?"}</span>
           <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px">${Object.keys(QK).map((key) => `<button type="button" class="card" data-kind="${key}" style="padding:12px 6px;align-items:center;gap:6px;cursor:pointer;box-shadow:none"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#214B66" stroke-width="1.7" aria-hidden="true">${QICON[key]}</svg><span style="font-weight:600;font-size:13px;text-align:center">${esc(qLabel(key))}</span></button>`).join("")}</div>
           <div class="small">${en ? "Not sure? Pick Something else and describe it. Screenshots help most." : "¿No sabes? Escoge Otra cosa y descríbelo."}</div>`;
@@ -1826,8 +1826,8 @@
         <label class="btn ghost small" style="position:relative">${ic("cam", 20, 2)} ${st.space.length ? (en ? `${st.space.length} photo(s) of the space added` : `${st.space.length} foto(s) agregadas`) : (en ? "Add a photo of the space (optional)" : "Foto del lugar (opcional)")}<input type="file" id="qSpace" accept="image/*" multiple style="position:absolute;inset:0;opacity:0"></label>
         ${lab(en ? "When" : "Cuándo")}<div class="chips">${pill("data-qtime", "now", en ? "With the current work" : "Con el trabajo de ahora", st.timing === "now")}${pill("data-qtime", "later", en ? "Later, just a price for now" : "Después, solo precio", st.timing === "later")}</div>
         <label class="f">${en ? "We'd like to stay under (optional)" : "Presupuesto (opcional)"}<input class="in" id="qBudget" inputmode="decimal" placeholder="$" value="${esc(st.budget)}"></label>
-        <button class="btn primary" id="qSend">${en ? "Send to Ramon" : "Mandar a Ramon"}</button>
-        <div class="small">${en ? "Ramon answers with a price installed, what's included and any extra days, usually within 2 days. He may ask to measure first. Nothing changes until you approve." : "Ramon contesta con precio instalado, qué incluye y días extra. Nada cambia hasta que lo aprueben."}</div>`;
+        <button class="btn primary" id="qSend">${en ? "Send to the project lead" : "Mandar al encargado"}</button>
+        <div class="small">${en ? "The project lead answers with a price installed, what's included and any extra days, usually within 2 days. He may ask to measure first. Nothing changes until you approve." : "El encargado contesta con precio instalado, qué incluye y días extra. Nada cambia hasta que lo aprueben."}</div>`;
       body.querySelector("#qEdit").onclick = () => { st.step = "form"; draw(); };
       body.querySelector("#qSpace").onchange = (e) => { st.space = [...e.target.files].slice(0, 6); draw(); };
       body.querySelectorAll("[data-qtime]").forEach((b) => (b.onclick = () => { st.timing = b.dataset.qtime; draw(); }));
@@ -1864,7 +1864,7 @@
       const nt = body.querySelector("#qNote"); if (nt) nt.oninput = () => (st.note = nt.value);
       body.querySelector("#qNext").onclick = () => {
         const desc = st.products.some((p) => p.name || p.link || p.shot) || st.extras.length || st.note.trim();
-        if (!desc) { toast(en ? "Add a screenshot, a link, a name or a detail so Ramon knows what to price." : "Agrega una captura, link o detalle."); return; }
+        if (!desc) { toast(en ? "Add a screenshot, a link, a name or a detail so the project lead knows what to price." : "Agrega una captura, link o detalle."); return; }
         if (!st.rooms.length) { toast(en ? "Pick where it goes." : "Escoge dónde."); return; }
         st.step = "review"; draw();
       };
@@ -1894,7 +1894,7 @@
       <section class="card" style="gap:6px">${qTable(qRows(x)) || `<span class="small">—</span>`}${x.notes ? `<span class="small" style="color:var(--ink);white-space:pre-wrap">${esc(itemText(x, "notes"))}</span>` : ""}</section>
       ${isTr(x, "notes") ? `<details class="small"><summary>${en ? "Translated · see original" : "Traducido · ver original"}</summary><div style="white-space:pre-wrap;margin-top:6px">${esc(x.notes || "")}</div></details>` : ""}
       ${photosOf("room_item", x.id).length ? thumbs(photosOf("room_item", x.id)) : ""}
-      ${x.response ? `<div class="small"><b>${en ? "Ramon:" : "Respuesta:"}</b> ${esc(itemText(x, "response"))}</div>` : ""}
+      ${x.response ? `<div class="small"><b>${en ? "Project lead:" : "Respuesta:"}</b> ${esc(itemText(x, "response"))}</div>` : ""}
       ${ch ? `<button class="btn ghost" id="qCh">${en ? "Open change" : "Ver cambio"} #${ch.number}</button>` : ""}
       ${isTeam() && !x.change_id && x.status !== "not_doing" ? `<div class="grid2"><button class="btn ghost" id="qMeasure">${en ? "I need to measure" : "Necesito medir"}</button><button class="btn primary" id="qPrice">${en ? "Give a price" : "Dar precio"}</button></div>
         <button class="btn ghost small" id="qAsk">${en ? "Ask a question in the room chat" : "Preguntar en el chat del cuarto"}</button>
@@ -2009,7 +2009,7 @@
         ${a.status === "partly_signed" ? `<span class="small">${en ? "Waiting for the second signature." : "Falta la segunda firma."}</span>` : ""}</section>
       ${a.status === "complete" ? `<span class="small">${a.level === 2 ? (en ? "Locked. It can't be edited. A change is always a new agreement." : "Bloqueado. Un cambio siempre es un acuerdo nuevo.") : (en ? "Recorded agreement, not a contract change. Locked." : "Acuerdo registrado, no cambia el contrato. Bloqueado.")}</span>` : ""}
       ${a.status !== "draft" ? `<button class="btn ghost" id="aPdf">${ic("file", 20, 2)} ${en ? "Open PDF" : "Abrir PDF"}</button>` : ""}
-      ${waitingOnMe(a) ? `<button class="btn primary" id="aSign">${a.level === 2 ? (en ? "Sign" : "Firmar") : (en ? "Confirm" : "Confirmar")}</button>` : a.valid_until && a.valid_until < today() && a.status !== "complete" ? `<div class="small" style="color:var(--warn);font-weight:600">${en ? "This price expired. Ask Ramon for an updated price." : "Este precio venció."}</div>` : ""}`, (m) => {
+      ${waitingOnMe(a) ? `<button class="btn primary" id="aSign">${a.level === 2 ? (en ? "Sign" : "Firmar") : (en ? "Confirm" : "Confirmar")}</button>` : a.valid_until && a.valid_until < today() && a.status !== "complete" ? `<div class="small" style="color:var(--warn);font-weight:600">${en ? "This price expired. Ask the project lead for an updated price." : "Este precio venció."}</div>` : ""}`, (m) => {
       const s = m.querySelector("#aSign"); if (s) s.onclick = () => { closeModal(true); modalSign(a); };
       const pd = m.querySelector("#aPdf"); if (pd) pd.onclick = () => openAgreementPdf(a);
     });
@@ -2020,7 +2020,7 @@
       ${consent ? "" : `<label class="check" style="align-items:flex-start;gap:12px"><span>${en ? "I agree to sign and receive agreements electronically. I can download a copy any time." : "Acepto firmar y recibir acuerdos de forma electrónica."}</span><input type="checkbox" id="sCon"></label>`}
       ${a.level === 2 ? `<label class="f">${en ? "Type your full name" : "Escribe tu nombre completo"}<input class="in" id="sName" value="${esc(S.myName || "")}"></label>${padHtml("sPad")}` : `<span class="muted">${en ? "Confirming saves this so nobody has to remember it. It doesn't change the contract." : "Confirmar lo guarda para que nadie tenga que recordarlo."}</span>`}
       <button class="btn primary" id="save">${a.level === 2 ? (en ? "Sign" : "Firmar") : (en ? "Confirm" : "Confirmar")}</button>
-      <div class="small">${a.level === 2 ? (en ? "Ramon signed when he sent it. Work starts only after it's signed." : "Ramon firmó al mandarlo.") : ""}</div>`, (m) => {
+      <div class="small">${a.level === 2 ? (en ? "The project lead signed when sending it. Work starts only after it's signed." : "El encargado firmó al mandarlo.") : ""}</div>`, (m) => {
       const pad = a.level === 2 ? sigPad(m, "sPad") : null;
       const cl = m.querySelector("[data-clear]"); if (cl) cl.onclick = () => pad.clear();
       m.querySelector("#save").onclick = (e) => saving(e.target, async () => {
@@ -2030,7 +2030,7 @@
         const r = await sb.rpc("sign_agreement", { p_id: a.id, p_name: a.level === 2 ? val(m, "sName") : S.myName || S.email, p_signature: sig, p_hash: a.content_hash, p_device: navigator.userAgent.slice(0, 180) });
         if (r.error) throw r.error;
         const res = r.data || {};
-        if (!res.ok) throw new Error({ changed: en ? "This changed since it was sent. Reopen it." : "Cambió. Ábrelo otra vez.", expired: en ? "This price expired. Ask Ramon for an updated price." : "Este precio venció.", already_signed: en ? "You already signed this." : "Ya firmaste.", not_allowed: en ? "Only Josh or Annabel can sign." : "Solo la familia firma." }[res.code] || t("not_saved"));
+        if (!res.ok) throw new Error({ changed: en ? "This changed since it was sent. Reopen it." : "Cambió. Ábrelo otra vez.", expired: en ? "This price expired. Ask the project lead for an updated price." : "Este precio venció.", already_signed: en ? "You already signed this." : "Ya firmaste.", not_allowed: en ? "Only Josh or Annabel can sign." : "Solo la familia firma." }[res.code] || t("not_saved"));
         if (res.complete && a.kind === "change_order" && (a.body || {}).change_id) {
           const summary = `Change #${a.body.change_number} signed as agreement A-${a.number}: ${a.title} · ${(a.amount_cents >= 0 ? "+" : "−") + fMoney(Math.abs(a.amount_cents))} · ${a.days_impact || 0} days · ${a.summary}`;
           const ap = await sb.rpc("approve_record", { p_kind: "change", p_record: a.body.change_id, p_version: a.source_version || 1, p_decision: "approved", p_summary: summary, p_device: navigator.userAgent.slice(0, 180) });
@@ -2311,7 +2311,7 @@
       <div>${en ? "Choices made" : "Elecciones"}<br><b style="color:#fff;font-size:14px">${chosen}</b></div>
       <div>${en ? "Documents" : "Documentos"}<br><b style="color:#fff;font-size:14px">${S.D.documents.length}</b></div></div>`;
     if (!total) return `<section class="hero">${HOUSE_ART}<div class="lbl">${en ? "Your project record" : "El registro de tu proyecto"}</div>
-      <div class="big" style="font-size:22px;line-height:1.25;max-width:72%">${en ? "Everything you and Ramon agree on, in one place" : "Todo lo que acuerdas con Ramon, en un solo lugar"}</div>
+      <div class="big" style="font-size:22px;line-height:1.25;max-width:72%">${en ? "Everything you and the project lead agree on, in one place" : "Todo lo que acuerdas con el encargado, en un solo lugar"}</div>
       <div style="font-size:13px;color:#DCE7EE;line-height:1.45">${en ? "Agreements, payments and documents are saved with names and times, so nobody has to remember who said what." : "Los acuerdos, pagos y documentos se guardan con nombres y horas, para que nadie tenga que acordarse de quién dijo qué."}</div>${stats}</section>`;
     const all = total + extras, pct = all ? Math.min(100, Math.round((paid / all) * 100)) : 0;
     const next = S.D.schedule.slice().sort((a, b) => a.n - b.n).find((x) => !S.D.payments.some((p) => p.schedule_id === x.id && p.status === "received"));
@@ -2326,19 +2326,19 @@
   function familyActivity() {
     const en = L() === "en", ev = [];
     (S.D.agreements || []).filter((a) => a.status !== "draft").forEach((a) => {
-      if (a.sent_at) { const who = a.created_by ? first(a.created_by) : (S.project.branding_business || "Ramon").split(" ")[0]; ev.push([a.sent_at, "📝", `${who} ${en ? "sent" : "mandó"} A-${a.number} · ${a.title}`, "agreement", a.id]); }
+      if (a.sent_at) { const who = a.created_by ? first(a.created_by) : (L() === "en" ? "The project lead" : "El encargado"); ev.push([a.sent_at, "📝", `${who} ${en ? "sent" : "mandó"} A-${a.number} · ${a.title}`, "agreement", a.id]); }
       if (a.completed_at) ev.push([a.completed_at, "✓", `A-${a.number} ${a.level === 2 ? (en ? "signed by everyone" : "firmado por todos") : (en ? "confirmed" : "confirmado")}`, "agreement", a.id]); });
     (S.D.payments || []).forEach((p) => { const sch = S.D.schedule.find((x) => x.id === p.schedule_id) || {}, lb = sch.label || t("payments");
       if (p.requested_at) ev.push([p.requested_at, "💵", `${lb} ${en ? "requested" : "solicitado"} · ${fMoney(p.amount_cents)}`]);
       if (p.sent_at) ev.push([p.sent_at, "↗", `${p.sent_by ? first(p.sent_by) + " " + (en ? "sent" : "mandó") : (en ? "Sent" : "Se mandó")} ${fMoney(p.sent_amount_cents)} · ${lb}`]);
-      if (p.received_at) ev.push([p.received_at, "✓", `${en ? "Ramon received" : "Ramon recibió"} ${fMoney(p.received_amount_cents)} · ${lb}`]); });
+      if (p.received_at) ev.push([p.received_at, "✓", `${en ? "Project lead received" : "El encargado recibió"} ${fMoney(p.received_amount_cents)} · ${lb}`]); });
     (S.D.approvals || []).forEach((a) => ev.push([a.created_at, a.decision === "approved" ? "✓" : "✕", `${first(a.email)}: ${a.summary || ""}`]));
     S.D.documents.forEach((d) => ev.push([d.created_at, "📄", `${en ? "Added" : "Se agregó"}: ${d.title}`]));
     return ev.filter((e) => e[0]).sort((a, b) => String(b[0]).localeCompare(String(a[0])));
   }
   /* --------------------------- Send Ramon something (family's Binder): file, question, price, change */
   const leadOf = () => (S.D.members || []).find((m) => m.role === "lead" && m.status !== "removed") || null;
-  const leadFirst = () => { const l = leadOf(); return l ? first(l.email) : (S.project.branding_business || "Ramon").split(" ")[0]; };
+  const leadFirst = () => { const l = leadOf(); return l ? first(l.email) : (L() === "en" ? "the project lead" : "el encargado"); };
   function sendRamonCard() {
     const en = L() === "en", who = leadFirst();
     const tile = (icon, title, sub, attrs) => `<button class="otile small" ${attrs}>${ic(icon, 24, 2)}<b>${esc(title)}</b><span>${esc(sub)}</span></button>`;
@@ -2387,7 +2387,7 @@
     const calm = !waiting ? `<section class="card" style="flex-direction:row;align-items:center;gap:10px"><span class="chip c-ok">✓</span><b>${en ? "Nothing to sign or pay right now." : "No hay nada que firmar ni pagar ahorita."}</b></section>` : "";
     const how = !hasAg && agrReady() ? `<section class="card"><h2>${en ? "How agreements work" : "Cómo funcionan los acuerdos"}</h2>
       <div class="list">
-        <div class="item" style="cursor:default"><span class="chip c-warn">1</span><div class="grow"><span class="ttl">${en ? "Ramon sends it" : "Ramon lo manda"}</span><span class="small">${en ? "A change, a finish upgrade or anything worth writing down. You'll see it here and under Your turn." : "Un cambio, un acabado extra o algo que vale la pena dejar por escrito. Lo vas a ver aquí y en Te toca."}</span></div></div>
+        <div class="item" style="cursor:default"><span class="chip c-warn">1</span><div class="grow"><span class="ttl">${en ? "The project lead sends it" : "El encargado lo manda"}</span><span class="small">${en ? "A change, a finish upgrade or anything worth writing down. You'll see it here and under Your turn." : "Un cambio, un acabado extra o algo que vale la pena dejar por escrito. Lo vas a ver aquí y en Te toca."}</span></div></div>
         <div class="item" style="cursor:default"><span class="chip c-warn">2</span><div class="grow"><span class="ttl">${en ? "You review it" : "Lo revisas"}</span><span class="small">${en ? "What's included, what's not, the price and the effect on the schedule." : "Qué incluye, qué no, el precio y cómo cambia la agenda."}</span></div></div>
         <div class="item" style="cursor:default"><span class="chip c-warn">3</span><div class="grow"><span class="ttl">${en ? "You sign or confirm" : "Firmas o confirmas"}</span><span class="small">${en ? "Price, schedule or contract changes get signatures. Smaller things are one tap. A PDF copy is saved for both of you." : "Los cambios de precio, agenda o contrato se firman. Lo demás es un toque. Se guarda un PDF para los dos."}</span></div></div>
       </div></section>` : "";
@@ -2418,7 +2418,7 @@
         <section class="card"><div class="rowh"><h2>${t("schedule_payments")}</h2>${isTeam() ? `<button class="btn small ghost" data-act="money-setup">${L() === "en" ? "Set up" : "Configurar"}</button>` : ""}</div>
           <div class="list">${sch.map((x) => { const pay = S.D.payments.filter((p) => p.schedule_id === x.id).slice(-1)[0];
             const st = !pay ? (isTeam() && x.approved_at ? `<button class="btn small primary" data-act="request-pay" data-id="${x.id}">${t("request_payment")}</button>` : `<span class="chip c-mute">${t("upcoming")}</span>`) : pay.status === "received" ? `<span class="chip c-ok">✓ ${t("reconciled")}</span>` : pay.status === "mismatch" ? `<span class="chip c-err">${t("mismatch")}</span>` : `<span class="chip c-warn">${t(pay.status)}</span>`;
-            return `<div class="item"><div class="grow"><span class="ttl">${x.n}. ${esc(x.label)}</span><span class="small">${fMoney(x.amount_cents)}${x.trigger_note ? " · " + esc(x.trigger_note) : ""}${pay && pay.sent_by ? " · " + t("sent") + ": " + esc(first(pay.sent_by)) : ""}${pay && pay.received_by ? " · " + t("received") + ": " + esc(first(pay.received_by)) : ""}</span></div>${st}</div>`; }).join("") || `<div class="empty">${L() === "en" ? (isTeam() ? "No payment plan yet. Tap Set up." : "Ramon hasn't set up the payment plan yet. You'll see each payment and approve the plan here before anything is due.") : (isTeam() ? "Aún no hay plan de pagos." : "Ramon todavía no arma el plan de pagos. Aquí vas a ver cada pago y aprobar el plan antes de que se deba algo.")}</div>`}</div>
+            return `<div class="item"><div class="grow"><span class="ttl">${x.n}. ${esc(x.label)}</span><span class="small">${fMoney(x.amount_cents)}${x.trigger_note ? " · " + esc(x.trigger_note) : ""}${pay && pay.sent_by ? " · " + t("sent") + ": " + esc(first(pay.sent_by)) : ""}${pay && pay.received_by ? " · " + t("received") + ": " + esc(first(pay.received_by)) : ""}</span></div>${st}</div>`; }).join("") || `<div class="empty">${L() === "en" ? (isTeam() ? "No payment plan yet. Tap Set up." : "The project lead hasn't set up the payment plan yet. You'll see each payment and approve the plan here before anything is due.") : (isTeam() ? "Aún no hay plan de pagos." : "El encargado todavía no arma el plan de pagos. Aquí vas a ver cada pago y aprobar el plan antes de que se deba algo.")}</div>`}</div>
           ${unapproved && canDecide() && !isTeam() ? `<button class="btn primary" data-act="approve-schedule">${t("approve_schedule")}</button><div class="small">${t("decision_note")}</div>` : unapproved ? `<div class="small">${L() === "en" ? "Waiting for the family to approve the schedule." : "Esperando que la familia apruebe el plan."}</div>` : ""}</section>`;
       const aps = S.D.approvals;
       if (aps.length) money += `<section class="card"><h2>${t("approvals")}</h2><div class="list">${aps.slice().reverse().map((a) => `<div class="item"><div class="grow"><span class="ttl">${esc(a.summary)}</span><span class="small">${a.decision === "approved" ? "✓" : "✕"} ${esc(nameOf(a.email))} · ${esc(fAgo(a.created_at))} · v${a.version ?? ""} · #${esc((a.hash || "").slice(0, 8))}</span></div></div>`).join("")}</div></section>`;
@@ -2435,7 +2435,7 @@
     const action = p.status === "requested" && canDecide() && !isTeam() ? `<button class="btn primary" data-act="pay-sent" data-id="${p.id}">${t("i_sent_it")} · Zelle</button>`
       : (p.status === "sent" || p.status === "requested") && isTeam() ? `<button class="btn primary" data-act="pay-received" data-id="${p.id}">${t("mark_received")}</button>` : "";
     return `<section class="card" style="border:2px solid ${p.status === "mismatch" ? "var(--err)" : "var(--warn)"}"><div class="rowh"><h2>${esc(sch.label || t("payments"))}</h2><span class="chip ${p.status === "mismatch" ? "c-err" : "c-warn"}">${esc(p.status === "mismatch" ? t("mismatch") : t(p.status))}</span></div>
-      <div class="muted">${fMoney(p.amount_cents)} · ${L() === "en" ? "Pay" : "Pagar a"} ${esc(S.project.branding_business || "Ramon Rodriguez")} ${L() === "en" ? "by Zelle" : "por Zelle"}${p.sent_ref ? " · #" + esc(p.sent_ref) : ""}</div>
+      <div class="muted">${fMoney(p.amount_cents)} · ${L() === "en" ? "Pay" : "Pagar a"} ${esc(S.project.branding_business || "Mason Pacific Remodeling")} ${L() === "en" ? "by Zelle" : "por Zelle"}${p.sent_ref ? " · #" + esc(p.sent_ref) : ""}</div>
       <div class="chips">${steps.map(([k, on]) => `<span class="chip ${on ? "c-ok" : "c-mute"}">${on ? "✓ " : ""}${t(k)}</span>`).join("")}</div>${action}</section>`;
   }
 
@@ -2451,7 +2451,7 @@
       <div class="sheetp">
         <div style="display:flex;justify-content:space-between;align-items:flex-end;border-bottom:2px solid var(--ink);padding-bottom:10px">
           <div><div style="width:28px;height:3px;background:var(--accent);margin-bottom:8px"></div><h1 style="font-size:22px">${esc(S.project.name)}</h1><div class="muted">${en ? "Two-week schedule" : "Agenda de dos semanas"} · ${esc(fDate(start, { month: "short", day: "numeric" }))} – ${esc(fDate(end, { month: "short", day: "numeric", year: "numeric" }))}</div></div>
-          <div style="text-align:right;font-size:12px"><b>${esc(S.project.branding_business || "Ramon Rodriguez")}</b><br>${esc(t("lead"))}</div></div>
+          <div style="text-align:right;font-size:12px"><b>${esc(S.project.branding_business || "Mason Pacific Remodeling")}</b><br>${esc(t("lead"))}</div></div>
         <p class="small" style="margin:8px 0 12px">${en ? "Snapshot generated" : "Generado"} ${esc(stamp)}. ${en ? "Times can change: the live schedule in the app is always current." : "Los horarios pueden cambiar: la agenda en la app siempre está al día."}</p>
         <table class="pt"><thead><tr><th>${t("date")}</th><th>${en ? "Work" : "Trabajo"}</th><th>${en ? "Arrival" : "Llegada"}</th><th>${en ? "Until" : "Hasta"}</th><th>${t("rooms")}</th><th>${t("prep")}</th><th>${t("access")}</th></tr></thead>
         <tbody>${rows.map((r) => `<tr><td>${esc(fDate(r.cur.visit_date))}</td><td>${esc(actLabel(r.act))}${r.act && r.act.done_by && r.act.done_by !== "crew" ? `<br><span class="small">${esc(r.act.done_by)}</span>` : ""}</td><td>${esc(fWin(r.cur.arrive_from, r.cur.arrive_to))}</td><td>${esc(fTime(r.cur.work_until))}</td><td>${esc(roomsText(r.cur.room_ids))}</td><td>${esc(recText("visit_version", r.cur.id, "prep", r.cur.prep))}${r.cur.shutoff ? `<br><b>${r.cur.shutoff === "water" ? t("water") : t("power")} ${en ? "off" : "cortada"}</b>` : ""}</td><td>${esc(accTxt(r))}</td></tr>`).join("") || `<tr><td colspan="7">${esc(t("none_scheduled"))}</td></tr>`}</tbody></table>
@@ -2684,7 +2684,7 @@
     const v = editing ? S.D.visits.find((x) => x.activity_id === a.id) : null;
     const html = `<label class="f">${t("title")}<input class="in" id="aTitle" value="${esc(a.title || "")}" placeholder="${L() === "en" ? "Downstairs painting" : "Pintura de abajo"}"></label>
       <div class="grid2"><label class="f">${t("trade")}<select class="in" id="aTrade">${TRADES.map((x) => `<option value="${x}" ${a.trade === x ? "selected" : ""}>${esc(workLabel(x))}</option>`).join("")}</select></label>
-      <label class="f">${t("done_by")}<input class="in" id="aBy" value="${esc(a.done_by && a.done_by !== "crew" ? a.done_by : "")}" placeholder="${L() === "en" ? "Ramon's crew" : "Equipo de Ramon"}"></label></div>
+      <label class="f">${t("done_by")}<input class="in" id="aBy" value="${esc(a.done_by && a.done_by !== "crew" ? a.done_by : "")}" placeholder="${L() === "en" ? "Project lead's crew" : "Equipo del encargado"}"></label></div>
       <div class="f" style="font-size:13px;font-weight:600">${t("rooms")}</div>${roomPicker(a.room_ids)}
       ${S.D.members.some((p) => p.role === "sub" && p.status !== "removed") ? `<div class="f" style="font-size:13px;font-weight:600">${L() === "en" ? "Subcontractor logins (they see only this work)" : "Subcontratistas (solo ven este trabajo)"}</div>
         <section class="card" style="padding:4px 14px;gap:0">${S.D.members.filter((p) => p.role === "sub" && p.status !== "removed").map((p) => `<label class="check">${esc(p.name || p.email)}<input type="checkbox" class="aSub" value="${esc(p.email)}" ${(a.sub_emails || []).includes(p.email) ? "checked" : ""}></label>`).join("")}</section>
@@ -3011,8 +3011,8 @@
   async function approveChange(id, ver) {
     const ch = S.D.changes.find((c) => c.id === id); const cv = S.D.changeVersions.find((x) => x.change_id === id && x.version === Number(ver));
     if (!ch || !cv) return;
-    if (cv.price_cents == null || cv.days_impact == null) { toast(L() === "en" ? "Ramon is still pricing this." : "Falta precio y tiempo."); return; }
-    if (cv.valid_until && cv.valid_until < today()) { toast(L() === "en" ? "This price expired. Ask Ramon for an updated price." : "Este precio ya venció."); return; }
+    if (cv.price_cents == null || cv.days_impact == null) { toast(L() === "en" ? "The project lead is still pricing this." : "Falta precio y tiempo."); return; }
+    if (cv.valid_until && cv.valid_until < today()) { toast(L() === "en" ? "This price expired. Ask the project lead for an updated price." : "Este precio ya venció."); return; }
     const tTitle = recText("change_version", cv.id, "title", ch.title), tScope = recText("change_version", cv.id, "scope", cv.scope);
     const orig = tTitle !== ch.title || tScope !== cv.scope ? ` [Original: ${ch.title} · ${cv.scope}]` : "";
     const incl = (cv.includes || []).length ? ` · Included: ${cv.includes.join("; ")}` : "", excl = (cv.excludes || []).length ? ` · Not included: ${cv.excludes.join("; ")}` : "";
@@ -3313,7 +3313,7 @@
       case "fam-send": modalFamSend(el.dataset.k); break;
       case "store-find": modalStoreFind(null); break;
       case "find-edit": { const f = (S.D.finds || []).find((x) => x.id === id); if (f) modalStoreFind(f); break; }
-      case "find-ask": { const f = (S.D.finds || []).find((x) => x.id === id); if (f) { const r = await sb.from("store_finds").update({ status: "requested" }).eq("id", f.id); if (r.error) toast(t("not_saved")); else { toast(L() === "en" ? "Sent to Ramon's list" : "Va a la lista de Ramon"); loadAll(); } } break; }
+      case "find-ask": { const f = (S.D.finds || []).find((x) => x.id === id); if (f) { const r = await sb.from("store_finds").update({ status: "requested" }).eq("id", f.id); if (r.error) toast(t("not_saved")); else { toast(L() === "en" ? "Sent to the shopping list" : "Va a la lista de compras"); loadAll(); } } break; }
       case "wish-filter": S.wishFilter = el.dataset.k || ""; render(); break;
       case "find-accept": { const f = (S.D.finds || []).find((x) => x.id === id); if (f) { el.disabled = true; try { await findAccept(f); toast(L() === "en" ? "Added to your shopping list" : "Agregado a tu lista"); } catch (e) { toast(t("not_saved")); el.disabled = false; } loadAll(); } break; }
       case "find-price": { const f = (S.D.finds || []).find((x) => x.id === id); if (f) modalFindReply(f, "needs_price"); break; }
