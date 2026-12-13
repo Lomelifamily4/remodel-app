@@ -454,9 +454,15 @@
     const sub = S.page ? "" : `<div class="sub">${esc(S.project.branding_business || "Ramon Rodriguez")} · ${esc(t("lead"))}</div>`;
     const title = S.page ? pageTitle() : S.project.name;
     const left = S.page ? `<button class="iconbtn" data-act="back" aria-label="${t("close") === "Close" ? "Back" : "Atrás"}">${ic("back", 22, 2)}</button>` : "";
+    // New look: navy band with the project's own logo and a big page title (tab pages); compact navy bar with a back arrow (inner pages).
+    const head = NEW_LOOK && !S.page
+      ? `<header class="top band"><div class="bandrow"><span class="plogo"><img src="${esc(projectLogo())}" alt="${esc(S.project.name)}" width="1100" height="281"></span>
+          <button class="iconbtn" data-act="settings" aria-label="${esc(t("settings"))}">${ic("gear")}</button></div>
+          <h1 class="ptitle">${esc(tabTitle())}</h1><div class="psub">${esc(tabSub())}</div></header>`
+      : `<header class="top${S.page ? "" : " brand"}"><div style="display:flex;align-items:center;gap:2px;min-width:0;flex:1">${left}${S.page ? `<div class="t"><h1>${esc(title)}</h1></div>` : `<img class="logo" src="${esc(projectLogo())}" alt="${esc(S.project.name)} app" width="1100" height="281">`}</div>
+        <button class="iconbtn" data-act="settings" aria-label="${esc(t("settings"))}">${ic("gear")}</button></header>`;
     $app.innerHTML = `<div class="shell">
-      <header class="top${S.page ? "" : " brand"}"><div style="display:flex;align-items:center;gap:2px;min-width:0;flex:1">${left}${S.page ? `<div class="t"><h1>${esc(title)}</h1></div>` : `<img class="logo" src="/brand/logo.png" alt="${esc(S.project.name)} app" width="1100" height="281">`}</div>
-        <button class="iconbtn" data-act="settings" aria-label="${esc(t("settings"))}">${ic("gear")}</button></header>
+      ${head}
       <main>${!S.online ? `<div class="banner">${esc(t("offline"))}</div>` : ""}${body}</main>
       ${S.tab === "chat" && !S.page ? composeBar() : ""}
       <nav class="tabs" aria-label="Tabs">${tabs.map(([k, i]) => `<button data-tab="${k}" ${S.tab === k && !S.page ? 'aria-current="page"' : ""}>${ic(i, 22, S.tab === k ? 2 : 1.8)}${esc(k === "files" && isTeam() ? officeName() : t(k))}${k === "chat" && unread ? `<span class="dot">${unread > 9 ? "9+" : unread}</span>` : ""}${k === "files" && famAg ? `<span class="dot" aria-label="${famAg} ${L() === "en" ? "waiting on you" : "te tocan"}">${famAg}</span>` : ""}${k === "files" && officeN ? `<span class="dot" aria-label="${officeN} ${L() === "en" ? "waiting on you" : "te tocan"}">${officeN > 9 ? "9+" : officeN}</span>` : ""}</button>`).join("")}</nav>
@@ -466,6 +472,19 @@
     if (focusId) { const el = document.getElementById(focusId); if (el) { el.focus({ preventScroll: true }); try { if (selStart != null) el.setSelectionRange(selStart, selEnd); } catch (e) {} } }
     if (S.tab === "chat" && !S.page && !focusId) afterChatRender();
     else if (S.tab === "chat" && !S.page) { const inp = document.getElementById("msg"); if (inp) inp.oninput = () => LS.set("ra-draft-" + S.chatThread, inp.value); }
+  }
+  // Each project shows its own logo in the app (Jamison today); emails, PDFs and the phone icon use Mason Pacific.
+  const NEW_LOOK = document.documentElement.dataset.look === "mp";
+  const projectLogo = () => (S.project && S.project.logo_url) || "/brand/logo.png";
+  function tabTitle() {
+    if (S.tab === "project") return S.project.name;
+    if (S.tab === "files") return isTeam() ? officeName() : t("files");
+    return t(S.tab);
+  }
+  function tabSub() {
+    const who = S.project.branding_business || "Ramon Rodriguez";
+    if (S.tab === "project") return `${who} · ${t(S.role) || ""}`.replace(/ · $/, "");
+    return S.project.name;
   }
   function pageTitle() {
     if (S.page.type === "visit") { const v = S.D.visits.find((x) => x.id === S.page.id); const a = v && S.D.activities.find((x) => x.id === v.activity_id); return actLabel(a); }
@@ -2383,6 +2402,7 @@
         <table class="pt"><thead><tr><th>${t("date")}</th><th>${en ? "Work" : "Trabajo"}</th><th>${en ? "Arrival" : "Llegada"}</th><th>${en ? "Until" : "Hasta"}</th><th>${t("rooms")}</th><th>${t("prep")}</th><th>${t("access")}</th></tr></thead>
         <tbody>${rows.map((r) => `<tr><td>${esc(fDate(r.cur.visit_date))}</td><td>${esc(actLabel(r.act))}${r.act && r.act.done_by && r.act.done_by !== "crew" ? `<br><span class="small">${esc(r.act.done_by)}</span>` : ""}</td><td>${esc(fWin(r.cur.arrive_from, r.cur.arrive_to))}</td><td>${esc(fTime(r.cur.work_until))}</td><td>${esc(roomsText(r.cur.room_ids))}</td><td>${esc(recText("visit_version", r.cur.id, "prep", r.cur.prep))}${r.cur.shutoff ? `<br><b>${r.cur.shutoff === "water" ? t("water") : t("power")} ${en ? "off" : "cortada"}</b>` : ""}</td><td>${esc(accTxt(r))}</td></tr>`).join("") || `<tr><td colspan="7">${esc(t("none_scheduled"))}</td></tr>`}</tbody></table>
         ${S.D.blocks.filter((b) => b.ends_on >= start && b.starts_on <= end).length ? `<h2 style="font-size:14px;margin:14px 0 6px">${en ? "Household unavailable" : "Familia no disponible"}</h2><ul style="margin:0;padding-left:18px;font-size:13px">${S.D.blocks.filter((b) => b.ends_on >= start && b.starts_on <= end).map((b) => `<li>${esc(fDate(b.starts_on))}${b.ends_on !== b.starts_on ? " – " + esc(fDate(b.ends_on)) : ""}: ${esc(b.room_id ? roomName(b.room_id) : t("whole_house"))}${b.reason ? " · " + esc(b.reason) : ""}</li>`).join("")}</ul>` : ""}
+        ${NEW_LOOK ? `<div class="pfoot"><img src="/brand/mp-logo-pdf.png" alt="Mason Pacific" width="120"></div>` : ""}
       </div></div>`;
   }
 

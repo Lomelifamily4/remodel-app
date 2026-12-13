@@ -85,6 +85,12 @@ export async function buildPdf(env, a, sigs, project, owners) {
   const rec = clean(`Signed electronically in the remodel app. Sent ${when(a.sent_at)}${a.completed_at ? " · completed " + when(a.completed_at) : ""} · status ${a.status} · record ${String(a.content_hash || "").slice(0, 16)}`);
   const pages = doc.getPages();
   pages.forEach((p, i) => p.drawText(`${rec} · page ${i + 1} of ${pages.length}`, { x: M, y: 30, size: 7, font: f, color: MUTED }));
+  // Mason Pacific logo, small, bottom-right of every page (the app it was made in). The contractor named above is unchanged.
+  try {
+    const r = env.ASSETS ? await env.ASSETS.fetch(new Request("https://assets.local/brand/mp-logo-pdf.png")) : null;
+    if (r && r.ok) { const img = await doc.embedPng(new Uint8Array(await r.arrayBuffer())); const w = 46, h = (img.height / img.width) * w;
+      pages.forEach((p) => p.drawImage(img, { x: W - M - w, y: 40, width: w, height: h })); }
+  } catch (e) {}
   return await doc.save();
 }
 

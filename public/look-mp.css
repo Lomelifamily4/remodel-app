@@ -1,0 +1,150 @@
+/* Mason Pacific look (approved design, Dec 2026). Look only: no data, workflow, role or feature changes.
+   Everything here applies only when <html data-look="mp">. To switch back to the previous look, remove data-look="mp" from index.html. */
+html[data-look="mp"]{
+  --canvas:#FBFAF6; --surface:#FFFFFF; --ink:#0B1F3A; --ink2:#46586B; --primary:#0B1F3A; --sel:#EEF1F4;
+  --ok:#176044; --okbg:#E6F2EB; --warn:#825000; --warnbg:#FAEEDB; --err:#9C3232; --errbg:#F7E7E7;
+  --accent:#C9A24B; --line:#D9DFE5; --line2:#EEF1F4; --field:#8C9AA8; --track:#E4E9EE; --series2:#526C88;
+  --shadow:none; --head:Inter,system-ui,-apple-system,sans-serif;
+}
+html[data-look="mp"] body{font:15px/1.45 Inter,system-ui,-apple-system,sans-serif;font-feature-settings:"tnum" 1;color:var(--ink);background:var(--canvas)}
+html[data-look="mp"] h1,html[data-look="mp"] h2,html[data-look="mp"] h3{font-family:Inter,system-ui,sans-serif;font-weight:700;letter-spacing:-.01em}
+html[data-look="mp"] :focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+html[data-look="mp"] a{color:var(--ink);text-decoration-color:var(--accent);text-underline-offset:3px}
+
+/* ---- header: navy band with the project's own logo, big page title ---- */
+html[data-look="mp"] header.top{background:var(--ink);color:#fff;border-bottom:0}
+html[data-look="mp"] header.top .iconbtn{color:#fff}
+html[data-look="mp"] header.top.band{position:relative;display:block;padding:calc(10px + env(safe-area-inset-top)) 20px 20px}
+html[data-look="mp"] header.top .bandrow{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-right:-10px}
+html[data-look="mp"] header.top .plogo{display:inline-flex;align-items:center;background:#fff;border-radius:10px;padding:5px 9px;max-width:72%;min-height:40px}
+html[data-look="mp"] header.top .plogo img{display:block;height:30px;width:auto;max-width:100%;object-fit:contain}
+html[data-look="mp"] header.top h1.ptitle{font-size:32px;line-height:1.1;margin-top:14px;white-space:normal;overflow:visible;color:#fff}
+html[data-look="mp"] header.top .psub{font-size:14px;color:#C7D2DD;margin-top:6px}
+html[data-look="mp"] header.top:not(.band){padding:calc(8px + env(safe-area-inset-top)) 8px 8px 6px;min-height:56px}
+html[data-look="mp"] header.top:not(.band) h1{font-size:19px;color:#fff}
+
+/* ---- layout and spacing: 20 pt gutters, 16 pt between sections ---- */
+html[data-look="mp"] main{padding:16px 20px calc(100px + env(safe-area-inset-bottom));gap:16px}
+html[data-look="mp"] .shell{max-width:640px}
+
+/* ---- cards: white, 1 pt border, 14 pt padding, 14 pt corners, no shadow ---- */
+html[data-look="mp"] .card{border:1px solid var(--line);border-radius:14px;box-shadow:none;padding:14px;gap:10px}
+html[data-look="mp"] .card h2{font-size:19px;line-height:1.25}
+html[data-look="mp"] .card h2 + .small,html[data-look="mp"] .card .rowh + .small{margin-top:-4px}
+html[data-look="mp"] .rowh{align-items:center}
+html[data-look="mp"] .item{border-top:1px solid var(--line2);min-height:52px;padding:11px 0}
+html[data-look="mp"] .item .ttl{font-weight:700;font-size:16px;line-height:1.3}
+html[data-look="mp"] .small{font-size:13px;color:var(--ink2)}
+html[data-look="mp"] .muted{font-size:14px;color:var(--ink2)}
+html[data-look="mp"] .empty{font-size:15px}
+
+/* hero cards: white card with a gold top rule (the one focal accent), navy numbers, like the approved Margin card.
+   The app writes some hero text as white-on-navy inline; these rules turn it navy-on-white in this look only. */
+html[data-look="mp"] .hero{background:#fff;color:var(--ink);border:1px solid var(--line);border-radius:14px;box-shadow:none;padding:16px 14px}
+html[data-look="mp"] .hero .lbl{font-size:12px;letter-spacing:.08em;color:var(--ink2)}
+html[data-look="mp"] .hero .lbl:before{background:var(--ink)}
+html[data-look="mp"] .hero .row .btn{font-size:15px;padding:0 10px}
+html[data-look="mp"] .hero .big{font-family:Inter,system-ui,sans-serif;font-size:28px;font-variant-numeric:tabular-nums;color:var(--ink)}
+html[data-look="mp"] .hero .muted{color:var(--ink2)}
+html[data-look="mp"] .hero .art{opacity:.18;filter:brightness(0)}
+html[data-look="mp"] .hero [style*="color:#fff"]{color:var(--ink)!important}
+html[data-look="mp"] .hero [style*="color:#DCE7EE"],html[data-look="mp"] .hero [style*="color:#C9D6DF"]{color:var(--ink2)!important}
+html[data-look="mp"] .hero [style*="background:#fff"]{background:var(--ink)!important}
+html[data-look="mp"] .hero [style*="rgba(255,255,255,.18)"]{background:var(--track)!important}
+html[data-look="mp"] .hero [style*="rgba(255,255,255,.2)"]{border-color:var(--line)!important}
+html[data-look="mp"] .hero .btn.outline-light{background:#fff;color:var(--ink);border:1.5px solid var(--ink)}
+html[data-look="mp"] .hero :focus-visible{outline-color:var(--accent)}
+
+/* the screen's one focal card ("Your turn", "Waiting on you", "Waiting for you"): gold top rule instead of a heavy navy frame */
+html[data-look="mp"] section.card[style*="border:2px solid var(--primary)"]{border:1px solid var(--line)!important;border-top:3px solid var(--accent)!important}
+
+/* ---- status pills: colour always paired with a word or symbol ---- */
+html[data-look="mp"] .chip{font-size:13px;font-weight:700;padding:5px 10px;border-radius:8px;line-height:1.2}
+html[data-look="mp"] .c-info{background:var(--line2);color:var(--ink)}
+html[data-look="mp"] .c-mute{background:var(--line2);color:var(--ink2)}
+html[data-look="mp"] .need{border-radius:8px;font-size:12px}
+
+/* ---- buttons: 48 pt primary, 44 pt minimum ---- */
+html[data-look="mp"] .btn{border-radius:12px;font-size:16px;min-height:48px}
+html[data-look="mp"] .btn.primary{background:var(--ink);color:#fff}
+html[data-look="mp"] .btn.ghost{background:#fff;color:var(--ink);border:1.5px solid var(--ink)}
+html[data-look="mp"] .btn.small{min-height:44px;font-size:15px}
+html[data-look="mp"] .btn,html[data-look="mp"] .otile,html[data-look="mp"] .item,html[data-look="mp"] .pill,html[data-look="mp"] nav.tabs button{transition:background-color .15s ease,border-color .15s ease}
+/* pressed state: a shade change only (no shrinking: moving the button mid-tap can open a photo picker twice) */
+html[data-look="mp"] .btn.primary:active,html[data-look="mp"] .otile.primary:active{background:#16305A}
+html[data-look="mp"] .btn.ghost:active,html[data-look="mp"] .otile:not(.primary):active,html[data-look="mp"] .item:active{background:#EEF1F4}
+html[data-look="mp"] .pill{min-height:44px;border-radius:12px;border-color:var(--line);font-size:14px}
+html[data-look="mp"] .pill[aria-pressed=true]{background:var(--ink);border-color:var(--ink);box-shadow:inset 0 -3px 0 var(--accent)}
+html[data-look="mp"] .seg{background:var(--line2);border-radius:12px}
+html[data-look="mp"] .seg button{min-height:40px;border-radius:10px;font-size:14px}
+html[data-look="mp"] .seg button[aria-pressed=true]{color:var(--ink)}
+
+/* ---- forms: white fields with a firm edge ---- */
+html[data-look="mp"] label.f{font-size:14px;font-weight:700;color:var(--ink)}
+html[data-look="mp"] input.in,html[data-look="mp"] select.in,html[data-look="mp"] textarea.in{border:1.5px solid #B9C3CD;border-radius:12px;min-height:48px}
+html[data-look="mp"] input.in:focus,html[data-look="mp"] select.in:focus,html[data-look="mp"] textarea.in:focus{border-color:var(--ink);outline:none;box-shadow:0 0 0 3px rgba(201,162,75,.35)}
+html[data-look="mp"] .check input{accent-color:var(--ink)}
+
+/* ---- bottom sheets: 25 pt title, 44 x 44 X top-right (no swipe-down) ---- */
+html[data-look="mp"] .modal{background:rgba(11,31,58,.5)}
+html[data-look="mp"] .sheet{background:var(--canvas);border-radius:20px 20px 0 0}
+@media (min-width:600px){html[data-look="mp"] .sheet{border-radius:20px}}
+html[data-look="mp"] .sheet header{background:var(--canvas);border-bottom:0;padding:18px 14px 6px 20px;align-items:flex-start}
+html[data-look="mp"] .sheet header h2{font-size:25px;line-height:1.2;padding-top:4px}
+html[data-look="mp"] .sheet header .iconbtn{border:1px solid var(--line);background:#fff;border-radius:12px;color:var(--ink)}
+html[data-look="mp"] .sheet .body{padding:10px 20px calc(20px + env(safe-area-inset-bottom));gap:14px}
+
+/* ---- bottom tabs ---- */
+html[data-look="mp"] nav.tabs{max-width:640px;border-top:1px solid var(--line);background:#fff}
+html[data-look="mp"] nav.tabs button{font-size:12px;color:var(--ink2);border-radius:12px}
+html[data-look="mp"] nav.tabs button[aria-current=page]{color:var(--ink);background:transparent;font-weight:700;box-shadow:inset 0 3px 0 var(--accent)}
+html[data-look="mp"] nav.tabs .dot{background:var(--err);color:#fff}
+
+/* ---- schedule timeline ---- */
+html[data-look="mp"] .tl .day.today{background:var(--ink);color:#fff}
+html[data-look="mp"] .bar{border-radius:8px;font-size:12px}
+html[data-look="mp"] .bar.tentative{border-color:var(--series2);color:var(--ink)}
+html[data-look="mp"] .bar.block{background:var(--errbg)}
+
+/* ---- heads-up / warnings ---- */
+html[data-look="mp"] .flag{border-radius:14px;border:1px solid #EBCACA}
+html[data-look="mp"] .flag.warn{border-color:#EFD7AE}
+html[data-look="mp"] .banner{border-radius:12px;border:1px solid #EFD7AE}
+
+/* ---- chat ---- */
+html[data-look="mp"] .msg{border-color:var(--line);border-radius:14px 14px 14px 4px}
+html[data-look="mp"] .msg.me{background:#EEF1F4;border-color:#D9DFE5;border-radius:14px 14px 4px 14px}
+html[data-look="mp"] .msg .who{color:var(--ink);font-size:13px}
+html[data-look="mp"] .msg .meta{font-size:12px}
+html[data-look="mp"] .react.mine{border-color:var(--ink);background:#EEF1F4}
+html[data-look="mp"] .react.mine span{color:var(--ink)}
+html[data-look="mp"] .compose{border-top:1px solid var(--line);max-width:640px}
+html[data-look="mp"] .compose input{border:1.5px solid #B9C3CD;background:#fff}
+
+/* ---- tiles ---- */
+html[data-look="mp"] .tile{border-color:var(--line);border-radius:14px;font-size:13px;min-height:80px}
+html[data-look="mp"] .tile[aria-pressed=true]{border:2px solid var(--ink);background:#fff;color:var(--ink);box-shadow:inset 0 -3px 0 var(--accent)}
+html[data-look="mp"] .otile{border-color:var(--line);border-radius:14px}
+html[data-look="mp"] .otile.primary{background:var(--ink);border-color:var(--ink);box-shadow:inset 0 -3px 0 var(--accent)}
+html[data-look="mp"] .otile.primary span{color:#C7D2DD}
+
+/* ---- toasts, sign-in, viewer ---- */
+html[data-look="mp"] #toast{background:var(--ink);border-radius:12px}
+html[data-look="mp"] .login{background:var(--ink)}
+html[data-look="mp"] .login input{background:#13294A;border-color:#2B4366}
+html[data-look="mp"] .viewer{background:#07152A}
+html[data-look="mp"] .viewer .vx{color:var(--ink)}
+
+/* ---- comfort: honour reduced motion and larger text ---- */
+@media (prefers-reduced-motion:reduce){html[data-look="mp"] *{transition:none!important;animation:none!important}}
+@media (max-width:340px){
+  html[data-look="mp"] main{padding-left:14px;padding-right:14px}
+  html[data-look="mp"] header.top.band{padding-left:14px;padding-right:14px}
+  html[data-look="mp"] header.top h1.ptitle{font-size:28px}
+  html[data-look="mp"] .otiles,html[data-look="mp"] .grid2{grid-template-columns:1fr}
+}
+
+/* ---- printable schedule: table scrolls sideways on the smallest phones; Mason Pacific mark at the foot (printed and saved PDFs carry the MP logo) ---- */
+html[data-look="mp"] .sheetp{overflow-x:auto}
+html[data-look="mp"] .pfoot{display:flex;justify-content:flex-end;margin-top:18px;padding-top:10px;border-top:1px solid var(--line)}
+html[data-look="mp"] .pfoot img{height:auto;max-width:120px}

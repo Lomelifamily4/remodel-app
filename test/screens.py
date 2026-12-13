@@ -94,6 +94,8 @@ with sync_playwright() as p:
             pg.click("nav.tabs [data-tab=rooms]"); pg.wait_for_timeout(200)
             pg.click("main [data-go^='room/']:has-text('Guest bath')"); pg.wait_for_timeout(300)
             choose("[data-act=room-photo]"); pg.wait_for_timeout(300)
+            try: pg.wait_for_selector("#mkDone", timeout=4000)
+            except Exception: pass
             if pg.locator("#mkDone").count(): pg.click("#mkDone"); pg.wait_for_timeout(500)
             pg.click("[data-act=add-sel]"); pg.wait_for_timeout(200)
             pg.fill("#sTitle", "Vanity"); pg.locator(".on").first.fill("White oak"); pg.locator(".oph").first.set_input_files(JPG); shot("selection-photo")

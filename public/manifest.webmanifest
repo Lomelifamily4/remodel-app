@@ -1,26 +1,26 @@
 {
-  "name": "Jamison Remodel",
-  "short_name": "Remodel",
+  "name": "Mason Pacific Remodeling",
+  "short_name": "MP Remodel",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "background_color": "#F7F5F0",
-  "theme_color": "#192B38",
+  "background_color": "#FBFAF6",
+  "theme_color": "#0B1F3A",
   "icons": [
     {
-      "src": "/icons/jr-icon-192.png",
+      "src": "/icons/mp-icon-192.png",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/icons/jr-icon-512.png",
+      "src": "/icons/mp-icon-512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/icons/jr-icon-maskable-512.png",
+      "src": "/icons/mp-icon-maskable-512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "maskable"
