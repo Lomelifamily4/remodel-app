@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<style>
+@page { size: Letter; margin: 0; }
+* { box-sizing: border-box; margin: 0; padding: 0; }
+:root { --or: #FF5A00; --ink: #111418; --mut: #4A5560; --line: #E3E6EA; --soft: #F6F7F8; }
+html, body { width: 8.5in; height: 11in; }
+body { font-family: "Helvetica Neue", Helvetica, Arial, sans-serif; color: var(--ink); position: relative; }
+.bar { height: 0.14in; background: linear-gradient(90deg, #000 0 50%, var(--or) 50% 100%); }
+header { display: flex; align-items: center; justify-content: space-between; padding: 0.32in 0.6in 0.22in; border-bottom: 1.5px solid var(--ink); margin: 0 0.6in; padding-left: 0; padding-right: 0; }
+.brand { display: flex; align-items: center; gap: 14px; }
+.brand img { width: 92px; }
+.bn { font-size: 21px; font-weight: 800; letter-spacing: 0.3px; line-height: 1.05; }
+.bn span { color: var(--or); }
+.bs { font-size: 9.5px; color: var(--mut); letter-spacing: 1.6px; text-transform: uppercase; margin-top: 4px; }
+.contact { text-align: right; font-size: 10px; color: var(--mut); line-height: 1.55; }
+.contact b { color: var(--ink); }
+main { padding: 0.26in 0.6in 0; }
+h1 { font-size: 26px; font-weight: 800; letter-spacing: -0.3px; }
+.lead { font-size: 12.5px; color: var(--mut); margin-top: 5px; line-height: 1.45; }
+.addr { display: flex; align-items: center; gap: 18px; margin-top: 16px; border: 1.5px solid var(--ink); border-radius: 10px; padding: 12px 16px; }
+.addr .qr { width: 92px; height: 92px; flex: none; }
+.addr .qr img { width: 100%; height: 100%; }
+.addr .lab { font-size: 9.5px; letter-spacing: 1.6px; text-transform: uppercase; color: var(--mut); font-weight: 700; }
+.addr .url { font-size: 21px; font-weight: 800; color: var(--or); margin-top: 3px; letter-spacing: -0.2px; }
+.addr .hint { font-size: 11px; color: var(--mut); margin-top: 5px; line-height: 1.4; }
+.addr .icon { margin-left: auto; text-align: center; flex: none; }
+.addr .icon img { width: 58px; height: 58px; border-radius: 14px; border: 1px solid var(--line); box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+.addr .icon div { font-size: 9.5px; color: var(--mut); margin-top: 3px; }
+.cols { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; margin-top: 22px; }
+.card { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.ch { display: flex; align-items: center; gap: 10px; padding: 13px 16px; background: var(--ink); color: #fff; }
+.card.and .ch { background: var(--or); }
+.ch svg { width: 22px; height: 22px; fill: #fff; flex: none; }
+.ch .t { font-size: 15px; font-weight: 800; }
+.ch .s { font-size: 10px; opacity: .85; margin-top: 1px; }
+ol { list-style: none; padding: 16px 16px 8px; counter-reset: s; }
+li { counter-increment: s; position: relative; padding-left: 34px; margin-bottom: 15px; font-size: 12.8px; line-height: 1.42; }
+li::before { content: counter(s); position: absolute; left: 0; top: -1px; width: 22px; height: 22px; border-radius: 50%; background: var(--soft); border: 1.5px solid var(--ink); font-weight: 800; font-size: 11px; display: flex; align-items: center; justify-content: center; }
+.card.and li::before { border-color: var(--or); color: var(--or); }
+.k { display: inline-block; font-weight: 700; background: var(--soft); border: 1px solid var(--line); border-radius: 5px; padding: 0 5px; white-space: nowrap; }
+.note { margin: 0 16px 16px; padding: 10px 12px; background: var(--soft); border-radius: 7px; font-size: 11px; color: var(--mut); line-height: 1.45; }
+.note b { color: var(--ink); }
+.signin { margin-top: 22px; display: flex; gap: 14px; align-items: stretch; }
+.signin .box { flex: 1; border-left: 4px solid var(--or); background: var(--soft); padding: 10px 14px; border-radius: 0 8px 8px 0; font-size: 12px; line-height: 1.5; }
+.signin .box h3 { font-size: 12.5px; margin-bottom: 3px; }
+footer { position: absolute; left: 0.6in; right: 0.6in; bottom: 0.38in; border-top: 1px solid var(--line); padding-top: 8px; display: flex; justify-content: space-between; font-size: 9px; color: var(--mut); }
+.bbar { position: absolute; bottom: 0; left: 0; right: 0; height: 0.08in; background: linear-gradient(90deg, #000 0 50%, var(--or) 50% 100%); }
+</style></head>
+<body>
+<div class="bar"></div>
+<header>
+  <div class="brand">
+    <img src="logo.png" alt="Mason Pacific Remodeling">
+    <div><div class="bn">MASON PACIFIC <span>REMODELING</span></div><div class="bs">A Mason Pacific Construction Company</div></div>
+  </div>
+  <div class="contact"><b>masonpacificconstruction.com</b><br>760-505-7766<br>San Diego, California</div>
+</header>
+
+<main>
+  <h1>Add the Project App to Your Home Screen</h1>
+  <p class="lead">Your project app works right in your phone's web browser, with nothing to download from an app store. Add it to your home screen once and it opens like any other app, with alerts for new messages, photos and updates.</p>
+
+  <div class="addr">
+    <div class="qr"><img src="qr.svg" alt="QR code"></div>
+    <div>
+      <div class="lab">App address</div>
+      <div class="url">remodel.masonpacificconstruction.com</div>
+      <div class="hint">Scan the code with your camera, or type the address into your browser.<br>You can also tap the link in your invite email.</div>
+    </div>
+    <div class="icon"><img src="icon.png" alt=""><div>MP Remodel</div></div>
+  </div>
+
+  <div class="cols">
+    <section class="card">
+      <div class="ch">
+        <svg viewBox="0 0 24 24"><path d="M16.37 12.6c-.02-2.3 1.88-3.4 1.96-3.46-1.07-1.56-2.73-1.78-3.32-1.8-1.41-.14-2.76.83-3.48.83-.72 0-1.82-.81-3-.79-1.54.02-2.96.9-3.76 2.28-1.6 2.78-.41 6.89 1.15 9.15.76 1.1 1.67 2.34 2.86 2.3 1.15-.05 1.58-.74 2.97-.74 1.39 0 1.78.74 2.99.72 1.24-.02 2.02-1.12 2.77-2.23.87-1.28 1.23-2.52 1.25-2.58-.03-.01-2.39-.92-2.39-3.68zM14.1 5.86c.63-.77 1.06-1.83.94-2.89-.91.04-2.02.61-2.67 1.37-.58.67-1.1 1.76-.96 2.8 1.02.08 2.06-.52 2.69-1.28z"/></svg>
+        <div><div class="t">iPhone &amp; iPad</div><div class="s">Use Safari</div></div>
+      </div>
+      <ol>
+        <li>Open <span class="k">Safari</span> and go to <b>remodel.masonpacificconstruction.com</b></li>
+        <li>Tap the <span class="k">Share</span> button (the square with an arrow pointing up). On newer iPhones, tap <span class="k">•••</span> next to the address bar first, then <span class="k">Share</span>.</li>
+        <li>Scroll down and tap <span class="k">Add to Home Screen</span></li>
+        <li>Leave <span class="k">Open as Web App</span> turned on if you see it, then tap <span class="k">Add</span></li>
+        <li>Open the app from the new <b>MP</b> icon on your home screen and sign in.</li>
+      </ol>
+      <div class="note"><b>Tip:</b> If the link opened inside Gmail or another app, open it in Safari first. On iPhone, alerts only work once the app is on your home screen.</div>
+    </section>
+
+    <section class="card and">
+      <div class="ch">
+        <svg viewBox="0 0 24 24"><path d="M17.6 9.48l1.84-3.18a.38.38 0 0 0-.66-.38l-1.87 3.23A11.4 11.4 0 0 0 12 8.08c-1.75 0-3.4.39-4.91 1.07L5.22 5.92a.38.38 0 0 0-.66.38L6.4 9.48C3.24 11.2 1.08 14.4.75 18h22.5c-.33-3.6-2.49-6.8-5.65-8.52zM7 15.25a1.25 1.25 0 1 1 0-2.5 1.25 1.25 0 0 1 0 2.5zm10 0a1.25 1.25 0 1 1 0-2.5 1.25 1.25 0 0 1 0 2.5z"/></svg>
+        <div><div class="t">Android</div><div class="s">Use Google Chrome</div></div>
+      </div>
+      <ol>
+        <li>Open <span class="k">Chrome</span> and go to <b>remodel.masonpacificconstruction.com</b></li>
+        <li>Tap the menu <span class="k">⋮</span> (three dots) in the top-right corner.</li>
+        <li>Tap <span class="k">Add to Home screen</span> or <span class="k">Install app</span></li>
+        <li>Tap <span class="k">Install</span> or <span class="k">Add</span> to confirm. If asked, tap <span class="k">Add</span> again to place the icon.</li>
+        <li>Open the app from the new <b>MP</b> icon on your home screen and sign in.</li>
+      </ol>
+      <div class="note"><b>Samsung Internet:</b> tap the menu <span class="k">≡</span> at the bottom, then <span class="k">Add page to</span> → <span class="k">Home screen</span>. When the app asks, tap <b>Allow</b> to get alerts.</div>
+    </section>
+  </div>
+
+  <div class="signin">
+    <div class="box"><h3>Signing in (no password needed)</h3>Tap <b>Sign in</b>, enter the email address your invite was sent to, then type the 6-digit code we email you.</div>
+    <div class="box"><h3>Need help?</h3>Call or text your project lead, or call us at <b style="white-space:nowrap">760-505-7766</b>. We're happy to walk you through it.</div>
+  </div>
+</main>
+
+<footer><span>Mason Pacific Construction, LLC · CSLB Lic. #1165129</span><span>masonpacificconstruction.com · 760-505-7766</span></footer>
+<div class="bbar"></div>
+</body></html>

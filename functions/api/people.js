@@ -9,7 +9,7 @@
 //   {action:"company_remove", email}
 // Nothing is deleted: removing sets status "removed", which cuts access at once. Their messages and approvals stay.
 // The owner row can't be changed here, and nobody can be made owner here.
-import { json, bearer, caller, db, sendEmail, emailHtml, isUuid, configured, rpcAsUser } from "../../lib/server.js";
+import { json, bearer, caller, db, sendEmail, emailHtml, isUuid, configured, rpcAsUser, homeScreenGuide } from "../../lib/server.js";
 
 const ROLES = ["admin", "lead", "decision", "sub", "viewer"];
 const okEmail = (e) => /^[^@\s<>"(),;:]+@[^@\s<>"(),;:]+\.[a-z]{2,}$/i.test(e || "");
@@ -33,17 +33,17 @@ async function sendInvite(env, project, m, inviterName, appUrl) {
     `Hola ${first},`,
     `${inviterName} te agregó a la app de la ${project.name === "Jamison Remodel" ? "Remodelación Jamison" : project.name} como ${ROLE_LABEL["es-MX-SON"][m.role] || m.role}. ${subLines || "Aquí verás la agenda, el chat con la familia y los cambios y pagos."}`,
     `1. Toca Iniciar sesión. 2. Escribe este correo (${m.email}). 3. Escribe el código de 6 dígitos que te mandamos. No necesitas contraseña.`,
-    `Agrégala a tu pantalla de inicio para recibir avisos. En iPhone: abre el enlace en Safari, toca Compartir y luego Agregar a inicio. En Android: ábrelo en Chrome, toca el menú y luego Instalar app.`,
+    `Agrégala a tu pantalla de inicio para recibir avisos. En iPhone: abre el enlace en Safari, toca Compartir y luego Agregar a inicio. En Android: ábrelo en Chrome, toca el menú y luego Instalar app. La guía de una página que va adjunta muestra cada paso.`,
     `Esta invitación vence en 7 días.`,
   ] : [
     `Hi ${first},`,
     `${inviterName} added you to the ${project.name} app as ${ROLE_LABEL.en[m.role] || m.role}. ${subLines || "It's where you'll see the schedule, confirm when the crew can come in, chat with the team, and approve changes and payments."}`,
     `1. Tap Sign in. 2. Enter this email address (${m.email}). 3. Type the 6-digit code we email you. No password needed.`,
-    `Add it to your home screen to get alerts. On iPhone, open the link in Safari, tap Share, then Add to Home Screen. On Android, open it in Chrome, tap the menu, then Install app.`,
+    `Add it to your home screen to get alerts. On iPhone, open the link in Safari, tap Share, then Add to Home Screen. On Android, open it in Chrome, tap the menu, then Install app. The attached one-page guide shows each step.`,
     `This invite expires in 7 days.`,
   ];
   const subject = es ? `Te invitaron a la app de la ${project.name === "Jamison Remodel" ? "Remodelación Jamison" : project.name}` : `You're invited to the ${project.name} app`;
-  return sendEmail(env, { to: m.email, subject, text: lines.join("\n\n") + `\n\n${appUrl}`, html: emailHtml(lines, { url: appUrl, label: es ? "Iniciar sesión" : "Sign in" }) });
+  return sendEmail(env, { to: m.email, subject, text: lines.join("\n\n") + `\n\n${appUrl}`, html: emailHtml(lines, { url: appUrl, label: es ? "Iniciar sesión" : "Sign in" }), attachments: await homeScreenGuide(env, es ? "es" : "en") });
 }
 
 // Company people: owners (all jobs, all money) and the office team (Mason Pacific jobs, no money). The database
@@ -72,9 +72,9 @@ async function companyPeople(request, env, body) {
   const what = role === "owner"
     ? (es ? "como dueño: verás todas las obras, el dinero, los totales de la empresa y los respaldos." : "as an owner: you'll see every job, the money, company totals and backups.")
     : (es ? "al equipo de oficina: verás la agenda y el trabajo de todas las obras de Mason Pacific. El dinero y los totales son solo para los dueños." : "to the office team: you'll see the schedule and daily work on every Mason Pacific job. Money and company totals stay with the owners.");
-  const lines = es ? [`Hola ${first},`, `${inviter} te agregó a la app de Mason Pacific Remodeling ${what}`, `1. Toca Iniciar sesión. 2. Escribe este correo (${email}). 3. Escribe el código de 6 dígitos que te mandamos. No necesitas contraseña.`, `Agrégala a tu pantalla de inicio: en iPhone ábrela en Safari, toca Compartir y luego Agregar a inicio.`]
-    : [`Hi ${first},`, `${inviter} added you to the Mason Pacific Remodeling app ${what}`, `1. Tap Sign in. 2. Enter this email address (${email}). 3. Type the 6-digit code we email you. No password needed.`, `Add it to your home screen: on iPhone, open the link in Safari, tap Share, then Add to Home Screen.`];
-  const sent = await sendEmail(env, { to: email, subject: es ? "Te invitaron a la app de Mason Pacific Remodeling" : "You're invited to the Mason Pacific Remodeling app", text: lines.join("\n\n") + `\n\n${appUrl}`, html: emailHtml(lines, { url: appUrl, label: es ? "Iniciar sesión" : "Sign in" }) });
+  const lines = es ? [`Hola ${first},`, `${inviter} te agregó a la app de Mason Pacific Remodeling ${what}`, `1. Toca Iniciar sesión. 2. Escribe este correo (${email}). 3. Escribe el código de 6 dígitos que te mandamos. No necesitas contraseña.`, `Agrégala a tu pantalla de inicio: en iPhone ábrela en Safari, toca Compartir y luego Agregar a inicio. La guía adjunta muestra cada paso para iPhone y Android.`]
+    : [`Hi ${first},`, `${inviter} added you to the Mason Pacific Remodeling app ${what}`, `1. Tap Sign in. 2. Enter this email address (${email}). 3. Type the 6-digit code we email you. No password needed.`, `Add it to your home screen: on iPhone, open the link in Safari, tap Share, then Add to Home Screen. The attached guide shows each step for iPhone and Android.`];
+  const sent = await sendEmail(env, { to: email, subject: es ? "Te invitaron a la app de Mason Pacific Remodeling" : "You're invited to the Mason Pacific Remodeling app", text: lines.join("\n\n") + `\n\n${appUrl}`, html: emailHtml(lines, { url: appUrl, label: es ? "Iniciar sesión" : "Sign in" }), attachments: await homeScreenGuide(env, es ? "es" : "en") });
   return json({ ok: true, account, emailed: sent.ok, message: sent.ok ? undefined : "Saved, but the invite email didn't send: " + sent.error });
 }
 
