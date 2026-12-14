@@ -119,7 +119,15 @@ html[data-look="mp"] .msg .meta{font-size:12px}
 html[data-look="mp"] .react.mine{border-color:var(--ink);background:#EEF1F4}
 html[data-look="mp"] .react.mine span{color:var(--ink)}
 html[data-look="mp"] .compose{border-top:1px solid var(--line);max-width:640px}
-html[data-look="mp"] .compose input{border:1.5px solid #B9C3CD;background:#fff}
+html[data-look="mp"] .compose input,html[data-look="mp"] .compose textarea{border:1.5px solid #B9C3CD;background:#fff}
+html[data-look="mp"] .compose{align-items:flex-end}
+html[data-look="mp"] .compose textarea{flex:1;min-width:0;min-height:44px;max-height:132px;border-radius:22px;padding:11px 14px;font:inherit;font-size:16px;line-height:1.35;resize:none;overflow-y:auto;color:var(--ink)}
+html[data-look="mp"] .compose textarea:focus{outline:none;border-color:var(--ink);box-shadow:0 0 0 3px rgba(201,162,75,.35)}
+html[data-look="mp"] .compose .sendmain{background:var(--ink);color:#fff;border-radius:999px;width:44px;height:44px;flex:none}
+html[data-look="mp"] .compose .sendmain[hidden]{display:none}
+html[data-look="mp"] .compose .askbtn{color:var(--warn);font-weight:700;font-size:18px;border:1.5px solid transparent;border-radius:999px;width:44px;height:44px;flex:none}
+html[data-look="mp"] .compose .askbtn.on{background:var(--warnbg);border-color:var(--warn)}
+html[data-look="mp"] .msgs .empty{line-height:1.5;color:var(--ink2)}
 
 /* ---- tiles ---- */
 html[data-look="mp"] .tile{border-color:var(--line);border-radius:14px;font-size:13px;min-height:80px}

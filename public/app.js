@@ -1082,7 +1082,7 @@
         ${m.needs_answer_from === S.email && !m.answered_at ? ` · <a href="#" data-act="answered" data-id="${m.id}">${t("mark_answered")}</a>` : ""}${me && m.kind === "text" ? ` · <a href="#" data-act="edit-msg" data-id="${m.id}">${L() === "en" ? "Edit" : "Editar"}</a>` : ""}${isTeam() && m.kind !== "approval" && !(m.meta || {}).agreement_id ? (agrReady() ? ` · <a href="#" data-act="to-agree" data-id="${m.id}">${L() === "en" ? "Save as agreement" : "Guardar acuerdo"}</a>` : ` · <a href="#" data-act="to-change" data-id="${m.id}">${L() === "en" ? "Make a change" : "Hacer cambio"}</a>`) : ""}</div></div>`;
     }).join("");
     const pending = pend.map((o) => `<div class="msg me pending"><div>${esc(o.body || (o.files && o.files.length ? "📷" : ""))}</div><div class="meta">${navigator.onLine ? (o.error ? `<a href="#" data-act="retry">${t("not_sent")}</a>` : t("sending")) : (o.files && o.files.length ? `${o.files.length} ${t("photo").toLowerCase()} · ${t("waiting_signal")}` : t("waiting_signal"))}</div></div>`).join("");
-    return chips + `<div class="msgs" id="msgs" style="padding-bottom:80px">${items || pending ? items + pending : `<div class="empty">${L() === "en" ? "No messages yet." : "Todavía no hay mensajes."}</div>`}</div>`;
+    return chips + `<div class="msgs" id="msgs" style="padding-bottom:80px">${items || pending ? items + pending : `<div class="empty">${chatEmpty()}</div>`}</div>`;
   }
   function changeImpact(cv) {
     const price = cv.price_cents == null ? (L() === "en" ? "Price pending" : "Precio pendiente") : "+" + fMoney(cv.price_cents);
@@ -1155,13 +1155,19 @@
     box.querySelectorAll("[data-act]").forEach((b) => (b.onclick = (e) => { e.preventDefault(); act(b.dataset.act, b); }));
   }
 
+  // An empty chat says who will read it, so it's clear where a message goes.
+  function chatEmpty() {
+    const en = L() === "en", people = (S.D.members || []).filter((m) => m.email !== S.email && m.status !== "removed" && m.role !== "sub");
+    const names = people.map((m) => `${esc(m.name || first(m.email))}${m.status === "invited" ? (en ? " (invited, not signed in yet)" : " (invitado)") : ""}`);
+    return `<b>${en ? "No messages yet." : "Todavía no hay mensajes."}</b><br>${names.length ? (en ? "Messages here go to: " : "Los mensajes aquí llegan a: ") + names.join(", ") + "." : (en ? "Nobody else is on this job yet. Add people in the gear > People." : "Nadie más está en esta obra todavía.")}<br>${en ? "Type below and tap the arrow to send, or tap the microphone to talk. Tap ? to ask someone for an answer." : "Escribe abajo y toca la flecha para mandar, o toca el micrófono para hablar. Toca ? para pedirle respuesta a alguien."}`;
+  }
   function composeBar() {
     const draft = LS.get("ra-draft-" + S.chatThread, "");
     return `<div class="compose"><button class="iconbtn" data-act="attach" aria-label="${esc(t("photo"))}" style="color:var(--primary)">${ic("cam", 22, 2)}</button>
-      <label class="sr" for="msg">${esc(t("message_team"))}</label><input id="msg" placeholder="${esc(t("message_team"))}" value="${esc(draft)}" autocomplete="off">
-      <button class="iconbtn" data-act="ask" aria-label="${esc(t("needs_answer"))}" style="color:var(--warn);font-weight:700">?</button>
-      <button class="iconbtn" data-act="mic" aria-label="${esc(t("voice"))}" style="background:var(--primary);color:#fff;border-radius:999px">${ic("mic", 20, 2)}</button>
-      <button class="iconbtn" data-act="send" aria-label="${esc(t("send"))}" style="color:var(--primary)">${ic("send", 22, 2)}</button>
+      <label class="sr" for="msg">${esc(t("message_team"))}</label><textarea id="msg" rows="1" placeholder="${esc(t("message_team"))}" autocomplete="off" enterkeyhint="send">${esc(draft)}</textarea>
+      <button class="iconbtn askbtn${S.askFrom ? " on" : ""}" data-act="ask" aria-label="${esc(t("needs_answer"))}" aria-pressed="${!!S.askFrom}">?</button>
+      <button class="iconbtn sendmain" data-act="mic" id="cMic" aria-label="${esc(t("voice"))}" ${draft.trim() ? "hidden" : ""}>${ic("mic", 20, 2)}</button>
+      <button class="iconbtn sendmain" data-act="send" id="cSend" aria-label="${esc(t("send"))}" ${draft.trim() ? "" : "hidden"}>${ic("send", 20, 2)}</button>
       <input type="file" id="pick" accept="image/*,video/*" multiple hidden></div>`;
   }
   function afterChatRender() {
@@ -1169,7 +1175,9 @@
     if (key !== S.chatKey) window.scrollTo(0, document.body.scrollHeight);
     S.chatKey = key;
     const inp = document.getElementById("msg");
-    if (inp) inp.oninput = () => LS.set("ra-draft-" + S.chatThread, inp.value);
+    // The round button is Send when there's text, the microphone when there isn't. The box grows to 5 lines.
+    const fit = () => { if (!inp) return; inp.style.height = "auto"; inp.style.height = Math.min(inp.scrollHeight, 132) + "px"; const has = !!inp.value.trim(); const mic = document.getElementById("cMic"), snd = document.getElementById("cSend"); if (mic) mic.hidden = has; if (snd) snd.hidden = !has; };
+    if (inp) { inp.oninput = () => { LS.set("ra-draft-" + S.chatThread, inp.value); fit(); }; fit(); }
     const readSet = new Set(S.D.reads.filter((r) => r.email === S.email).map((r) => r.message_id));
     const ids = S.D.messages.filter((m) => m.author_email !== S.email && !readSet.has(m.id) && (S.chatThread === "all" || m.thread_id === S.chatThread)).map((m) => m.id);
     if (ids.length && navigator.onLine) sb.rpc("mark_read", { p_ids: ids }).then(() => { ids.forEach((id) => S.D.reads.push({ message_id: id, email: S.email })); });
@@ -3199,7 +3207,7 @@
     $app.querySelectorAll("[data-go]").forEach((b) => (b.onclick = (e) => { e.preventDefault(); go(b.dataset.go); }));
     $app.querySelectorAll("[data-sched]").forEach((b) => (b.onclick = (e) => { e.preventDefault(); S.schedView = b.dataset.sched; LS.set("ra-sched-view", S.schedView); go("schedule"); }));
     $app.querySelectorAll("[data-act]").forEach((b) => (b.onclick = (e) => { e.preventDefault(); act(b.dataset.act, b); }));
-    const inp = document.getElementById("msg"); if (inp) inp.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); sendText(); } };
+    const inp = document.getElementById("msg"); if (inp) inp.onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendText(); } }; // the keyboard's Send key sends; Shift+Enter makes a new line
     const pick = document.getElementById("pick"); if (pick) pick.onchange = () => { const f = [...pick.files]; pick.value = ""; if (f.length) pickAndSend(f.slice(0, 10)); };
   }
   async function act(a, el) {
@@ -3395,7 +3403,7 @@
       case "ask": {
         const people = S.D.members.filter((m) => m.email !== S.email && m.status !== "removed");
         openModal(t("needs_answer"), `<div class="list">${people.map((p) => `<button class="item" data-who="${esc(p.email)}"><div class="grow"><span class="ttl">${esc(p.name || p.email)}</span><span class="small">${esc(t(p.role))}</span></div></button>`).join("")}</div>`, (m) => {
-          m.querySelectorAll("[data-who]").forEach((b) => (b.onclick = () => { S.askFrom = b.dataset.who; closeModal(true); toast(t("needs_answer") + ": " + first(S.askFrom)); const i = document.getElementById("msg"); if (i) i.focus(); }));
+          m.querySelectorAll("[data-who]").forEach((b) => (b.onclick = () => { S.askFrom = b.dataset.who; closeModal(true); toast(t("needs_answer") + ": " + first(S.askFrom)); const ab = document.querySelector(".askbtn"); if (ab) { ab.classList.add("on"); ab.setAttribute("aria-pressed", "true"); } const i = document.getElementById("msg"); if (i) i.focus(); }));
         });
         break;
       }
