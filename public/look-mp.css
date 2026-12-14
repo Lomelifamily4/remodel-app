@@ -132,6 +132,8 @@ html[data-look="mp"] .otile.primary span{color:#C7D2DD}
 html[data-look="mp"] #toast{background:var(--ink);border-radius:12px}
 html[data-look="mp"] .login{background:var(--ink)}
 html[data-look="mp"] .login input{background:#13294A;border-color:#2B4366}
+html[data-look="mp"] .login .btn.primary{background:#C9A24B;color:#0B1F3A;border-color:#C9A24B}
+html[data-look="mp"] .login .btn.outline-light{color:#fff;border-color:#5B7194}
 html[data-look="mp"] .viewer{background:#07152A}
 html[data-look="mp"] .viewer .vx{color:var(--ink)}
 

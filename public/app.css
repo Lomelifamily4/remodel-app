@@ -23,6 +23,10 @@ header.top.brand{padding-top:calc(8px + env(safe-area-inset-top));padding-bottom
 header.top .logo{display:block;height:auto;width:100%;max-width:300px;max-height:64px;object-fit:contain;object-position:left center}
 .login .logo-card{background:#fff;border-radius:18px;padding:16px 18px;margin-bottom:8px}
 .login .logo-card img{display:block;width:100%;height:auto}
+.login .logo-card.mp{text-align:center;padding:18px 18px 14px}
+.login .logo-card.mp img{width:132px;margin:0 auto}
+.login .logo-card.mp .wm{margin-top:10px;font-weight:800;font-size:17px;letter-spacing:.4px;color:#111418}
+.login .logo-card.mp .wm span{color:#FF5A00}
 header.top .sub{font-size:12px;color:var(--ink2)}
 main{flex:1;padding:14px 16px calc(96px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:12px}
 nav.tabs{position:fixed;left:0;right:0;bottom:0;z-index:6;display:grid;grid-auto-flow:column;grid-auto-columns:1fr;background:#fff;border-top:1px solid #E6E1D6;padding:6px 4px calc(10px + env(safe-area-inset-bottom));max-width:560px;margin:0 auto}

@@ -42,6 +42,6 @@ enabled = true
 [vars]
 SUPABASE_URL = "https://gnbafeeiscuryixdzdub.supabase.co"
 SUPABASE_ANON_KEY = "sb_publishable_CFaEfry-IBXaAOlR9q_Iag_vYdH0Zz8"
-MAIL_FROM = "Jamison Remodel <remodel@masonpacificconstruction.com>"
+MAIL_FROM = "Mason Pacific Remodeling <remodel@masonpacificconstruction.com>"
 APP_URL = "https://remodel-app.marc-lomeli.workers.dev"   # switch to https://remodel.masonpacificconstruction.com once that domain is connected
 ALERT_TO = "marc@masonpacificconstruction.com"

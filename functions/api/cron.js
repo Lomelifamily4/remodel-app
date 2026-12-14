@@ -84,7 +84,7 @@ export async function laborReminder(env, day) {
   for (const pid of projects) {
     const leads = await db(env, "GET", `members?project_id=eq.${pid}&role=eq.lead&status=eq.active&select=email,name`);
     const titles = [...new Set(missing.map((a) => a.title))];
-    for (const m of leads || []) await sendEmail(env, { to: m.email, subject: "Faltan las horas de hoy", text: `Hola ${String(m.name || "").split(" ")[0]},\n\nFaltan las horas del equipo de hoy para: ${titles.join(", ")}.\n\nAbre la app y toca "Terminamos hoy" en la visita, o Archivos → Dinero de la obra → Pendientes. Toma 30 segundos.\n\nJamison Remodel app` });
+    for (const m of leads || []) await sendEmail(env, { to: m.email, subject: "Faltan las horas de hoy", text: `Hola ${String(m.name || "").split(" ")[0]},\n\nFaltan las horas del equipo de hoy para: ${titles.join(", ")}.\n\nAbre la app y toca "Terminamos hoy" en la visita, o Archivos → Dinero de la obra → Pendientes. Toma 30 segundos.\n\nApp de Mason Pacific Remodeling` });
   }
   await env.FILES.put(marker, JSON.stringify({ at: new Date().toISOString(), missing: missing.map((a) => a.id) }));
   return "sent";

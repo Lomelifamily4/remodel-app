@@ -181,7 +181,7 @@
       setTimeout(() => document.getElementById("code").focus(), 50);
       return;
     }
-    $app.innerHTML = `<div class="login"><div class="box"><div class="logo-card"><img src="/brand/logo.png" alt="Jamison Remodel App" width="1100" height="281"></div><h1>${L() === "en" ? "Sign in" : "Entrar"}</h1>
+    $app.innerHTML = `<div class="login"><div class="box"><div class="logo-card mp"><img src="/brand/mp-logo-pdf.png" alt="Mason Pacific Remodeling" width="600" height="405"><div class="wm">MASON PACIFIC <span>REMODELING</span></div></div><h1>${L() === "en" ? "Sign in" : "Entrar"}</h1>
       <p>${L() === "en" ? "Enter the email your invite was sent to. We'll email you a 6-digit code. No password." : "Escribe el correo donde te llegó la invitación. Te mandamos un código de 6 dígitos."}</p>
       <label class="sr" for="em">Email</label><input id="em" type="email" autocomplete="email" placeholder="you@email.com" value="${esc(email)}">
       <button class="btn primary" id="send">${L() === "en" ? "Email me a code" : "Mándame el código"}</button>
@@ -3076,7 +3076,7 @@
     await queueMessage({ thread_id: th.id, kind: "quick", body: QUICK[key].en(meta), meta });
     notify("crew_" + key, visitId, { eta });
     const phones = S.D.members.filter((m) => m.role === "decision" && m.phone).map((m) => m.phone.replace(/[^\d+]/g, ""));
-    const text = QUICK[key].en(meta) + " (Jamison Remodel app)";
+    const text = QUICK[key].en(meta) + " (Mason Pacific Remodeling app)";
     const vv = S.D.visits.find((x) => x.id === visitId); const va = vv && S.D.activities.find((x) => x.id === vv.activity_id);
     if (key === "done" && moneyReady() && !(va && (va.sub_emails || []).length)) { loadAll(); modalLaborDay(visitId, phones.length ? () => openModal(t("text_family"), `<div class="card"><span>${esc(text)}</span></div><a class="btn primary" style="text-decoration:none" href="sms:${phones.join(",")}${/iPhone|iPad/.test(navigator.userAgent) ? "&" : "?"}body=${encodeURIComponent(text)}">${t("text_family")}</a>`) : null); return; }
     if (phones.length) {
