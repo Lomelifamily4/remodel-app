@@ -52,7 +52,7 @@ with sync_playwright() as p:
     pg.click("#modal [data-inc=el4]"); pg.click("#eLs"); pg.wait_for_timeout(500)
     assert pg.evaluate("window.__CALLS.some(c => c[0]==='estimate_usage' && c[1]==='insert')")
     pg.click("[data-act=est-bill]"); pg.wait_for_timeout(300); tb = pg.inner_text("#modal")
-    assert "Request" in tb and "$2,100" in tb, "bill should be 1 day + 2 loads = $2,100: " + tb
+    assert "Request" in tb and "$2,250" in tb and "Portable restroom" in tb, "bill should be 1 day + 2 loads + flat restroom = $2,250: " + tb
     shot(pg, "owner-bill", False)
     pg.click("#ebS"); pg.wait_for_timeout(600)
     assert calls(pg, "request_payment"), "payment request not sent"

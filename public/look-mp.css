@@ -266,3 +266,9 @@ html[data-look="mp"] .skel .sk.short{width:60%}
 html[data-look="mp"] .stepper{display:flex;align-items:center;gap:6px;flex:none}
 html[data-look="mp"] .stepper .btn{min-width:44px;padding:0;font-size:20px}
 html[data-look="mp"] b.num,html[data-look="mp"] .num{font-variant-numeric:tabular-nums;white-space:nowrap}
+html[data-look="mp"] .overnote{background:var(--warnbg);border:1px solid #E7C98F;border-radius:12px;padding:10px 12px;font-size:13.5px;line-height:1.45;color:#4a3300}
+html[data-look="mp"] .overnote[hidden]{display:none}
+html[data-look="mp"] .eva{display:flex;flex-direction:column;gap:6px;padding:10px 0;border-top:1px solid var(--line2)}
+html[data-look="mp"] .card .eva:first-of-type{border-top:0}
+html[data-look="mp"] .evagrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;font-size:12.5px;color:var(--ink2)}
+html[data-look="mp"] .evagrid b{display:block;color:var(--ink);font-size:15px;font-variant-numeric:tabular-nums}

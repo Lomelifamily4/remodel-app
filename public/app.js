@@ -298,7 +298,7 @@
     });
     if (["owner", "admin"].includes(role) || leadFullFlag) optional.crewRates = q("crew_rates");
     // Estimate: lines with prices only where the database allows (team with full money, or the family once sent); a no-money lead gets scope only.
-    if (role !== "sub") Object.assign(optional, { estimate: q("estimates", "*", (x) => x.maybeSingle()), estUsage: q("estimate_usage", "*", (x) => x.order("day")) });
+    if (role !== "sub") Object.assign(optional, { estimate: q("estimates", "*", (x) => x.maybeSingle()), estUsage: q("estimate_usage", "*", (x) => x.order("day")), estNotices: q("estimate_notices", "*", (x) => x.order("created_at")) });
     if (seesMoney || role === "owner" || leadFullFlag) optional.estLines = q("estimate_lines", "*", (x) => x.is("archived_at", null).order("n"));
     else if (role === "lead" || role === "admin") optional.estScope = sb.rpc("estimate_scope", { p: P }); // office team and no-money leads: scope, no prices
     if ((["owner", "admin"].includes(role) && seesMoney) || leadFullFlag) optional.estCosts = q("estimate_line_costs");
@@ -3223,6 +3223,10 @@
       case "est-notes": modalEstNotes(); break;
       case "est-log": modalEstLog(); break;
       case "est-bill": modalEstBill(); break;
+      case "est-link": modalEstLinkCosts(); break;
+      case "est-ack": await estAck(id); break;
+      case "est-ask": { const l = estLinesAll().find((x) => x.id === id); const th = (S.D.threads || []).find((x) => x.kind === "general");
+        if (th) { S.chatThread = th.id; LS.set("ra-draft-" + th.id, (L() === "en" ? "Question about " : "Pregunta sobre ") + (l ? l.title : "") + ": "); go("chat/" + th.id); } else go("chat"); break; }
       case "est-sched": modalEstSched(); break;
       case "est-want": { const r = await sb.rpc("request_addon", { p_line: id }); if (r.error || !["ok", "already"].includes(r.data)) { toast(t("not_saved")); break; }
         const l = (S.D.estLines || []).find((x) => x.id === id), th = (S.D.threads || []).find((x) => x.kind === "general");
@@ -3245,6 +3249,7 @@
           <div class="grid2"><label class="f">${t("date")}<input class="in" type="date" id="cD" value="${today()}"></label><label class="f">${t("trade")}<select class="in" id="cTr">${TRADES.map((x) => `<option value="${x}">${esc(workLabel(x))}</option>`).join("")}</select></label></div>
           <label class="f">${t("room")}<select class="in" id="cR"><option value="">—</option>${S.D.rooms.map((r) => `<option value="${r.id}">${esc(r.name)}</option>`).join("")}</select></label>
           <label class="f">${en ? "Change order (optional)" : "Cambio (opcional)"}<select class="in" id="cC"><option value="">—</option>${S.D.changes.map((c) => `<option value="${c.id}">#${c.number} ${esc(c.title)}</option>`).join("")}</select></label>
+          ${estReady() && estBase().length ? `<label class="f">${en ? "Which estimate line is this for?" : "¿Para qué línea del presupuesto?"}<select class="in" id="cEL"><option value="">${en ? "Not on the estimate (overhead)" : "No está en el presupuesto"}</option>${estBase().map((l) => `<option value="${l.id}">${esc(l.title)}</option>`).join("")}</select><span class="small" id="cELs"></span></label>` : ""}
           ${moneyReady() ? `<label class="f">${en ? "For which work" : "Para qué trabajo"}<select class="in" id="cW">${workOptions(el.dataset.work || "")}</select></label>
           <div class="grid2"><label class="f">${en ? "Kind" : "Tipo"}<select class="in" id="cK"><option value="materials">${catName("materials")}</option><option value="other">${catName("other")}</option></select></label><label class="check" style="border:0">${en ? "This is a return (money back)" : "Es devolución (reembolso)"}<input type="checkbox" id="cRet"></label></div>
           <div id="cMats"></div>` : ""}
@@ -3292,6 +3297,10 @@
           const ct = m.querySelector("#cT"); if (ct) ct.addEventListener("change", showLines);
           showLines();
           const msg = (h, warn) => { const d = m.querySelector("#cMsg"); d.innerHTML = h; d.style.color = warn ? "var(--warn)" : ""; d.style.fontWeight = warn ? "600" : ""; };
+          // Suggest the estimate line from the store name (landfill -> haul-off, restroom rental -> restroom, stores -> at cost). Never overrides a pick.
+          const cel = m.querySelector("#cEL"); let celPicked = false;
+          const suggestEL = () => { if (!cel || celPicked) return; const sg = suggestLine(val(m, "cV")); cel.value = sg ? sg.id : ""; const h = m.querySelector("#cELs"); if (h) h.textContent = sg ? (en ? "Suggested from the store name" : "Sugerido por la tienda") : ""; };
+          if (cel) { cel.onchange = () => { celPicked = true; const h = m.querySelector("#cELs"); if (h) h.textContent = ""; }; const cv = m.querySelector("#cV"); if (cv) cv.addEventListener("input", suggestEL); }
           m.querySelector("#cF").onchange = () => {
             const f = m.querySelector("#cF").files[0]; if (!f) return;
             modalDirty = true; att = null;
@@ -3304,7 +3313,7 @@
               try {
                 const r = await api("receipt", { project_id: S.project.id, attachment_id: att.id });
                 const set = (id, v) => { const el = m.querySelector("#" + id); if (el && v != null && v !== "") el.value = v; };
-                set("cV", r.vendor); set("cT", r.total != null ? r.total.toFixed(2) : null); set("cD", r.date); set("cTr", r.trade);
+                set("cV", r.vendor); setTimeout(suggestEL, 0); set("cT", r.total != null ? r.total.toFixed(2) : null); set("cD", r.date); set("cTr", r.trade);
                 if (linesReady()) {
                   tax = r.tax != null ? Math.round(r.tax * 100) : null;
                   rows = (r.items || []).filter((i) => i.amount != null).map((i) => ({ name: `${i.qty && i.qty !== 1 ? i.qty + "× " : ""}${i.name}`, qty: i.qty, amount: Math.round(i.amount * 100), trade: "", work: "", material: (matchMat(i.name) || {}).id || "" }));
@@ -3322,7 +3331,7 @@
           m.querySelector("#save").onclick = (e) => saving(e.target, async () => {
             if (reading) await reading;
             if (!(toCents(val(m, "cT")) > 0)) throw new Error(en ? "Enter the total." : "Escribe el total.");
-            const r = await sb.from("costs").insert({ project_id: S.project.id, vendor: val(m, "cV") || null, total_cents: toCents(val(m, "cT")), spent_on: val(m, "cD") || null, trade: val(m, "cTr"), room_id: val(m, "cR") || null, change_id: val(m, "cC") || null, attachment_id: att ? att.id : null, note: val(m, "cN") || null,
+            const r = await sb.from("costs").insert({ project_id: S.project.id, vendor: val(m, "cV") || null, total_cents: toCents(val(m, "cT")), spent_on: val(m, "cD") || null, trade: val(m, "cTr"), room_id: val(m, "cR") || null, change_id: val(m, "cC") || null, attachment_id: att ? att.id : null, note: val(m, "cN") || null, ...(val(m, "cEL") ? { estimate_line_id: val(m, "cEL") } : {}),
               ...(moneyReady() ? { activity_id: val(m, "cW") || null, category: val(m, "cK") || "materials", is_return: !!(m.querySelector("#cRet") || {}).checked } : {}) }).select().single();
             if (r.error) throw r.error;
             if (linesReady()) {
@@ -3507,6 +3516,7 @@
   const estUsageOf = (l) => (S.D.estUsage || []).filter((u) => u.line_id === l.id && !u.archived_at);
   const lineUsed = (l) => (l.used != null && !estSeesPrices() ? Number(l.used) : estUsageOf(l).reduce((s, u) => s + Number(u.qty || 0), 0));
   const qtyTxt = (n, unit) => { const u = EST_UNITS[unit] || EST_UNITS.each, en = L() === "en", v = Math.round(Number(n || 0) * 100) / 100; if (!u[2]) return String(v); return `${v} ${en ? (v === 1 ? u[2] : u[3]) : (v === 1 ? u[4] : u[5])}`; };
+  const ofTxt = (used, est, unit) => `${Math.round(Number(used || 0) * 100) / 100} ${L() === "en" ? "of" : "de"} ${qtyTxt(est, unit)}`; // "3 of 2 loads"
   const unitTxt = (u) => (EST_UNITS[u] || EST_UNITS.each)[L() === "en" ? 0 : 1];
   const priceTxt = (l) => estFree(l.unit) ? unitTxt(l.unit) : l.unit === "lump" ? fMoney(l.unit_price_cents) : l.unit === "each" ? `${fMoney(l.unit_price_cents)} ${unitTxt("each")} × ${qtyTxt(l.est_qty, "each")}` : `${fMoney(l.unit_price_cents)} ${unitTxt(l.unit)} × ${qtyTxt(l.est_qty, l.unit)}`;
   function estTotals() {
@@ -3524,6 +3534,39 @@
     return l.requested_at ? "requested" : "offered";
   }
   const unbilled = () => (S.D.estUsage || []).filter((u) => !u.archived_at && !u.billed_schedule_id).map((u) => ({ u, l: (S.D.estLines || []).find((x) => x.id === u.line_id) })).filter((x) => x.l && estCounts(x.l.unit));
+  // ---- Estimate vs actual
+  // Your real cost per line: receipts tagged to the line, plus crew-day cost on the line's scheduled work (per-day lines only).
+  const lineReceipts = (l) => (S.D.costs || []).filter((c) => !c.archived_at && c.estimate_line_id === l.id);
+  function lineCost(l) {
+    let c = lineReceipts(l).reduce((s2, x) => s2 + costAmt(x), 0);
+    if (l.unit === "day" && l.activity_id) { const firstDay = estBase().find((x) => x.unit === "day" && x.activity_id === l.activity_id); if (firstDay && firstDay.id === l.id) c += (S.D.crewLogs || []).filter((g) => g.activity_id === l.activity_id).reduce((s2, g) => s2 + Number(g.cost_cents || 0), 0); }
+    return c;
+  }
+  // What the line has earned so far: used x price (days, loads…); flat once billed; at-cost = its receipts.
+  function lineEarned(l) {
+    if (estCounts(l.unit)) return Math.round(Number(l.unit_price_cents || 0) * lineUsed(l));
+    if (l.unit === "lump") return lineUsed(l) > 0 ? Number(l.unit_price_cents || 0) : 0;
+    if (l.unit === "at_cost") return lineReceipts(l).reduce((s2, x) => s2 + costAmt(x), 0);
+    return 0;
+  }
+  const lineOver = (l) => estCounts(l.unit) && lineUsed(l) > Number(l.est_qty || 0) + 1e-9;
+  const overQty = (l) => Math.round((lineUsed(l) - Number(l.est_qty || 0)) * 100) / 100;
+  const overCents = () => estBase().filter(lineOver).reduce((s2, l) => s2 + Math.round(overQty(l) * Number(l.unit_price_cents || 0)), 0);
+  const flatUnbilled = () => estBase().filter((l) => l.unit === "lump" && !(S.D.estUsage || []).some((u) => u.line_id === l.id && !u.archived_at));
+  const atCostUnbilled = () => (S.D.costs || []).filter((c) => !c.archived_at && !c.billed_schedule_id && c.estimate_line_id && (estBase().find((l) => l.id === c.estimate_line_id) || {}).unit === "at_cost");
+  const looseReceipts = () => (S.D.costs || []).filter((c) => !c.archived_at && !c.estimate_line_id && !c.agreement_id);
+  const usageTime = (u) => { const d = u.logged_at ? new Date(u.logged_at) : null; return `${fDate(u.day)}${d ? " · " + d.toLocaleTimeString(locale(), { hour: "numeric", minute: "2-digit" }) : ""}`; };
+  const openNotices = () => (S.D.estNotices || []).filter((n) => !n.archived_at && !n.acknowledged_at);
+  // Guess the estimate line from the store name: dump/landfill -> the per-load line, restroom rental -> the restroom line, stores -> at cost.
+  function suggestLine(vendor) {
+    const v = String(vendor || "").toLowerCase(), base = estBase();
+    const find = (re, unit) => base.find((l) => (!unit || l.unit === unit) && re.test(l.title.toLowerCase()));
+    if (/landfill|dump|transfer|recycl|waste|disposal|haul/.test(v)) return find(/haul|load|debris|dump/) || base.find((l) => l.unit === "load");
+    if (/restroom|porta|sanitation|toilet|potty|jmb/.test(v)) return find(/restroom|porta|toilet/);
+    if (/rental|sunbelt|united rentals|equipment/.test(v)) return find(/rent|equip/);
+    if (/home depot|lowe|ace|supply|lumber|floor|tile|paint/.test(v)) return base.find((l) => l.unit === "at_cost");
+    return null;
+  }
   const famName = () => { const fam = (S.D.members || []).filter((m) => m.role === "decision" && m.status !== "removed"); return fam.length ? fam.map((m) => first(m.email)).join(L() === "en" ? " and " : " y ") : (L() === "en" ? "the family" : "la familia"); };
 
   // If the family signed but their phone lost signal before the estimate was marked signed, finish it here (safe to repeat).
@@ -3541,12 +3584,14 @@
     const margin = T.hasCost && T.total ? Math.round(((T.total - T.cost) / T.total) * 100) : null;
     const lineRow = (l) => {
       const used = lineUsed(l), c = prices && (S.D.estCosts || []).find((x) => x.line_id === l.id);
-      const usedTxt = estCounts(l.unit) && (used || (l.section === "base" && estStatus() === "accepted")) ? `${qtyTxt(used, l.unit)} ${en ? "of" : "de"} ${qtyTxt(l.est_qty, l.unit)} ${en ? "used" : "usados"}` : "";
+      const usedTxt = estCounts(l.unit) && (used || (l.section === "base" && estStatus() === "accepted")) ? `${ofTxt(used, l.est_qty, l.unit)} ${en ? "used" : "usados"}` : "";
       const st2 = l.section === "addon" ? addonState(l) : null;
+      const overChip = lineOver(l) ? ` <span class="chip c-warn">! ${qtyTxt(overQty(l), l.unit)} ${en ? "over" : "de más"}</span>` : "";
+      const act = prices && seesProfit() && l.section === "base" && (lineCost(l) || lineEarned(l)) ? `<span class="small">${en ? "Actual" : "Real"}: ${en ? "earned" : "ganado"} ${fMoney(lineEarned(l))} · ${en ? "your cost" : "tu costo"} ${fMoney(lineCost(l))}${lineEarned(l) && l.unit !== "at_cost" ? ` · ${en ? "margin" : "margen"} ${Math.round(((lineEarned(l) - lineCost(l)) / lineEarned(l)) * 100)}%` : ""}</span>` : "";
       const chip = st2 === "requested" ? `<span class="chip c-warn">! ${en ? "Requested" : "Lo pidieron"}</span>` : st2 === "sent" ? `<span class="chip c-info">${en ? "Sent to sign" : "Para firmar"}</span>` : st2 === "approved" ? `<span class="chip c-ok">✓ ${en ? "Approved" : "Aprobado"}</span>` : "";
-      return `<button class="item" ${edit && !(locked && l.section === "base") ? `data-act="est-line" data-id="${l.id}"` : `data-act="est-line-view" data-id="${l.id}"`}><div class="grow"><span class="ttl">${esc(l.title)} ${chip}</span>
+      return `<button class="item" ${edit && !(locked && l.section === "base") ? `data-act="est-line" data-id="${l.id}"` : `data-act="est-line-view" data-id="${l.id}"`}><div class="grow"><span class="ttl">${esc(l.title)} ${chip}${overChip}</span>
         <span class="small">${prices ? esc(priceTxt(l)) : esc(estFree(l.unit) ? unitTxt(l.unit) : l.unit === "lump" ? (en ? "Flat price" : "Precio fijo") : qtyTxt(l.est_qty, l.unit))}${usedTxt ? " · " + esc(usedTxt) : ""}${l.activity_id ? " · 📅 " + (en ? "on the schedule" : "en la agenda") : ""}</span>
-        ${c && l.unit !== "at_cost" && l.unit !== "included" ? `<span class="small">${en ? "Your cost" : "Tu costo"} ${fMoney(c.unit_cost_cents)}${l.unit === "lump" ? "" : " " + esc(unitTxt(l.unit))}${lineTotal(l) ? ` · ${en ? "margin" : "margen"} ${Math.round(((lineTotal(l) - (l.unit === "lump" ? Number(c.unit_cost_cents) : Number(c.unit_cost_cents) * Number(l.est_qty))) / lineTotal(l)) * 100)}%` : ""}</span>` : ""}</div>
+        ${c && l.unit !== "at_cost" && l.unit !== "included" ? `<span class="small">${en ? "Your cost" : "Tu costo"} ${fMoney(c.unit_cost_cents)}${l.unit === "lump" ? "" : " " + esc(unitTxt(l.unit))}${lineTotal(l) ? ` · ${en ? "margin" : "margen"} ${Math.round(((lineTotal(l) - (l.unit === "lump" ? Number(c.unit_cost_cents) : Number(c.unit_cost_cents) * Number(l.est_qty))) / lineTotal(l)) * 100)}% ${en ? "estimated" : "estimado"}` : ""}</span>` : ""}${act}</div>
         ${prices && !estFree(l.unit) ? `<b class="num">${fMoney(lineTotal(l))}</b>` : `<span class="small">${esc(estFree(l.unit) ? unitTxt(l.unit) : "")}</span>`}</button>`;
     };
     const base = estBase(), adds = estAddons(), ub = prices ? unbilled() : [];
@@ -3560,8 +3605,10 @@
         ${edit && !locked ? `<div class="row"><label class="btn ghost" style="position:relative">${ic("file", 18, 2)} ${en ? "Read proposal" : "Leer propuesta"}<input type="file" id="estPdf" accept="application/pdf,image/*" style="position:absolute;inset:0;opacity:0"></label><button class="btn ghost" data-act="est-line" data-id="">+ ${en ? "Line" : "Línea"}</button></div>` : ""}
         ${edit && !locked && base.length ? `<button class="btn primary" data-act="est-send">${st === "sent" ? (en ? "Send the updated estimate to sign" : "Mandar presupuesto actualizado") : (en ? `Send to ${famName()} to sign` : `Mandar a ${famName()} para firmar`)}</button>` : ""}
         ${locked ? `<span class="small">${en ? "Signed: base lines are part of the contract. A change to them is a change order." : "Firmado: las líneas base son parte del contrato. Un cambio es una orden de cambio."}</span>` : ""}</section>
-      ${isTeam() && base.some((l) => estCounts(l.unit)) ? `<section class="card"><div class="rowh"><div style="display:flex;flex-direction:column;gap:2px"><b>${en ? "Log the work done" : "Registrar lo trabajado"}</b><span class="small">${en ? "Days worked, loads hauled. The family sees it; you bill from it." : "Días trabajados, viajes. La familia lo ve; con eso cobras."}</span></div><button class="btn primary small" data-act="est-log">${en ? "Log today" : "Registrar hoy"}</button></div>
-        ${prices && ub.length && seesProfit() ? `<div class="rowh"><span>${en ? "Ready to bill" : "Listo para cobrar"}: <b>${fMoney(ubCents)}</b> · ${ub.length} ${en ? (ub.length === 1 ? "entry" : "entries") : "registros"}</span><button class="btn small ghost" data-act="est-bill">${en ? "Bill it" : "Cobrar"}</button></div>` : ""}</section>` : ""}
+      ${isTeam() && base.some((l) => estCounts(l.unit)) ? `<section class="card"><div class="rowh"><div style="display:flex;flex-direction:column;gap:2px"><b>${en ? "Log the work done" : "Registrar lo trabajado"}</b><span class="small">${en ? "Days worked, loads hauled. The family sees it; you bill from it." : "Días trabajados, viajes. La familia lo ve; con eso cobras."}</span></div><button class="btn primary small" data-act="est-log" style="white-space:nowrap">${en ? "Log today" : "Registrar hoy"}</button></div>
+        ${prices && seesProfit() && (ub.length || flatUnbilled().length || atCostUnbilled().length) ? `<div class="rowh"><span>${en ? "Ready to bill" : "Listo para cobrar"}: <b>${fMoney(ubCents + flatUnbilled().reduce((s2, l) => s2 + Number(l.unit_price_cents || 0), 0) + atCostUnbilled().reduce((s2, c) => s2 + costAmt(c), 0))}</b></span><button class="btn small ghost" data-act="est-bill">${en ? "Bill it" : "Cobrar"}</button></div>` : ""}
+        ${openNotices().length ? `<span class="small">⏳ ${en ? `Waiting for ${famName()}'s OK on going past the estimate` : `Esperando el OK de ${famName()}`}: ${openNotices().map((n) => esc((estLinesAll().find((l) => l.id === n.line_id) || {}).title || "")).join(", ")}</span>` : ""}</section>` : ""}
+      ${prices && seesProfit() && looseReceipts().length && base.length ? `<section class="card"><div class="rowh"><div style="display:flex;flex-direction:column;gap:2px"><b>${en ? "Receipts not on a line" : "Recibos sin línea"}</b><span class="small">${looseReceipts().length} · ${fMoney(looseReceipts().reduce((s2, c) => s2 + costAmt(c), 0))}</span></div><button class="btn small ghost" data-act="est-link">${en ? "Pick lines" : "Escoger"}</button></div></section>` : ""}
       ${edit && dayLinesOff.length ? `<section class="card"><div class="rowh"><div style="display:flex;flex-direction:column;gap:2px"><b>${en ? "Put it on the schedule" : "Ponerlo en la agenda"}</b><span class="small">${dayLinesOff.map((l) => `${esc(l.title)} · ${qtyTxt(l.est_qty, "day")}`).join(" · ")}</span></div><button class="btn small ghost" data-act="est-sched">${en ? "Schedule" : "Agendar"}</button></div></section>` : ""}
       <h2 class="sh">${en ? "Base work" : "Trabajo base"}</h2><section class="card">${base.length ? `<div class="list">${base.map(lineRow).join("")}</div>` : `<span class="muted">${edit ? (en ? "No lines yet. Read a proposal PDF or add a line." : "Sin líneas. Lee una propuesta o agrega una línea.") : (en ? "No estimate yet." : "Aún no hay presupuesto.")}</span>`}
         ${prices && base.length ? `<div class="kvrow"><b>${en ? "Estimated total" : "Total estimado"}</b><b class="num">${fMoney(T.total)}</b></div>` : ""}</section>
@@ -3582,10 +3629,17 @@
         ${s === "offered" && canDecide() ? `<button class="btn small primary" data-act="est-want" data-id="${l.id}">${en ? "I'm interested" : "Me interesa"}</button>` : s === "requested" ? `<span class="chip c-warn">⏳ ${en ? "Asked" : "Pedido"}</span>` : s === "sent" ? `<span class="chip c-info">${en ? "Ready to sign" : "Para firmar"}</span>` : s === "approved" ? `<span class="chip c-ok">✓ ${en ? "Added" : "Agregado"}</span>` : ""}</div>`; };
     return `<section class="card focal"><div class="rowh"><h2>${en ? "Your budget" : "Tu presupuesto"}</h2>${st === "accepted" ? `<span class="chip c-ok">✓ ${en ? "Signed" : "Firmado"}</span>` : `<span class="chip c-warn">${en ? "Waiting for your signature" : "Falta tu firma"}</span>`}</div>
         <div class="rowh"><span>${en ? "Estimated total" : "Total estimado"}</span><b class="kbig sm">${fMoney(T.total)}</b></div>
+        ${overCents() ? `<div class="rowh small"><span>${en ? "With what went past the estimate" : "Con lo que pasó del estimado"}</span><b>${fMoney(T.total + overCents())}</b></div>` : ""}
         <span class="small">${T.days ? `${en ? "About" : "Aprox."} ${qtyTxt(T.days, "day")} ${en ? "of work" : "de trabajo"}` : ""}${T.atCost ? (T.days ? " · " : "") + (en ? "materials at cost, with receipts" : "materiales al costo, con recibos") : ""}${T.approvedAdd ? ` · +${fMoney(T.approvedAdd)} ${en ? "in add-ons you approved" : "en extras aprobados"}` : ""}</span>
-        ${st === "accepted" ? `<div class="rowh small"><span>${en ? "Used so far" : "Usado hasta hoy"}: <b>${fMoney(T.usedCents)}</b>${T.days ? ` · ${qtyTxt(T.daysUsed, "day")} ${en ? "of" : "de"} ${qtyTxt(T.days, "day")}` : ""}</span><b>${pct}%</b></div>${bar(pct, en ? "Budget used" : "Presupuesto usado")}` : ""}
-        <div class="list">${base.map((l) => { const used = lineUsed(l);
-          return `<div class="item" style="cursor:default"><div class="grow"><span class="ttl">${esc(l.title)}</span>${l.details ? `<span class="small">${esc(l.details)}</span>` : ""}<span class="small">${esc(priceTxt(l))}${estCounts(l.unit) && st === "accepted" ? ` · ${qtyTxt(used, l.unit)} ${en ? "used" : "usados"}` : ""}</span></div><b class="num">${estFree(l.unit) ? "" : fMoney(lineTotal(l))}</b></div>`; }).join("")}</div>
+        ${st === "accepted" ? `<div class="rowh small"><span>${en ? "Used so far" : "Usado hasta hoy"}: <b>${fMoney(T.usedCents)}</b>${T.days ? ` · ${ofTxt(T.daysUsed, T.days, "day")}` : ""}</span><b>${pct}%</b></div>${bar(pct, en ? "Budget used" : "Presupuesto usado")}` : ""}
+        ${(() => { const ns = openNotices(); if (!ns.length) return ""; const over = overCents();
+          return ns.map((n) => { const l = estLinesAll().find((x) => x.id === n.line_id) || { title: "", unit: "each", unit_price_cents: 0 }; const extra = Math.round((Number(n.used_qty) - Number(n.est_qty)) * 100) / 100;
+            return `<div class="overnote"><b>${en ? "Heads-up" : "Aviso"}:</b> ${esc(l.title)}: ${qtyTxt(extra, l.unit)} ${en ? "more than estimated" : "más de lo estimado"} (${ofTxt(n.used_qty, n.est_qty, l.unit)}). ${en ? `Billed at ${fMoney(l.unit_price_cents)} ${unitTxt(l.unit)}, as agreed.` : `Se cobra a ${fMoney(l.unit_price_cents)} ${unitTxt(l.unit)}, como se acordó.`} ${en ? "Your new estimate" : "Tu nuevo estimado"}: <b>${fMoney(T.total + over)}</b>.
+              ${canDecide() ? `<div class="row" style="margin-top:8px"><button class="btn small primary" data-act="est-ack" data-id="${n.id}">${en ? "OK, got it" : "Entendido"}</button><button class="btn small ghost" data-act="est-ask" data-id="${l.id}">${en ? "Ask a question" : "Preguntar"}</button></div>` : ""}</div>`; }).join(""); })()}
+        <div class="list">${base.map((l) => { const used = lineUsed(l), over = lineOver(l), uses = estUsageOf(l).filter((u) => !(l.unit === "lump"));
+          return `<div class="item" style="cursor:default;flex-wrap:wrap"><div class="grow"><span class="ttl">${esc(l.title)}</span>${l.details ? `<span class="small">${esc(l.details)}</span>` : ""}<span class="small">${over ? `${fMoney(l.unit_price_cents)} ${esc(unitTxt(l.unit))} · <b>${qtyTxt(used, l.unit)} ${en ? "used" : "usados"}</b> (${en ? "estimated" : "estimado"} ${qtyTxt(l.est_qty, l.unit)})` : `${esc(priceTxt(l))}${estCounts(l.unit) && st === "accepted" ? ` · ${qtyTxt(used, l.unit)} ${en ? "used" : "usados"}` : ""}`}</span></div>
+            <b class="num" style="text-align:right">${estFree(l.unit) ? "" : over ? `${fMoney(lineEarned(l))}<br><span class="small" style="font-weight:400">${en ? "est." : "est."} ${fMoney(lineTotal(l))}</span>` : fMoney(lineTotal(l))}</b>
+            ${uses.length ? `<details class="small" style="flex-basis:100%"><summary>${en ? "When" : "Cuándo"} (${uses.length})</summary><div style="line-height:1.7;margin-top:4px">${uses.map((u, i) => `${estCounts(l.unit) && l.unit !== "day" ? (unitTxt(l.unit).replace(/^per /, "").replace(/^por /, "")).replace(/^./, (c) => c.toUpperCase()) + " " + (i + 1) + " · " : ""}${esc(usageTime(u))}${Number(u.qty) !== 1 ? " · " + qtyTxt(u.qty, l.unit) : ""}`).join("<br>")}</div></details>` : ""}</div>`; }).join("")}</div>
         ${notInc ? `<details class="small"><summary>${en ? "Not included" : "No incluye"}</summary><div style="white-space:pre-line;margin-top:6px;color:var(--ink)">${esc(notInc)}</div></details>` : ""}
         <span class="small">${en ? "You're billed for work done: days worked and loads hauled as they happen, never ahead." : "Se cobra lo trabajado, nunca por adelantado."}</span></section>
       ${adds.length ? `<section class="card"><h2>${en ? "Add-ons you might want" : "Extras que te pueden interesar"}</h2><span class="small">${en ? "Tap I'm interested and you'll get a price to sign. Nothing changes until you sign." : "Toca Me interesa y te llega un precio para firmar. Nada cambia hasta que firmes."}</span><div class="list">${adds.map(addRow).join("")}</div></section>` : ""}`;
@@ -3690,43 +3744,92 @@
   // Log today: days worked / loads hauled per line. Permanent records (archive a mistake, add the right one).
   function modalEstLog() {
     const en = L() === "en", lines = estBase().concat(estAddons().filter((l) => addonState(l) === "approved")).filter((l) => estCounts(l.unit));
-    openModal(en ? "Log the work done" : "Registrar lo trabajado", `<label class="f">${en ? "Day" : "Día"}<input class="in" type="date" id="eLd" value="${today()}" max="${today()}"></label>
-      <div class="list">${lines.map((l) => `<div class="item" style="cursor:default"><div class="grow"><span class="ttl">${esc(l.title)}</span><span class="small">${qtyTxt(lineUsed(l), l.unit)} ${en ? "of" : "de"} ${qtyTxt(l.est_qty, l.unit)} ${en ? "so far" : "hasta hoy"}</span></div>
-        <div class="stepper"><button class="btn small ghost" data-dec="${l.id}" aria-label="${en ? "less" : "menos"}">−</button><input class="in" id="q_${l.id}" inputmode="decimal" value="0" style="width:64px;text-align:center" aria-label="${esc(l.title)}"><button class="btn small ghost" data-inc="${l.id}" aria-label="${en ? "more" : "más"}">+</button></div></div>`).join("")}</div>
+    const now = new Date(), hm = pad(now.getHours()) + ":" + pad(now.getMinutes());
+    openModal(en ? "Log the work done" : "Registrar lo trabajado", `<div class="grid2"><label class="f">${en ? "Day" : "Día"}<input class="in" type="date" id="eLd" value="${today()}" max="${today()}"></label><label class="f">${en ? "Time" : "Hora"}<input class="in" type="time" id="eLt" value="${hm}"></label></div>
+      <span class="small" style="margin-top:-6px">${en ? "Date and time fill in as now; change them if you're logging later." : "Fecha y hora son ahora; cámbialas si registras después."}</span>
+      <div class="list">${lines.map((l) => `<div class="item" style="cursor:default;flex-wrap:wrap"><div class="grow"><span class="ttl">${esc(l.title)}</span><span class="small">${ofTxt(lineUsed(l), l.est_qty, l.unit)} ${en ? "so far" : "hasta hoy"}</span></div>
+        <div class="stepper"><button class="btn small ghost" data-dec="${l.id}" aria-label="${en ? "less" : "menos"}">−</button><input class="in" id="q_${l.id}" inputmode="decimal" value="0" style="width:64px;text-align:center" aria-label="${esc(l.title)}"><button class="btn small ghost" data-inc="${l.id}" aria-label="${en ? "more" : "más"}">+</button></div>
+        <div class="overnote" id="ov_${l.id}" hidden style="flex-basis:100%"></div></div>`).join("")}</div>
+      <label class="btn ghost" style="position:relative">${ic("cam", 18, 2)} <span id="eLpl">${en ? "Add the dump ticket or receipt photo (optional, team only)" : "Agregar foto del ticket (opcional, solo equipo)"}</span><input type="file" id="eLp" accept="image/*,application/pdf" style="position:absolute;inset:0;opacity:0"></label>
       <label class="f">${en ? "Note (optional)" : "Nota (opcional)"}<input class="in" id="eLn"></label>
       <button class="btn primary" id="eLs">${t("save")}</button><span class="small">${en ? "These are permanent records. If one is wrong, archive it and add the right one." : "Son registros permanentes."}</span>`, (m) => {
-      const step = (id, d) => { const i = m.querySelector("#q_" + id); i.value = String(Math.max(0, Math.round((Number(i.value || 0) + d) * 100) / 100)); modalDirty = true; };
+      let photo = null;
+      const fam = famName();
+      const check = (id) => { const l = lines.find((x) => x.id === id), add = Number(val(m, "q_" + id) || 0), after = lineUsed(l) + add, box = m.querySelector("#ov_" + id);
+        if (add > 0 && after > Number(l.est_qty || 0)) { const n = Math.round((after - Number(l.est_qty)) * 100) / 100; box.hidden = false;
+          box.innerHTML = `<b>${en ? `This makes ${ofTxt(after, l.est_qty, l.unit)} estimated.` : `Quedan ${ofTxt(after, l.est_qty, l.unit)} estimados.`}</b> ${estSeesPrices() ? (en ? `Billed at ${fMoney(l.unit_price_cents)} ${unitTxt(l.unit)}, as agreed. ` : `Se cobra a ${fMoney(l.unit_price_cents)} ${unitTxt(l.unit)}, como se acordó. `) : ""}${en ? `When you save, ${fam} gets a heads-up: "${qtyTxt(n, l.unit)} more than estimated."` : `Al guardar, ${fam} recibe un aviso.`}`; }
+        else box.hidden = true; };
+      const step = (id, d) => { const i = m.querySelector("#q_" + id); i.value = String(Math.max(0, Math.round((Number(i.value || 0) + d) * 100) / 100)); modalDirty = true; check(id); };
       m.querySelectorAll("[data-inc]").forEach((b) => (b.onclick = (e) => { e.preventDefault(); const l = lines.find((x) => x.id === b.dataset.inc); step(b.dataset.inc, l.unit === "day" ? 0.5 : 1); }));
       m.querySelectorAll("[data-dec]").forEach((b) => (b.onclick = (e) => { e.preventDefault(); const l = lines.find((x) => x.id === b.dataset.dec); step(b.dataset.dec, l.unit === "day" ? -0.5 : -1); }));
+      lines.forEach((l) => { const i = m.querySelector("#q_" + l.id); i.oninput = () => check(l.id); });
+      m.querySelector("#eLp").onchange = (e) => { photo = e.target.files[0] || null; if (photo) { m.querySelector("#eLpl").textContent = "✓ " + (photo.name || (en ? "Photo added" : "Foto agregada")); modalDirty = true; } };
       m.querySelector("#eLs").onclick = (e) => saving(e.target, async () => {
-        const day = val(m, "eLd") || today(), note = val(m, "eLn") || null;
-        const rows = lines.map((l) => ({ project_id: S.project.id, line_id: l.id, day, qty: Number(val(m, "q_" + l.id) || 0), note })).filter((x) => x.qty > 0);
+        const day = val(m, "eLd") || today(), tm = val(m, "eLt") || hm, note = val(m, "eLn") || null;
+        let at = null; try { at = new Date(`${day}T${tm}`).toISOString(); } catch (er) {}
+        let att = null;
+        if (photo) att = await uploadBlob(photo, { name: photo.name || "ticket.jpg", kind: photo.type === "application/pdf" ? "pdf" : "photo", client_id: uid(), private_to_team: true });
+        const rows = lines.map((l) => ({ project_id: S.project.id, line_id: l.id, day, qty: Number(val(m, "q_" + l.id) || 0), note, logged_at: at, attachment_id: att ? att.id : null })).filter((x) => x.qty > 0);
         if (!rows.length) throw new Error(en ? "Add at least one." : "Agrega al menos uno.");
-        const r = await sb.from("estimate_usage").insert(rows); if (r.error) throw r.error; await loadAll();
+        const r = await sb.from("estimate_usage").insert(rows); if (r.error) throw r.error;
+        // Past the estimate: a heads-up for the family (once per new high).
+        const notes = rows.map((x) => { const l = lines.find((y) => y.id === x.line_id), after = lineUsed(l) + x.qty, prevMax = (S.D.estNotices || []).filter((n) => n.line_id === l.id).reduce((mx, n) => Math.max(mx, Number(n.used_qty)), Number(l.est_qty || 0));
+          return after > prevMax + 1e-9 ? { project_id: S.project.id, line_id: l.id, used_qty: after, est_qty: Number(l.est_qty || 0) } : null; }).filter(Boolean);
+        if (notes.length) { const nr = await sb.from("estimate_notices").insert(notes); if (nr.error) console.warn(nr.error); }
+        if (att && photo) toast(en ? "Saved. Add the ticket as a receipt in Office > Receipts when you have the amount." : "Guardado. Agrega el ticket como recibo.");
       });
     });
   }
   // Bill the work done: one invoice line in the payment plan + a payment request, for everything logged and not billed yet.
   function modalEstBill() {
-    const en = L() === "en", ub = unbilled(); if (!ub.length) return;
+    const en = L() === "en", ub = unbilled(), flats = flatUnbilled(), ac = atCostUnbilled();
+    if (!ub.length && !flats.length && !ac.length) { toast(en ? "Nothing to bill yet." : "Nada que cobrar todavía."); return; }
     const groups = {}; ub.forEach(({ u, l }) => { const g = (groups[l.id] = groups[l.id] || { l, qty: 0, ids: [] }); g.qty += Number(u.qty); g.ids.push(u.id); });
-    const rows = Object.values(groups).map((g) => ({ ...g, cents: Math.round(Number(g.l.unit_price_cents) * g.qty) }));
-    const total = rows.reduce((s, r) => s + r.cents, 0);
+    const rows = Object.values(groups).map((g) => ({ key: "u" + g.l.id, kind: "use", ...g, cents: Math.round(Number(g.l.unit_price_cents) * g.qty), label: `${g.l.title} · ${qtyTxt(g.qty, g.l.unit)} × ${fMoney(g.l.unit_price_cents)}`, short: `${qtyTxt(g.qty, g.l.unit)} ${g.l.title.toLowerCase()}` }))
+      .concat(flats.map((l) => ({ key: "f" + l.id, kind: "flat", l, cents: Number(l.unit_price_cents || 0), label: `${l.title} · ${en ? "flat price" : "precio fijo"}`, short: l.title.toLowerCase() })))
+      .concat(ac.map((c) => ({ key: "c" + c.id, kind: "cost", c, cents: costAmt(c), label: `${en ? "At cost" : "Al costo"}: ${c.vendor || "—"} · ${c.spent_on ? fDate(c.spent_on) : ""}`, short: `${c.vendor || (en ? "receipt" : "recibo")} ${en ? "at cost" : "al costo"}` })));
     const days = [...new Set(ub.map((x) => x.u.day))].sort();
-    const label = `${en ? "Work done" : "Trabajo hecho"} ${fDate(days[0])}${days.length > 1 ? "–" + fDate(days[days.length - 1]) : ""}: ${rows.map((r) => `${qtyTxt(r.qty, r.l.unit)} ${r.l.title.toLowerCase()}`).join(", ")}`;
-    openModal(en ? "Bill the work done" : "Cobrar lo trabajado", `${qTable(rows.map((r) => [`${r.l.title} · ${qtyTxt(r.qty, r.l.unit)} × ${fMoney(r.l.unit_price_cents)}`, fMoney(r.cents)]).concat([[en ? "Total" : "Total", fMoney(total)]]))}
-      <span class="small">${en ? "Adds this to the payment plan and asks the family to pay it. Materials at cost are billed from receipts separately." : "Se agrega al plan de pagos y se pide el pago."}</span>
-      <button class="btn primary" id="ebS">${en ? "Request" : "Pedir"} ${fMoney(total)}</button>`, (m) => {
+    openModal(en ? "Bill the work done" : "Cobrar lo trabajado", `<span class="small">${en ? "Untick anything you don't want on this invoice." : "Quita lo que no quieras en esta factura."}</span>
+      <div class="list">${rows.map((r) => `<label class="item check" style="cursor:pointer"><input type="checkbox" data-k="${r.key}" checked><span class="grow"><span class="ttl">${esc(r.label)}</span></span><b class="num">${fMoney(r.cents)}</b></label>`).join("")}</div>
+      <div class="kvrow"><b>${en ? "Total" : "Total"}</b><b class="num" id="ebT"></b></div>
+      <span class="small">${en ? "Adds one line to the payment plan and asks the family to pay it. Each item is marked billed so it can't be billed twice." : "Se agrega al plan de pagos y se pide el pago. Nada se cobra dos veces."}</span>
+      <button class="btn primary" id="ebS"></button>`, (m) => {
+      const picked = () => rows.filter((r) => m.querySelector(`[data-k="${r.key}"]`).checked);
+      const upd = () => { const tot = picked().reduce((s2, r) => s2 + r.cents, 0); m.querySelector("#ebT").textContent = fMoney(tot); m.querySelector("#ebS").textContent = (en ? "Request " : "Pedir ") + fMoney(tot); m.querySelector("#ebS").disabled = !tot; };
+      m.querySelectorAll("[data-k]").forEach((x) => (x.onchange = upd)); upd();
       m.querySelector("#ebS").onclick = (e) => saving(e.target, async () => {
+        const pk = picked(); const total = pk.reduce((s2, r) => s2 + r.cents, 0); if (!total) throw new Error(en ? "Pick at least one." : "Escoge al menos uno.");
+        const when = days.length ? ` ${fDate(days[0])}${days.length > 1 ? "–" + fDate(days[days.length - 1]) : ""}` : "";
+        const label = `${en ? "Work done" : "Trabajo hecho"}${when}: ${pk.map((r) => r.short).join(", ")}`;
         const n = ((S.D.schedule || []).reduce((mx, x) => Math.max(mx, x.n || 0), 0) || 0) + 1;
         const ins = await sb.from("payment_schedule").insert({ project_id: S.project.id, n, label: label.slice(0, 140), amount_cents: total, trigger_note: en ? "Billed for work done" : "Trabajo hecho" }).select().single();
-        if (ins.error) throw ins.error;
-        const ids = rows.flatMap((r) => r.ids);
-        const up = await sb.from("estimate_usage").update({ billed_schedule_id: ins.data.id }).in("id", ids); if (up.error) throw up.error;
-        const rq = await sb.rpc("request_payment", { p_schedule: ins.data.id, p_amount: total, p_note: null }); if (rq.error) throw rq.error;
-        notify("payment_requested", rq.data); await loadAll();
+        if (ins.error) throw ins.error; const sid = ins.data.id;
+        const useIds = pk.filter((r) => r.kind === "use").flatMap((r) => r.ids);
+        if (useIds.length) { const up = await sb.from("estimate_usage").update({ billed_schedule_id: sid }).in("id", useIds); if (up.error) throw up.error; }
+        const fl = pk.filter((r) => r.kind === "flat");
+        if (fl.length) { const fi = await sb.from("estimate_usage").insert(fl.map((r) => ({ project_id: S.project.id, line_id: r.l.id, day: today(), qty: 1, logged_at: new Date().toISOString(), billed_schedule_id: sid, note: en ? "Flat price, billed" : "Precio fijo, cobrado" }))); if (fi.error) throw fi.error; }
+        const cs = pk.filter((r) => r.kind === "cost").map((r) => r.c.id);
+        if (cs.length) { const cu = await sb.from("costs").update({ billed_schedule_id: sid }).in("id", cs); if (cu.error) throw cu.error; }
+        const rq = await sb.rpc("request_payment", { p_schedule: sid, p_amount: total, p_note: null }); if (rq.error) throw rq.error;
+        notify("payment_requested", rq.data);
       });
     });
+  }
+  // Receipts not on an estimate line: pick their line (or "overhead").
+  function modalEstLinkCosts() {
+    const en = L() === "en", list = looseReceipts(), base = estBase();
+    openModal(en ? "Receipts not on a line" : "Recibos sin línea", `<span class="small">${en ? "Pick the estimate line each receipt is for. It shows up in that line's real cost." : "Escoge la línea de cada recibo."}</span>
+      <div class="list">${list.map((c) => { const sg = suggestLine(c.vendor); return `<div class="item" style="cursor:default;flex-wrap:wrap"><div class="grow"><span class="ttl">${esc(c.vendor || "—")} · ${fMoney(costAmt(c))}</span><span class="small">${c.spent_on ? fDate(c.spent_on) : ""}</span></div>
+        <select class="in lk2" data-id="${c.id}" style="flex-basis:100%"><option value="">${en ? "Not on the estimate (overhead)" : "No está en el presupuesto"}</option>${base.map((l) => `<option value="${l.id}" ${sg && sg.id === l.id ? "selected" : ""}>${esc(l.title)}${sg && sg.id === l.id ? (en ? " (suggested)" : " (sugerido)") : ""}</option>`).join("")}</select></div>`; }).join("")}</div>
+      <button class="btn primary" id="save">${t("save")}</button>`, (m) => (m.querySelector("#save").onclick = (e) => saving(e.target, async () => {
+      for (const el of m.querySelectorAll(".lk2")) if (el.value) { const r = await sb.from("costs").update({ estimate_line_id: el.value }).eq("id", el.dataset.id); if (r.error) throw r.error; }
+    })));
+  }
+  // The family's "OK, got it" on a heads-up.
+  async function estAck(id) {
+    const r = await sb.rpc("ack_estimate_notice", { p_notice: id });
+    if (r.error || !["ok", "already"].includes(r.data)) { toast(t("not_saved")); return; }
+    toast(L() === "en" ? "✓ Thanks. The team sees you're OK with it." : "✓ Gracias. El equipo ve que estás de acuerdo."); loadAll();
   }
   // Put per-day lines on the schedule as one block of that many work days (Mon–Fri), linked to the line.
   function modalEstSched() {
@@ -3770,6 +3873,8 @@
     // A crew day finished on work that's tied to a per-day line, with nothing logged that day.
     const dayLines = estBase().filter((l) => l.unit === "day" && l.activity_id);
     const miss = (S.D.crewLogs || []).filter((cl) => dayLines.some((l) => l.activity_id === cl.activity_id) && !(S.D.estUsage || (S.D.estScope ? [] : [])).some((u) => !u.archived_at && u.day === cl.work_day && dayLines.some((l) => l.id === u.line_id && l.activity_id === cl.activity_id)));
+    if (estSeesPrices() && seesProfit() && estBase().length && looseReceipts().length) out.push({ chip: ["c-mute", en ? "Receipts" : "Recibos"], title: `${looseReceipts().length} ${en ? (looseReceipts().length === 1 ? "receipt isn't" : "receipts aren't") + " on an estimate line" : "recibos sin línea del presupuesto"}`, sub: fMoney(looseReceipts().reduce((s2, c) => s2 + costAmt(c), 0)), act: "est-link", btn: en ? "Pick lines" : "Escoger" });
+    openNotices().forEach((n) => { const l = estLinesAll().find((x) => x.id === n.line_id); if (l) out.push({ chip: ["c-info", en ? "Heads-up" : "Aviso"], title: `${en ? "Waiting for" : "Esperando a"} ${famName()}: ${l.title} ${en ? "went past the estimate" : "pasó lo estimado"} (${ofTxt(n.used_qty, n.est_qty, l.unit)})`, sub: fAgo(n.created_at), go: "estimate" }); });
     if (miss.length && Array.isArray(S.D.estUsage)) out.push({ chip: ["c-mute", en ? "Log" : "Registrar"], title: en ? "A crew day isn't logged on the estimate" : "Un día del equipo sin registrar", sub: fDate(miss[0].work_day), act: "est-log" });
     return out;
   }
@@ -4279,6 +4384,41 @@
     const rep = replyStats();
     return { arrW, arrSub, prog, hrs, hrsWk, canceled, reason, up, conf, dec, punch, punchAge, rep };
   }
+  // Estimate vs actual on the scorecard. Owners: used, earned, your cost, margin per line. Leads/office: quantities only.
+  function scoreEstimate(owner) {
+    if (!estReady() || !estBase().length) return "";
+    const en = L() === "en", base = estBase();
+    const overN = base.filter(lineOver).length;
+    if (!owner) return `<h2 class="sh">${en ? "Estimate vs used" : "Estimado vs usado"}</h2><section class="card">${base.filter((l) => estCounts(l.unit)).map((l) => {
+      const used = lineUsed(l), pct = Number(l.est_qty) ? Math.min(100, (used / Math.max(used, Number(l.est_qty))) * 100) : 0, mk = Number(l.est_qty) ? (Number(l.est_qty) / Math.max(used, Number(l.est_qty))) * 100 : 0;
+      return `<div class="eva"><div class="rowh"><b>${esc(l.title)}</b>${lineOver(l) ? `<span class="chip c-warn">! ${qtyTxt(overQty(l), l.unit)} ${en ? "over" : "de más"}</span>` : `<span class="chip c-ok">✓ ${en ? "On estimate" : "En lo estimado"}</span>`}</div>
+        <div class="btrack" role="img" aria-label="${esc(l.title)}: ${ofTxt(used, l.est_qty, l.unit)}"><i class="${lineOver(l) ? "over" : ""}" style="width:${pct}%"></i><span class="bmark" style="left:${mk}%"></span></div>
+        <span class="small">${ofTxt(used, l.est_qty, l.unit)} ${en ? "used" : "usados"}</span></div>`; }).join("") || `<span class="small">${en ? "Nothing counted by day or load." : "Nada por día o viaje."}</span>`}</section>`;
+    const T = estTotals(), earned = base.reduce((s2, l) => s2 + lineEarned(l), 0), cost = base.reduce((s2, l) => s2 + lineCost(l), 0);
+    const mNow = earned ? Math.round(((earned - cost) / earned) * 100) : null, mEst = T.hasCost && T.total ? Math.round(((T.total - T.cost) / T.total) * 100) : null;
+    const toBill = unbilled().reduce((s2, x) => s2 + Math.round(Number(x.l.unit_price_cents) * Number(x.u.qty)), 0) + flatUnbilled().reduce((s2, l) => s2 + Number(l.unit_price_cents || 0), 0) + atCostUnbilled().reduce((s2, c) => s2 + costAmt(c), 0);
+    const row = (l) => {
+      if (l.unit === "included") return `<div class="eva"><div class="rowh"><b>${esc(l.title)}</b><span class="chip c-mute">${en ? "Included" : "Incluido"}</span></div><span class="small">${en ? "No charge; part of another line" : "Sin cargo"}${lineCost(l) ? ` · ${en ? "your cost" : "tu costo"} ${fMoney(lineCost(l))}` : ""}</span></div>`;
+      const used = lineUsed(l), est = Number(l.est_qty || 0), over = lineOver(l);
+      const tag = l.unit === "lump" ? `<span class="chip c-mute">${en ? "Flat" : "Fijo"}</span>` : l.unit === "at_cost" ? `<span class="chip c-mute">${en ? "At cost" : "Al costo"}</span>` : l.unit === "included" ? `<span class="chip c-mute">${en ? "Included" : "Incluido"}</span>` : over ? `<span class="chip c-warn">! ${qtyTxt(overQty(l), l.unit)} ${en ? "over" : "de más"}</span>` : `<span class="chip c-ok">✓ ${en ? "On estimate" : "En lo estimado"}</span>`;
+      const bar = estCounts(l.unit) && est ? `<div class="btrack" role="img" aria-label="${esc(l.title)}: ${ofTxt(used, est, l.unit)}"><i class="${over ? "over" : ""}" style="width:${Math.min(100, (used / Math.max(used, est)) * 100)}%"></i><span class="bmark" style="left:${(est / Math.max(used, est)) * 100}%"></span></div>` : "";
+      const nRec = lineReceipts(l).length, labor = l.unit === "day" && l.activity_id;
+      const ack = (S.D.estNotices || []).filter((n) => n.line_id === l.id).slice(-1)[0];
+      const c1 = estCounts(l.unit) ? [en ? "Used" : "Usado", `${ofTxt(used, est, l.unit)}`] : l.unit === "at_cost" ? [en ? "Receipts" : "Recibos", fMoney(lineEarned(l))] : [en ? "Price" : "Precio", fMoney(l.unit_price_cents)];
+      const c2 = l.unit === "at_cost" ? [en ? "To bill" : "Por cobrar", fMoney(atCostUnbilled().filter((c) => c.estimate_line_id === l.id).reduce((s2, c) => s2 + costAmt(c), 0))] : [en ? "Earned" : "Ganado", fMoney(lineEarned(l))];
+      const c3 = [en ? "Your cost" : "Tu costo", fMoney(lineCost(l)), [nRec ? `${nRec} ${en ? (nRec === 1 ? "receipt" : "receipts") : "recibos"}` : "", labor ? (en ? "crew days" : "días de equipo") : ""].filter(Boolean).join(" + ") || (en ? "nothing tagged yet" : "nada ligado")];
+      return `<div class="eva"><div class="rowh"><b>${esc(l.title)}</b>${tag}</div>${bar}
+        <div class="evagrid"><div>${c1[0]}<b>${c1[1]}</b></div><div>${c2[0]}<b>${c2[1]}</b></div><div>${c3[0]}<b>${c3[1]}</b><span>${c3[2]}</span></div></div>
+        ${over && ack ? `<span class="small">${en ? "Went over" : "Se pasó"} ${esc(fAgo(ack.created_at))} · ${ack.acknowledged_at ? `✓ ${esc(first(ack.acknowledged_by || ""))} ${en ? "OK'd it" : "dio OK"} ${esc(fAgo(ack.acknowledged_at))}` : `⏳ ${en ? "waiting for their OK" : "esperando su OK"}`}</span>` : ""}</div>`;
+    };
+    return `<h2 class="sh">${en ? "Estimate vs actual" : "Estimado vs real"}</h2>
+      <div class="kgrid"><div class="kpi"><span class="lbl">${en ? "Earned so far" : "Ganado"}</span><b class="kbig">${fMoney(earned)}</b><span class="small">${en ? "of" : "de"} ${fMoney(T.total)} ${en ? "estimated" : "estimado"}</span></div>
+        <div class="kpi"><span class="lbl">${en ? "Margin so far" : "Margen"}</span><b class="kbig">${mNow == null ? "—" : mNow + "%"}</b><span class="small">${mEst == null ? (en ? "add your cost per line to compare" : "agrega tu costo") : (en ? "estimated " : "estimado ") + mEst + "%"}</span></div></div>
+      <section class="card focal"><div class="rowh"><h2>${en ? "By line" : "Por línea"}</h2>${overN ? `<span class="chip c-warn">! ${overN} ${en ? (overN === 1 ? "line over" : "lines over") : "pasadas"}</span>` : `<span class="chip c-ok">✓ ${en ? "All on estimate" : "Todo en lo estimado"}</span>`}</div>
+        <span class="small">${en ? "Bar = used · line = estimate" : "Barra = usado · línea = estimado"}</span>${base.map(row).join("")}</section>
+      ${looseReceipts().length ? `<section class="card"><div class="rowh"><div style="display:flex;flex-direction:column;gap:2px"><b>${en ? "Receipts not on a line" : "Recibos sin línea"}</b><span class="small">${looseReceipts().length} · ${en ? "also on your Office to-dos" : "también en pendientes"}</span></div><b class="num">${fMoney(looseReceipts().reduce((s2, c) => s2 + costAmt(c), 0))}</b></div><button class="btn small ghost" data-act="est-link">${en ? "Pick their lines" : "Escoger líneas"}</button></section>` : ""}
+      ${toBill ? `<button class="btn primary" data-act="est-bill">${en ? "Bill it" : "Cobrar"}: ${fMoney(toBill)}</button>` : ""}`;
+  }
   function pageScorecard(asLead) {
     const en = L() === "en"; loadLights();
     const owner = isOwner() && S.seesMoney && !asLead && !S.officeOnly;
@@ -4321,10 +4461,10 @@
       <section class="card">${lt.ok ? `<div class="kvrow"><span>${en ? "Materials" : "Materiales"}</span>${light(lt.materials)}</div><div class="kvrow"><span>${en ? "Labor hours" : "Horas de mano de obra"}</span>${light(lt.labor)}</div><div class="kvrow"><span>${en ? "Subcontractors" : "Subcontratistas"}</span>${light(lt.subs)}</div>`
         : `<span class="small">${lt.missing ? (en ? "Budget lights turn on after Marc runs the master-layer SQL." : "El semáforo se activa con el SQL.") : (en ? "Loading…" : "Cargando…")}</span>`}</section>
       <section class="card"><div class="kvrow"><span>${en ? "Sub invoice check" : "Revisión de facturas de subs"}</span><b>${!lt.ok ? "—" : lt.sub_invoices === "match" ? "✓ " + (en ? "Match confirmed" : "Coinciden") : lt.sub_invoices === "check" ? "! " + (en ? "Paid over agreed price" : "Pagado de más") : (en ? "No sub agreements" : "Sin acuerdos")}</b></div></section>`;
-    if (!owner) return `<div class="small sub2">${en ? "This job only · no dollar amounts" : "Solo esta obra · sin montos"} · ${en ? "Updated" : "Actualizado"} ${esc(fAgo(new Date(S.loadedAt || Date.now()).toISOString()))}</div>${ops}${leadMoney}`;
+    if (!owner) return `<div class="small sub2">${en ? "This job only · no dollar amounts" : "Solo esta obra · sin montos"} · ${en ? "Updated" : "Actualizado"} ${esc(fAgo(new Date(S.loadedAt || Date.now()).toISOString()))}</div>${scoreEstimate(false)}${ops}${leadMoney}`;
     // ---- owner money (07)
     const J = moneyReady() ? jobTotals() : null; const rev = revenueParts();
-    if (!J) return `<section class="card"><span class="muted">${en ? "Job money isn't turned on for this job yet." : "Dinero de la obra no está activo."}</span></section>${ops}`;
+    if (!J) return `${scoreEstimate(true)}<section class="card"><span class="muted">${en ? "Job money isn't turned on for this job yet." : "Dinero de la obra no está activo."}</span></section>${ops}`;
     const revenue = rev.revenue, owed = revenue - rev.received;
     const sc = Math.max(revenue, J.spent, rev.received, 1);
     const pctOf = (v) => Math.max(0, Math.min(100, (v / sc) * 100));
@@ -4344,6 +4484,7 @@
     const nextSch = (S.D.schedule || []).find((ps) => !(S.D.payments || []).some((p) => p.schedule_id === ps.id && p.status === "received"));
     const latePays = (S.D.payments || []).filter((p) => p.status === "requested" && Date.now() - new Date(p.requested_at || p.created_at) > 7 * 864e5).length;
     return `<div class="small sub2">${en ? "Owners only" : "Solo dueños"} · ${en ? "Updated" : "Actualizado"} ${esc(fAgo(new Date(S.loadedAt || Date.now()).toISOString()))}</div>
+      ${scoreEstimate(true)}
       <h2 class="sh">${en ? "Job financials" : "Finanzas de la obra"}</h2>
       <section class="card"><span class="small">${en ? "Contract includes approved changes and upgrades" : "El contrato incluye cambios aprobados"}</span>
         <div class="fintrack" role="img" aria-label="${en ? "Cost to date" : "Costo"} ${fM(J.spent)}, ${en ? "collected" : "cobrado"} ${fM(rev.received)}, ${en ? "contract" : "contrato"} ${fM(revenue)}"><i class="cost" style="width:${pctOf(J.spent)}%"></i><span class="coll" style="left:${pctOf(rev.received)}%"></span></div>
