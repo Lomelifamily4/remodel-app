@@ -139,8 +139,7 @@ def build(job, out):
 
     # ---------- page 1: parties, price, dates (the law wants these up front)
     st += [P("PROPOSAL AND HOME IMPROVEMENT CONTRACT", "title"), P(job["title"], "sub")]
-    ctab = Table([[P("<b>Contractor</b>", "cell"), P(f"{co['legal_name']}<br/>{co['address']}<br/>{co['phone']} · {co['email']}<br/>CSLB License #{co['license']}", "cell")],
-                  [P("<b>Notice of Cancellation</b>", "cell"), P(f"May be mailed or e-mailed to the Contractor at the address or e-mail above. For help completing it, call {co['phone']}.", "cell")]],
+    ctab = Table([[P("<b>Contractor</b>", "cell"), P(f"{co['legal_name']}<br/>{co['address']}<br/>{co['phone']} · {co['email']}<br/>CSLB License #{co['license']}", "cell")]],
                  colWidths=[1.55 * inch, W - 1.55 * inch])
     ctab.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("BOX", (0, 0), (-1, -1), 0.5, LINE), ("INNERGRID", (0, 0), (-1, -1), 0.5, LINE), ("BACKGROUND", (0, 0), (0, -1), SOFT), ("TOPPADDING", (0, 0), (-1, -1), 5), ("BOTTOMPADDING", (0, 0), (-1, -1), 5)]))
     st += [ctab, Spacer(1, 8)]
@@ -156,14 +155,13 @@ def build(job, out):
         [P("<b>Contract price</b>", "cell"), P(f"<b>{money(est_total)}</b>" + (" plus materials at cost" if has_at_cost else "") + f"<br/>{price_note.split('. ', 1)[1]}", "cell")],
         [P("<b>Finance charge</b>", "cell"), P("None", "cell")],
         [P("<b>Downpayment</b>", "cell"), P(f"{money(job['downpayment_cents']) if job.get('downpayment_cents') is not None else '$__________'} &nbsp; (may not exceed {money(dp_cap)} for this contract: $1,000 or 10% of the contract price, whichever is less)", "cell")],
-        [P("<b>Approximate start</b>", "cell"), P(f"{job.get('approx_start_note', 'To be scheduled')}. <b>Work will not start before the first business day after the Owner’s {word}-business-day cancellation period ends</b>" + (f" ({fmt(first_work_day(received, days))} if the signed copy is received {fmt(received)})." if received else "."), "cell")],
+        [P("<b>Approximate start</b>", "cell"), P(job.get('approx_start_note', 'To be scheduled'), "cell")],
         [P("<b>What starts the work</b>", "cell"), P(job.get("substantial_commencement", "Delivery of equipment to the site and the start of demolition."), "cell")],
         [P("<b>Approximate completion</b>", "cell"), P(job.get("approx_completion_note", f"About {est_days:g} working days after the start" if est_days else "To be scheduled"), "cell")],
         [P("<b>Subcontractors</b>", "cell"), P("Yes. A list (names, contact information, license numbers and classifications) is available on request." if job.get("subcontractors") else "No subcontractors are planned. If any are used, the Owner will be told and a list provided on request.", "cell")],
     ], colWidths=[1.55 * inch, W - 1.55 * inch])
     keyt.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("BOX", (0, 0), (-1, -1), 0.5, LINE), ("INNERGRID", (0, 0), (-1, -1), 0.5, LINE), ("BACKGROUND", (0, 0), (0, -1), SOFT), ("TOPPADDING", (0, 0), (-1, -1), 5), ("BOTTOMPADDING", (0, 0), (-1, -1), 5)]))
     st += [keyt, Spacer(1, 6)]
-    st += [P(f"<b>The Owner has the right to cancel this contract within {word} business days</b> after receiving a signed and dated copy of it. See “{word.capitalize()}-Day Right to Cancel” and the attached Notice of Cancellation.", "b")]
 
     # ---------- scope and prices
     st += [P("Scope of work", "h"), P(job["scope"])]
@@ -196,8 +194,6 @@ def build(job, out):
     # ---------- terms
     st += [P("Terms and conditions", "h")]
     terms = list(job.get("terms", []))
-    terms.append(("Start of work and the right to cancel.", f"Contractor will not begin any work, deliver equipment or remove anything from the property until the Owner’s {word}-business-day cancellation period has ended without a cancellation. "
-                  "If the Owner cancels within that period, Contractor will return any payment within 10 days, as stated in the Notice of Cancellation. A business day is any day except Sunday and the holidays listed in Civil Code section 1689.5."))
     terms.append(("Electronic signatures and copies.", "The parties agree that this contract, change orders and notices may be signed and delivered electronically, and that an electronic signature has the same effect as a handwritten one. "
                   "The Owner may ask for a paper copy at any time at no charge. Signing electronically is optional; the Owner may sign on paper instead."))
     for i, (h, body) in enumerate(terms, 1): st.append(P(f"<b>{i}. {h}</b> {body}"))

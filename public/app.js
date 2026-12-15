@@ -3822,7 +3822,6 @@
     ["Proposal validity.", "This proposal is valid for 30 days from the proposal date. It becomes a contract when signed and dated by both the Owner and the Contractor."],
   ];
   const FIXED_TERMS = (word) => [
-    ["Start of work and the right to cancel.", `Contractor will not begin any work, deliver equipment or remove anything from the property until the Owner's ${word}-business-day cancellation period has ended without a cancellation. If the Owner cancels within that period, Contractor will return any payment within 10 days, as stated in the Notice of Cancellation. A business day is any day except Sunday and the holidays listed in Civil Code section 1689.5.`],
     ["Electronic signatures and copies.", "The parties agree that this contract, change orders and notices may be signed and delivered electronically, and that an electronic signature has the same effect as a handwritten one. The Owner may ask for a paper copy at any time at no charge. Signing electronically is optional; the Owner may sign on paper instead."],
   ];
   const coDetails = () => Object.assign({}, (S.D.contractDetails && S.D.contractDetails.value) || {});
@@ -3843,7 +3842,7 @@
       ${DETAIL_KEYS.map(([k, e1, e2]) => `<label class="f">${en ? e1 : e2}<input class="in" id="cd_${k}" value="${esc(c[k] || "")}"${k === "cgl_phone" ? ` placeholder="${en ? "Optional for now" : "Opcional por ahora"}"` : ""}></label>`).join("")}
       <label class="f">${en ? "Workers' comp" : "Compensación laboral"}<select class="in" id="cd_wc"><option value="yes">${en ? "Carries it for all employees" : "Tiene para todos los empleados"}</option><option value="exempt" ${/exempt/i.test(c.workers_comp || "") ? "selected" : ""}>${en ? "Exempt: no employees" : "Exento: sin empleados"}</option></select></label>
       <label class="f">${en ? "Standard terms (one per paragraph; the first sentence is the heading)" : "Términos (uno por párrafo)"}<textarea class="in" id="cd_terms" rows="10">${esc(terms.map((t2) => t2[0] + " " + t2[1]).join("\n\n"))}</textarea></label>
-      <span class="small">${en ? "Two terms are always added: start of work and the right to cancel, and electronic signatures. The state notices are built in." : "Siempre se agregan el inicio y el derecho a cancelar, y las firmas electrónicas."}</span>
+      <span class="small">${en ? "An electronic-signatures term is always added. The state-required notices are built in at the back." : "Siempre se agrega el término de firmas electrónicas."}</span>
       <button class="btn primary" id="save">${t("save")}</button>`, (m) => {
       m.querySelector("#save").onclick = (e) => saving(e.target, async () => {
         const v = {}; DETAIL_KEYS.forEach(([k]) => (v[k] = val(m, "cd_" + k)));

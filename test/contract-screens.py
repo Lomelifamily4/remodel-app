@@ -90,7 +90,7 @@ with sync_playwright() as p:
         a = ins[-1]; c = a["body"]["contract"]
         checks = [(a["kind"] == "contract" and a["status"] == "draft", "kind/status"), (c["cancel_days"] == 3, "cancel days"), (c["company"]["license"] == "1165129", "license copied in"),
                   (c["downpayment_cents"] is None, "no downpayment"), (c["est_total_cents"] == 375000, f"total {c['est_total_cents']}"), (len(c["lines"]) == 5, "5 lines"),
-                  (any("right to cancel" in x[0].lower() for x in c["terms"]), "start-of-work term"), (any("Electronic" in x[0] for x in c["terms"]), "e-sign term"),
+                  (not any("right to cancel" in x[0].lower() for x in c["terms"]), "no start-of-work cancel term"), (any("Electronic" in x[0] for x in c["terms"]), "e-sign term"),
                   (c["project_address"].startswith("3736"), "address"), ("Electrical, plumbing and gas work" in c["not_included"], "not included from estimate"), (a["amount_cents"] == 375000, "amount"), (c.get("photos") == [{"attachment_id": "att-sig", "caption": "After demolition", "concept": True}], f"photos {c.get('photos')}")]
         for ok, what in checks:
             if not ok: errors.append("draft contract wrong: " + what)
