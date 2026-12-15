@@ -3823,7 +3823,7 @@
   ];
   const coDetails = () => Object.assign({}, (S.D.contractDetails && S.D.contractDetails.value) || {});
   const DETAIL_KEYS = [["legal_name", "Legal name", "Nombre legal"], ["address", "Business address", "Dirección"], ["phone", "Phone", "Teléfono"], ["email", "Email for cancellations", "Correo para cancelaciones"], ["license", "CSLB license #", "Licencia CSLB #"], ["cgl_carrier", "Liability insurer", "Aseguradora"], ["cgl_phone", "Insurer phone", "Teléfono de la aseguradora"], ["signer_title", "Your title when you sign", "Tu puesto al firmar"]];
-  const missingDetails = (c) => DETAIL_KEYS.filter(([k]) => k !== "signer_title" && !String(c[k] || "").trim()).map(([, en, es]) => (L() === "en" ? en : es));
+  const missingDetails = (c) => DETAIL_KEYS.filter(([k]) => !["signer_title", "cgl_phone"].includes(k) && !String(c[k] || "").trim()).map(([, en, es]) => (L() === "en" ? en : es));
   // The contract agreement for this job's estimate (newest that isn't void), its cancellation, and its window.
   const jobContract = () => (S.D.agreements || []).filter((a) => a.kind === "contract" && (a.body || {}).contract && a.status !== "void").sort((x, y) => y.number - x.number)[0] || null;
   const contractCancel = (a) => a && (S.D.cancellations || []).find((x) => x.agreement_id === a.id);
@@ -3836,7 +3836,7 @@
     if (r.error) { toast(en ? "Contract details aren't set up yet (run the contracts SQL)." : "Falta activar los contratos."); return; }
     const c = (r.data && r.data.value) || {}, terms = (c.terms && c.terms.length ? c.terms : DEFAULT_TERMS);
     openModal(en ? "Contract details" : "Datos del contrato", `<span class="small">${en ? "Company-wide. Every new contract uses these. A contract already sent keeps the details it was sent with." : "Para toda la empresa. Un contrato ya enviado no cambia."}</span>
-      ${DETAIL_KEYS.map(([k, e1, e2]) => `<label class="f">${en ? e1 : e2}<input class="in" id="cd_${k}" value="${esc(c[k] || "")}"${k === "cgl_phone" ? ` placeholder="${en ? "Needed before sending a contract" : "Necesario para mandar"}"` : ""}></label>`).join("")}
+      ${DETAIL_KEYS.map(([k, e1, e2]) => `<label class="f">${en ? e1 : e2}<input class="in" id="cd_${k}" value="${esc(c[k] || "")}"${k === "cgl_phone" ? ` placeholder="${en ? "Optional for now" : "Opcional por ahora"}"` : ""}></label>`).join("")}
       <label class="f">${en ? "Workers' comp" : "Compensación laboral"}<select class="in" id="cd_wc"><option value="yes">${en ? "Carries it for all employees" : "Tiene para todos los empleados"}</option><option value="exempt" ${/exempt/i.test(c.workers_comp || "") ? "selected" : ""}>${en ? "Exempt: no employees" : "Exento: sin empleados"}</option></select></label>
       <label class="f">${en ? "Standard terms (one per paragraph; the first sentence is the heading)" : "Términos (uno por párrafo)"}<textarea class="in" id="cd_terms" rows="10">${esc(terms.map((t2) => t2[0] + " " + t2[1]).join("\n\n"))}</textarea></label>
       <span class="small">${en ? "Two terms are always added: start of work and the right to cancel, and electronic signatures. The state notices are built in." : "Siempre se agregan el inicio y el derecho a cancelar, y las firmas electrónicas."}</span>
