@@ -272,3 +272,7 @@ html[data-look="mp"] .eva{display:flex;flex-direction:column;gap:6px;padding:10p
 html[data-look="mp"] .card .eva:first-of-type{border-top:0}
 html[data-look="mp"] .evagrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;font-size:12.5px;color:var(--ink2)}
 html[data-look="mp"] .evagrid b{display:block;color:var(--ink);font-size:15px;font-variant-numeric:tabular-nums}
+
+/* Contract viewer in the sign sheet: the real PDF pages, scroll to the end to sign */
+html[data-look="mp"] .ctview{height:min(56vh,520px);flex:none;overflow-y:auto;-webkit-overflow-scrolling:touch;background:#E9EDF1;border:1px solid var(--line,#D9DFE5);border-radius:12px;padding:8px;display:flex;flex-direction:column;align-items:center;gap:8px}
+html[data-look="mp"] .ctview canvas{display:block;background:#fff;box-shadow:0 1px 3px rgba(11,31,58,.18);border-radius:2px;max-width:100%}

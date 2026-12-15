@@ -2043,22 +2043,23 @@
     const en = L() === "en", consent = (S.D.consents || []).some((c) => c.email === S.email), isCt = a.kind === "contract" && !!(a.body || {}).contract, C = isCt ? a.body.contract : null;
     const days = isCt && C.cancel_days === 5 ? (en ? "Five" : "Cinco") : (en ? "Three" : "Tres");
     openModal(isCt ? (en ? "Sign the contract" : "Firmar el contrato") : a.level === 2 ? (en ? "Sign" : "Firmar") + ` A-${a.number}` : (en ? "Confirm" : "Confirmar") + ` A-${a.number}`, `<div class="small">${isCt ? `${esc((C.company || {}).legal_name || "")} · ${esc(C.title)} · ${fMoney(a.amount_cents)}${C.lines.some((l) => l.unit === "at_cost") ? (en ? " + materials" : " + materiales") : ""}` : `${esc(a.title)}${a.amount_cents ? " · " + (a.amount_cents > 0 ? "+" : "−") + fMoney(Math.abs(a.amount_cents)) : ""}${(a.body || {}).new_total_cents ? ` · ${en ? "new total" : "nuevo total"} ${fMoney(a.body.new_total_cents)}` : ""}`}</div>
-      ${isCt ? `<button class="btn ghost" id="sRead">${ic("file", 18, 2)} ${en ? `Read the full contract` : "Leer el contrato completo"}</button><span class="small" id="sReadOk" style="margin-top:-6px">${(S.openedPdf || {})[a.id] ? "✓ " + (en ? "Opened" : "Abierto") : (en ? "Open it before you sign." : "Ábrelo antes de firmar.")}</span>` : ""}
+      ${isCt ? `<div class="ctview" id="ctView" tabindex="0" role="document" aria-label="${en ? "The contract. Scroll to the end to sign." : "El contrato. Baja hasta el final para firmar."}"><div class="small" style="padding:14px">${en ? "Loading the contract…" : "Cargando el contrato…"}</div></div>
+        <div class="rowh" style="margin-top:-6px"><span class="small" id="ctProg">${en ? "Scroll to the end of the contract to sign." : "Baja hasta el final del contrato para firmar."}</span><button class="btn small ghost" type="button" id="ctFull" style="white-space:nowrap">${en ? "Full size" : "Tamaño completo"}</button></div>` : ""}
       ${consent ? "" : `<label class="check" style="align-items:flex-start;gap:12px"><span>${isCt ? (en ? "I agree to sign and receive this contract electronically. I can download a copy any time or ask for paper." : "Acepto firmar y recibir este contrato de forma electrónica.") : en ? "I agree to sign and receive agreements electronically. I can download a copy any time." : "Acepto firmar y recibir acuerdos de forma electrónica."}</span><input type="checkbox" id="sCon"></label>`}
       ${a.level === 2 ? `<label class="f">${en ? "Type your full name" : "Escribe tu nombre completo"}<input class="in" id="sName" value="${esc(S.myName || "")}"></label>${padHtml("sPad")}` : `<span class="muted">${en ? "Confirming saves this so nobody has to remember it. It doesn't change the contract." : "Confirmar lo guarda para que nadie tenga que recordarlo."}</span>`}
-      ${isCt ? `<label class="check" style="align-items:flex-start;gap:12px"><span>${en ? `I received the ${days}-Day Right to Cancel and two copies of the Notice of Cancellation (in the contract).` : `Recibí el aviso de ${days} días para cancelar y dos copias del Aviso de Cancelación.`}</span><input type="checkbox" id="sAck"></label>` : ""}
-      <button class="btn primary" id="save">${isCt ? (en ? "Sign the contract" : "Firmar el contrato") : a.level === 2 ? (en ? "Sign" : "Firmar") : (en ? "Confirm" : "Confirmar")}</button>
+      <button class="btn primary" id="save" ${isCt ? "disabled" : ""}>${isCt ? (en ? "Sign the contract" : "Firmar el contrato") : a.level === 2 ? (en ? "Sign" : "Firmar") : (en ? "Confirm" : "Confirmar")}</button>
       <div class="small">${isCt ? (en ? "The contractor signed when sending it. Your signed copy is saved in your Binder and emailed to you right away." : "La empresa firmó al mandarlo. Tu copia firmada se guarda y te llega por correo.") : a.level === 2 ? (en ? "The project lead signed when sending it. Work starts only after it's signed." : "El encargado firmó al mandarlo.") : ""}</div>`, (m) => {
       const pad = a.level === 2 ? sigPad(m, "sPad") : null;
-      const rd = m.querySelector("#sRead"); if (rd) rd.onclick = () => { openAgreementPdf(a); m.querySelector("#sReadOk").textContent = "✓ " + (en ? "Opened" : "Abierto"); };
+      let readPages = 0;
+      const fu = m.querySelector("#ctFull"); if (fu) fu.onclick = () => openAgreementPdf(a); // zoom in on a phone; reading still means scrolling to the end here
+      if (isCt) contractViewer(a, m.querySelector("#ctView"), (n) => { readPages = n; const p2 = m.querySelector("#ctProg"); if (p2) p2.innerHTML = `✓ ${en ? `Read to the end (${n} pages).` : `Leído hasta el final (${n} páginas).`}`; const sv = m.querySelector("#save"); if (sv) sv.disabled = false; });
       const cl = m.querySelector("[data-clear]"); if (cl) cl.onclick = () => pad.clear();
       m.querySelector("#save").onclick = (e) => saving(e.target, async () => {
-        if (isCt && !(S.openedPdf || {})[a.id]) throw new Error(en ? "Open and read the full contract first." : "Primero abre y lee el contrato.");
-        if (isCt && !m.querySelector("#sAck").checked) throw new Error(en ? "Check that you received the cancellation notice." : "Marca que recibiste el aviso de cancelación.");
+        if (isCt && !readPages) throw new Error(en ? "Scroll to the end of the contract first." : "Primero baja hasta el final del contrato.");
         if (!consent) { if (!m.querySelector("#sCon").checked) throw new Error(en ? "Check the box to sign electronically." : "Marca la casilla para firmar."); const c = await sb.from("esign_consents").insert({ project_id: S.project.id, statement: "I agree to sign and receive agreements electronically. I can download a copy any time.", device: navigator.userAgent.slice(0, 180) }); if (c.error && !/duplicate/.test(c.error.message || "")) throw c.error; }
         let sig = null;
         if (a.level === 2) { if (val(m, "sName").length < 3) throw new Error(en ? "Type your full name." : "Escribe tu nombre completo."); if (pad.empty()) throw new Error(en ? "Sign in the box." : "Firma en el cuadro."); sig = await uploadSig(pad); }
-        const r = await sb.rpc("sign_agreement", { p_id: a.id, p_name: a.level === 2 ? val(m, "sName") : S.myName || S.email, p_signature: sig, p_hash: a.content_hash, p_device: navigator.userAgent.slice(0, 180) });
+        const r = await sb.rpc("sign_agreement", { p_id: a.id, p_name: a.level === 2 ? val(m, "sName") : S.myName || S.email, p_signature: sig, p_hash: a.content_hash, p_device: ((isCt ? `Read all ${readPages} pages before signing · ` : "") + navigator.userAgent).slice(0, 180) });
         if (r.error) throw r.error;
         const res = r.data || {};
         if (!res.ok) throw new Error({ changed: en ? "This changed since it was sent. Reopen it." : "Cambió. Ábrelo otra vez.", expired: en ? "This price expired. Ask the project lead for an updated price." : "Este precio venció.", already_signed: en ? "You already signed this." : "Ya firmaste.", not_allowed: en ? "Only the homeowner can sign." : "Solo la familia firma." }[res.code] || t("not_saved"));
@@ -2204,6 +2205,38 @@
     await loadAll(); modalSendAgreement(r.data);
   }
   const choiceAgreement = (sel) => (S.D.agreements || []).find((a) => a.source_kind === "selection" && a.source_id === sel.id && (a.body || {}).option_key === sel.chosen_option && a.status !== "void");
+  async function agreementPdfBytes(a) {
+    const { data } = await sb.auth.getSession(); const tok = data && data.session && data.session.access_token;
+    const r = await fetch("/api/agreement-pdf", { method: "POST", headers: { authorization: "Bearer " + tok, "content-type": "application/json" }, body: JSON.stringify({ agreement_id: a.id }) });
+    if (!r.ok) throw new Error("pdf " + r.status);
+    return new Uint8Array(await r.arrayBuffer());
+  }
+  // The contract's own PDF, page by page, inside the sign sheet. onEnd(pages) fires once they reach the bottom.
+  // If the viewer can't load, an Open button stands in (opening the PDF counts as reading it).
+  async function contractViewer(a, box, onEnd) {
+    const en = L() === "en"; let done = false;
+    const end = (n) => { if (!done) { done = true; onEnd(n); } };
+    try {
+      const bytes = await agreementPdfBytes(a);
+      const lib = await import("/vendor/pdfjs/pdf.min.mjs");
+      lib.GlobalWorkerOptions.workerSrc = "/vendor/pdfjs/pdf.worker.min.mjs";
+      const pdf = await lib.getDocument({ data: bytes, isEvalSupported: false, standardFontDataUrl: "/vendor/pdfjs/standard_fonts/" }).promise, n = pdf.numPages;
+      box.innerHTML = "";
+      const w = Math.max(240, box.clientWidth - 16), dpr = Math.min(2, window.devicePixelRatio || 1);
+      for (let i = 1; i <= n; i++) {
+        const pgx = await pdf.getPage(i), v1 = pgx.getViewport({ scale: 1 }), v = pgx.getViewport({ scale: (w / v1.width) * dpr });
+        const c = document.createElement("canvas"); c.width = v.width; c.height = v.height; c.style.width = w + "px"; c.setAttribute("aria-label", (en ? "Page " : "Página ") + i);
+        box.appendChild(c); await pgx.render({ canvasContext: c.getContext("2d"), viewport: v }).promise;
+      }
+      const tail = document.createElement("div"); tail.className = "small"; tail.style.cssText = "text-align:center;padding:6px 0 10px"; tail.textContent = en ? `End of the contract · ${n} pages` : `Fin del contrato · ${n} páginas`; box.appendChild(tail);
+      const check = () => { if (box.scrollTop + box.clientHeight >= box.scrollHeight - 24) end(n); };
+      box.addEventListener("scroll", check, { passive: true }); check();
+    } catch (e) {
+      console.warn(e);
+      box.innerHTML = `<div style="padding:14px;display:flex;flex-direction:column;gap:8px"><span class="small">${en ? "The contract couldn't show here. Open it, read it, then come back to sign." : "No se pudo mostrar aquí. Ábrelo, léelo y regresa a firmar."}</span><button class="btn ghost" type="button">${ic("file", 18, 2)} ${en ? "Open the contract" : "Abrir el contrato"}</button></div>`;
+      box.querySelector("button").onclick = () => { openAgreementPdf(a); end(0); };
+    }
+  }
   async function openAgreementPdf(a) {
     const en = L() === "en"; S.openedPdf = S.openedPdf || {}; S.openedPdf[a.id] = true;
     try {
@@ -3931,12 +3964,6 @@
       });
     });
   }
-  // Logging work before the earliest start: one plain note, then it lets you (Marc's call).
-  function contractStartNote(day) {
-    const a = signedContract(); if (!a || a.cancelled_at || !day || day >= a.earliest_start) return "";
-    const en = L() === "en";
-    return `<b>${en ? `${famName()} can still cancel until midnight ${fLong(a.cancel_by)}.` : `${famName()} todavía puede cancelar hasta medianoche ${fLong(a.cancel_by)}.`}</b> ${en ? `Work logged before ${fLong(a.earliest_start)} is at your risk if they cancel.` : `Lo registrado antes de ${fLong(a.earliest_start)} es bajo tu riesgo si cancelan.`}`;
-  }
 
   // Log today: days worked / loads hauled per line. Permanent records (archive a mistake, add the right one).
   function modalEstLog() {
@@ -3944,7 +3971,6 @@
     const now = new Date(), hm = pad(now.getHours()) + ":" + pad(now.getMinutes());
     openModal(en ? "Log the work done" : "Registrar lo trabajado", `<div class="grid2"><label class="f">${en ? "Day" : "Día"}<input class="in" type="date" id="eLd" value="${today()}" max="${today()}"></label><label class="f">${en ? "Time" : "Hora"}<input class="in" type="time" id="eLt" value="${hm}"></label></div>
       <span class="small" style="margin-top:-6px">${en ? "Date and time fill in as now; change them if you're logging later." : "Fecha y hora son ahora; cámbialas si registras después."}</span>
-      <div class="overnote" id="eLc" ${contractStartNote(today()) ? "" : "hidden"}>${contractStartNote(today())}</div>
       <div class="list">${lines.map((l) => `<div class="item" style="cursor:default;flex-wrap:wrap"><div class="grow"><span class="ttl">${esc(l.title)}</span><span class="small">${ofTxt(lineUsed(l), l.est_qty, l.unit)} ${en ? "so far" : "hasta hoy"}</span></div>
         <div class="stepper"><button class="btn small ghost" data-dec="${l.id}" aria-label="${en ? "less" : "menos"}">−</button><input class="in" id="q_${l.id}" inputmode="decimal" value="0" style="width:64px;text-align:center" aria-label="${esc(l.title)}"><button class="btn small ghost" data-inc="${l.id}" aria-label="${en ? "more" : "más"}">+</button></div>
         <div class="overnote" id="ov_${l.id}" hidden style="flex-basis:100%"></div></div>`).join("")}</div>
@@ -3953,7 +3979,6 @@
       <button class="btn primary" id="eLs">${t("save")}</button><span class="small">${en ? "These are permanent records. If one is wrong, archive it and add the right one." : "Son registros permanentes."}</span>`, (m) => {
       let photo = null;
       const fam = famName();
-      m.querySelector("#eLd").addEventListener("input", () => { const n = contractStartNote(val(m, "eLd")), b = m.querySelector("#eLc"); b.innerHTML = n; b.hidden = !n; });
       const check = (id) => { const l = lines.find((x) => x.id === id), add = Number(val(m, "q_" + id) || 0), after = lineUsed(l) + add, box = m.querySelector("#ov_" + id);
         if (add > 0 && after > Number(l.est_qty || 0)) { const n = Math.round((after - Number(l.est_qty)) * 100) / 100; box.hidden = false;
           box.innerHTML = `<b>${en ? `This makes ${ofTxt(after, l.est_qty, l.unit)} estimated.` : `Quedan ${ofTxt(after, l.est_qty, l.unit)} estimados.`}</b> ${estSeesPrices() ? (en ? `Billed at ${fMoney(l.unit_price_cents)} ${unitTxt(l.unit)}, as agreed. ` : `Se cobra a ${fMoney(l.unit_price_cents)} ${unitTxt(l.unit)}, como se acordó. `) : ""}${en ? `When you save, ${fam} gets a heads-up: "${qtyTxt(n, l.unit)} more than estimated."` : `Al guardar, ${fam} recibe un aviso.`}`; }

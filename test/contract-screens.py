@@ -1,12 +1,15 @@
 # Contracts: the owner makes the contract from the estimate (required answers, downpayment cap, earliest start, preview, sign
 # and send); the family must open the contract and confirm the cancel notice before signing; after signing both sides see
-# the window; the family cancels in the app; the team records a mailed cancellation; logging work early shows a note;
+# the window; the team records a mailed cancellation; the family reads the contract in the sign sheet (Sign unlocks at the end);
 # company owners edit Contract details; with the contracts SQL not run, the old "send to sign" still works.
 import sys, os, json, re, threading, http.server, functools
 from playwright.sync_api import sync_playwright
 ROOT = os.path.join(os.path.dirname(__file__), ".."); PUB = os.path.join(ROOT, "public")
+CSP = [l.split(":", 1)[1].strip() for l in open(os.path.join(PUB, "_headers")) if l.strip().startswith("Content-Security-Policy")][0]
 class H(http.server.SimpleHTTPRequestHandler):
     def log_message(self, *a): pass
+    def end_headers(self):  # the live security policy, so the contract viewer is tested under it
+        self.send_header("Content-Security-Policy", CSP); super().end_headers()
     def do_GET(self):
         if self.path.startswith("/vendor/supabase.js"):
             self.send_response(200); self.send_header("content-type","application/javascript"); self.end_headers(); self.wfile.write(open(os.path.join(ROOT,"test","mock-supabase.js"),"rb").read()); return
@@ -21,7 +24,7 @@ def api(route):
     buf = route.request.post_data_buffer or b""; body = buf.decode("utf-8", "ignore") if b"\x89PNG" not in buf[:200] else ""
     apis.append([route.request.url, body])
     if "/api/upload" in route.request.url: return route.fulfill(status=200, content_type="application/json", body='{"ok":true,"attachment":{"id":"att-sig"}}')
-    if "/api/agreement-pdf" in route.request.url and '"email"' not in body: return route.fulfill(status=200, content_type="application/pdf", body=b"%PDF-1.4 test")
+    if "/api/agreement-pdf" in route.request.url and '"email"' not in body: return route.fulfill(status=200, content_type="application/pdf", body=open(os.path.join(ROOT, "test", "fixtures", "contract-sample.pdf"), "rb").read())
     return route.fulfill(status=200, content_type="application/json", body='{"ok":true}')
 with sync_playwright() as p:
     b = p.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--no-sandbox"])
@@ -39,6 +42,7 @@ with sync_playwright() as p:
         pg.goto(f"http://127.0.0.1:{PORT}/"); pg.wait_for_timeout(1300)
         if pg.locator(".jobcard").count(): pg.click(".jobcard >> text=Smith Kitchen"); pg.wait_for_timeout(1200)
     def draw(pg, sel):
+        pg.locator(sel + " canvas").scroll_into_view_if_needed(); pg.wait_for_timeout(150)
         box = pg.locator(sel + " canvas").bounding_box()
         pg.mouse.move(box["x"] + 20, box["y"] + 50); pg.mouse.down()
         for i in range(1, 20): pg.mouse.move(box["x"] + 20 + i * 12, box["y"] + 50 + (15 if i % 2 else -15))
@@ -109,21 +113,28 @@ with sync_playwright() as p:
     if not up or up[-1]["value"]["cgl_phone"] != "(800) 555-0100" or not up[-1]["value"]["terms"] or not up[-1]["value"]["terms"][0][0].startswith("Permits"): errors.append(f"details not saved right: {up[-1] if up else None}")
     ctx.close()
 
-    # ---------- 3. Family signs: must open the contract and confirm the notice
+    # ---------- 3. Family signs: the contract shows in the sheet; Sign stays locked until they scroll to the end
     ctx, pg = ctx_for("family", "decision", "kim@x.com", est="sent", extra="window.__CT='sent';")
     into_smith(pg); pg.goto(f"http://127.0.0.1:{PORT}/#files"); pg.wait_for_timeout(900)
-    pg.click("main [data-act=agreement][data-id=agc]"); pg.wait_for_timeout(300); pg.click("#modal #aSign"); pg.wait_for_timeout(300)
+    pg.click("main [data-act=agreement][data-id=agc]"); pg.wait_for_timeout(300); pg.click("#modal #aSign"); pg.wait_for_timeout(2500)
     tm = pg.inner_text("#modal")
-    for want in ["Sign the contract", "Read the full contract", "Open it before you sign", "Three-Day Right to Cancel", "Mason Pacific Construction, LLC"]:
+    for want in ["Sign the contract", "Scroll to the end of the contract to sign", "Mason Pacific Construction, LLC"]:
         if want not in tm: errors.append(f"family sign missing {want!r}")
-    pg.check("#modal #sCon"); pg.fill("#modal #sName", "Kim Smith"); draw(pg, "#modal #sPad"); pg.click("#modal #save"); pg.wait_for_timeout(300)
-    if calls(pg, "sign_agreement"): errors.append("family signed without opening the contract")
-    pg.click("#modal #sRead"); pg.wait_for_timeout(300)
-    if "Opened" not in pg.inner_text("#modal #sReadOk"): errors.append("opened mark missing")
-    pg.click("#modal #save"); pg.wait_for_timeout(300)
-    if calls(pg, "sign_agreement"): errors.append("family signed without confirming the notice")
-    pg.check("#modal #sAck"); shot(pg, "4-family-sign", False); pg.click("#modal #save"); pg.wait_for_timeout(900)
-    if not calls(pg, "sign_agreement"): errors.append("family couldn't sign")
+    if "Three-Day Right to Cancel and two copies" in tm: errors.append("notice checkbox still there")
+    n = pg.locator("#modal #ctView canvas").count()
+    if n < 8: errors.append(f"contract pages not shown in the sheet: {n}")
+    if not pg.is_disabled("#modal #save"): errors.append("Sign isn't locked before scrolling")
+    shot(pg, "4a-family-viewer", False)
+    pg.check("#modal #sCon"); pg.fill("#modal #sName", "Kim Smith"); draw(pg, "#modal #sPad")
+    pg.evaluate("(() => { const b = document.querySelector('#modal #ctView'); b.scrollTop = b.scrollHeight / 2; b.dispatchEvent(new Event('scroll')); })()"); pg.wait_for_timeout(200)
+    if not pg.is_disabled("#modal #save"): errors.append("Sign unlocked halfway through")
+    pg.evaluate("(() => { const b = document.querySelector('#modal #ctView'); b.scrollTop = b.scrollHeight; b.dispatchEvent(new Event('scroll')); })()"); pg.wait_for_timeout(300)
+    if pg.is_disabled("#modal #save"): errors.append("Sign still locked at the end")
+    if "Read to the end" not in pg.inner_text("#modal #ctProg"): errors.append("read-to-the-end mark missing")
+    shot(pg, "4b-family-sign-ready", False); pg.click("#modal #save"); pg.wait_for_timeout(900)
+    sg = calls(pg, "sign_agreement")
+    if not sg: errors.append("family couldn't sign")
+    elif not sg[-1][2]["p_device"].startswith("Read all 9 pages"): errors.append("signing record doesn't say they read to the end: " + sg[-1][2]["p_device"][:60])
     if not calls(pg, "accept_estimate"): errors.append("signing didn't accept the estimate")
     if not any('"email":true' in (d or "") for u, d in apis if "agreement-pdf" in u): errors.append("signed copy not emailed")
     ctx.close()
@@ -147,11 +158,7 @@ with sync_playwright() as p:
         if want not in t: errors.append(f"office contract card missing {want!r}")
     shot(pg, "7-office")
     pg.goto(f"http://127.0.0.1:{PORT}/#estimate"); pg.wait_for_timeout(700); pg.click("main [data-act=est-log]"); pg.wait_for_timeout(300)
-    note = pg.inner_text("#modal #eLc") if pg.locator("#modal #eLc:not([hidden])").count() else ""
-    if "can still cancel" not in note: errors.append("log-work early note missing: " + note)
-    shot(pg, "8-log-note", False)
-    pg.evaluate("document.querySelector('#modal #eLd').value = new Date(Date.now()+6*864e5).toLocaleDateString('en-CA'); document.querySelector('#modal #eLd').dispatchEvent(new Event('input'))")
-    if pg.locator("#modal #eLc:not([hidden])").count(): errors.append("note shows after the earliest start")
+    if "cancel" in pg.inner_text("#modal").lower(): errors.append("log-work still talks about cancelling")
     pg.click("#modal [data-x]"); pg.wait_for_timeout(200)
     if pg.locator("#modal .discard").count(): pg.click("#modal [data-d=y]")
     pg.goto(f"http://127.0.0.1:{PORT}/#files"); pg.wait_for_timeout(600); pg.click("main [data-act=ct-record]"); pg.wait_for_timeout(300)
