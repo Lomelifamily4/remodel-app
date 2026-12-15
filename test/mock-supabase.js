@@ -124,6 +124,19 @@
         { id: "cl1", project_id: P2, vendor: "Chevron", total_cents: 4800, spent_on: d(0), category: "other" });
     }
   }
+  // Contracts (window.__CT = undefined | "draft" | "sent" | "signed" | "cancelled"; window.__NO_CT = contracts SQL not run).
+  if (!window.__NO_CT) DB.company_settings = [{ key: "contract", value: { legal_name: "Mason Pacific Construction, LLC", address: "1140 La Sombra Dr, San Marcos, CA 92078", phone: "(760) 505-7766", email: "bids@masonpacificconstruction.com", license: "1165129", cgl_carrier: "Farmers Insurance", cgl_phone: window.__CT_NOPHONE ? "" : "(800) 555-0100", signer_title: "Owner" } }];
+  DB.contract_cancellations = [];
+  if (MULTI && window.__CT) {
+    const dd = (n) => { const x = new Date(); x.setDate(x.getDate() + n); return x.toLocaleDateString("en-CA", { timeZone: "America/Los_Angeles" }); };
+    const C = { title: "Backyard demo", cancel_days: 3, company: DB.company_settings[0] ? DB.company_settings[0].value : {}, owner_names: "Kim Smith", owner_email: "kim@x.com", project_address: "123 Main St, Oceanside", proposal_date: dd(0), approx_start: dd(5), approx_finish: "About 2 working days", scope: "Remove the backyard hardscape.", lines: [{ title: "Demolition and removal", unit: "day", price_cents: 150000, est_qty: 2 }, { title: "Materials", unit: "at_cost", price_cents: 0, est_qty: 1 }], est_total_cents: 300000, terms: [], not_included: [] };
+    const st = window.__CT === "draft" ? "draft" : window.__CT === "sent" ? "sent" : "complete";
+    const ag = { id: "agc", project_id: P2, number: 5, level: 2, kind: "contract", audience: "money", title: "Contract: Backyard demo", summary: "Home improvement contract.", body: { estimate: true, contract: C, includes: [], excludes: [] }, amount_cents: 300000, days_impact: 0, status: st, content_hash: st === "draft" ? null : "hc", owner_signers: 1, rules: "california", sent_at: st === "draft" ? null : new Date().toISOString(), created_at: new Date().toISOString() };
+    if (st === "complete") Object.assign(ag, { completed_at: new Date().toISOString(), signed_on: dd(-1), cancel_by: dd(2), earliest_start: dd(3) });
+    if (window.__CT === "cancelled") { ag.cancelled_at = new Date().toISOString(); DB.contract_cancellations.push({ id: "cx1", agreement_id: "agc", project_id: P2, method: "app", sent_on: dd(0), on_time: true, recorded_by: "kim@x.com", created_at: ag.cancelled_at }); }
+    DB.agreements.push(ag);
+    if (DB.estimates[0] && st !== "draft") { DB.estimates[0].agreement_id = "agc"; if (st === "sent") DB.estimates[0].status = "sent"; }
+  }
   const JOB = (pid, name, role, money, extra) => Object.assign({ project_id: pid, name, role, language: LANG, sees_money: money, member_name: (DB.members.find((m) => m.email === ME) || { name: "Donna Office" }).name, address: "", is_pilot: false, status: "active", logo: "", company_role: null, lead_name: null, target_finish: null, job_role: role, settings: (DB.projects.find((x) => x.id === pid) || {}).settings || {} }, extra || {});
   function myJobs() {
     const jam = JOB(P, "Jamison Remodel", ROLE, true, { is_pilot: true, logo: "/brand/logo.png", lead_name: "Ramon Rodriguez", address: "Jamison home" });
@@ -144,9 +157,10 @@
       insert(p) { op = "insert"; payload = p; return self; }, update(p) { op = "update"; payload = p; return self; }, upsert(p) { op = "upsert"; payload = p; return self; },
       then(res, rej) {
         window.__CALLS.push([table, op, payload]);
+        if (window.__NO_CT && (table === "company_settings" || table === "contract_cancellations")) return Promise.resolve({ data: null, error: { message: "relation does not exist" } }).then(res, rej);
         let out;
         if (op === "insert" || op === "upsert") { const arr = (Array.isArray(payload) ? payload : [payload]).map((x) => Object.assign({ id: id(), created_at: new Date().toISOString() }, table === "message_reactions" ? { email: ME } : {}, x)); DB[table] = (DB[table] || []).concat(arr); out = single ? arr[0] : arr; }
-        else if (op === "update") { const hit = rows().filter((r) => filters.every((f) => f(r))); hit.forEach((r) => Object.assign(r, payload)); out = hit; }
+        else if (op === "update") { const hit = rows().filter((r) => filters.every((f) => f(r))); hit.forEach((r) => Object.assign(r, payload)); out = single ? hit[0] || null : hit; }
         else { const hit = rows().filter((r) => filters.every((f) => f(r))); out = single ? hit[0] || null : hit; }
         return Promise.resolve({ data: out, error: null }).then(res, rej);
       },
@@ -173,7 +187,8 @@
           if (fn === "my_projects") return { data: [{ project_id: P, name: "Jamison Remodel", role: ROLE, language: LANG, sees_money: true, member_name: DB.members.find((m) => m.email === ME).name }] };
           if (fn === "respond_access") return { data: args.p_version === 2 || args.p_version === 1 ? "ok" : "outdated" };
           if (fn === "mark_payment_sent") return { data: "ok" };
-          if (fn === "send_agreement") return { data: { ok: true, hash: "h2" } };
+          if (fn === "send_agreement") { const a = DB.agreements.find((x) => x.id === args.p_id); if (a) Object.assign(a, { status: "sent", sent_at: new Date().toISOString(), content_hash: "h2" }); return { data: { ok: true, hash: "h2" } }; }
+          if (fn === "cancel_contract" || fn === "record_contract_cancellation") { const a = DB.agreements.find((x) => x.id === args.p_id); if (!a || a.cancelled_at) return { data: { ok: false, code: "already_cancelled" } }; a.cancelled_at = new Date().toISOString(); DB.contract_cancellations.push({ id: id(), agreement_id: a.id, project_id: a.project_id, method: fn === "cancel_contract" ? "app" : args.p_method, sent_on: args.p_sent || a.signed_on, on_time: true, recorded_by: ME, created_at: a.cancelled_at }); return { data: { ok: true, on_time: true } }; }
           if (fn === "sign_agreement") return { data: { ok: true, complete: true } };
           if (fn === "approve_record") return { data: "ok" };
           if (fn === "log_crew_day") return TEAM_ONLY() ? { data: { ok: true, id: "cl9", hours: 8, cost_cents: 21600 } } : { data: { ok: false, code: "not_allowed" } };

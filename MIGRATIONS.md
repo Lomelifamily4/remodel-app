@@ -18,6 +18,8 @@
 6. A visit changes only through `publish_visit_version`, which makes a new version. Access confirmations point at one version, so a change makes older ones outdated automatically.
 7. Any SQL: Marc takes a backup first (Supabase → Database → Backups), then runs it.
 
+- 2026-12-15 contracts: two new tables (`company_settings`, `contract_cancellations`), four new columns on `agreements` (`signed_on`, `cancel_by`, `earliest_start`, `cancelled_at`), new functions and one new trigger. Safe to run twice. Run after the estimate-actual change.
+
 ## Fail-safes
 1. `audit_log` keeps every insert and update (who, when, old and new values).
 2. Supabase Pro daily backups (7 days).

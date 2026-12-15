@@ -303,6 +303,9 @@
     else if (role === "lead" || role === "admin") optional.estScope = sb.rpc("estimate_scope", { p: P }); // office team and no-money leads: scope, no prices
     if ((["owner", "admin"].includes(role) && seesMoney) || leadFullFlag) optional.estCosts = q("estimate_line_costs");
     if (role !== "sub") Object.assign(optional, { agreements: q("agreements", "*", (x) => x.is("archived_at", null).order("number")), agreementSigs: q("agreement_signatures", "*", (x) => x.order("created_at")), consents: q("esign_consents", "email,created_at") });
+    // Contracts: cancellations for everyone but subs; the company's contract details for whoever makes contracts.
+    if (role !== "sub") optional.cancellations = q("contract_cancellations", "*", (x) => x.order("created_at"));
+    if (["owner", "admin", "lead"].includes(role)) optional.contractDetails = sb.from("company_settings").select("value").eq("key", "contract").maybeSingle();
     const oKeys = Object.keys(optional); const oRes = Promise.all(oKeys.map((k) => optional[k]));
     const keys = Object.keys(tasks);
     const res = await Promise.all(keys.map((k) => tasks[k]));
@@ -2037,22 +2040,28 @@
     });
   }
   function modalSign(a) {
-    const en = L() === "en", consent = (S.D.consents || []).some((c) => c.email === S.email);
-    openModal(a.level === 2 ? (en ? "Sign" : "Firmar") + ` A-${a.number}` : (en ? "Confirm" : "Confirmar") + ` A-${a.number}`, `<div class="small">${esc(a.title)}${a.amount_cents ? " · " + (a.amount_cents > 0 ? "+" : "−") + fMoney(Math.abs(a.amount_cents)) : ""}${(a.body || {}).new_total_cents ? ` · ${en ? "new total" : "nuevo total"} ${fMoney(a.body.new_total_cents)}` : ""}</div>
-      ${consent ? "" : `<label class="check" style="align-items:flex-start;gap:12px"><span>${en ? "I agree to sign and receive agreements electronically. I can download a copy any time." : "Acepto firmar y recibir acuerdos de forma electrónica."}</span><input type="checkbox" id="sCon"></label>`}
+    const en = L() === "en", consent = (S.D.consents || []).some((c) => c.email === S.email), isCt = a.kind === "contract" && !!(a.body || {}).contract, C = isCt ? a.body.contract : null;
+    const days = isCt && C.cancel_days === 5 ? (en ? "Five" : "Cinco") : (en ? "Three" : "Tres");
+    openModal(isCt ? (en ? "Sign the contract" : "Firmar el contrato") : a.level === 2 ? (en ? "Sign" : "Firmar") + ` A-${a.number}` : (en ? "Confirm" : "Confirmar") + ` A-${a.number}`, `<div class="small">${isCt ? `${esc((C.company || {}).legal_name || "")} · ${esc(C.title)} · ${fMoney(a.amount_cents)}${C.lines.some((l) => l.unit === "at_cost") ? (en ? " + materials" : " + materiales") : ""}` : `${esc(a.title)}${a.amount_cents ? " · " + (a.amount_cents > 0 ? "+" : "−") + fMoney(Math.abs(a.amount_cents)) : ""}${(a.body || {}).new_total_cents ? ` · ${en ? "new total" : "nuevo total"} ${fMoney(a.body.new_total_cents)}` : ""}`}</div>
+      ${isCt ? `<button class="btn ghost" id="sRead">${ic("file", 18, 2)} ${en ? `Read the full contract` : "Leer el contrato completo"}</button><span class="small" id="sReadOk" style="margin-top:-6px">${(S.openedPdf || {})[a.id] ? "✓ " + (en ? "Opened" : "Abierto") : (en ? "Open it before you sign." : "Ábrelo antes de firmar.")}</span>` : ""}
+      ${consent ? "" : `<label class="check" style="align-items:flex-start;gap:12px"><span>${isCt ? (en ? "I agree to sign and receive this contract electronically. I can download a copy any time or ask for paper." : "Acepto firmar y recibir este contrato de forma electrónica.") : en ? "I agree to sign and receive agreements electronically. I can download a copy any time." : "Acepto firmar y recibir acuerdos de forma electrónica."}</span><input type="checkbox" id="sCon"></label>`}
       ${a.level === 2 ? `<label class="f">${en ? "Type your full name" : "Escribe tu nombre completo"}<input class="in" id="sName" value="${esc(S.myName || "")}"></label>${padHtml("sPad")}` : `<span class="muted">${en ? "Confirming saves this so nobody has to remember it. It doesn't change the contract." : "Confirmar lo guarda para que nadie tenga que recordarlo."}</span>`}
-      <button class="btn primary" id="save">${a.level === 2 ? (en ? "Sign" : "Firmar") : (en ? "Confirm" : "Confirmar")}</button>
-      <div class="small">${a.level === 2 ? (en ? "The project lead signed when sending it. Work starts only after it's signed." : "El encargado firmó al mandarlo.") : ""}</div>`, (m) => {
+      ${isCt ? `<label class="check" style="align-items:flex-start;gap:12px"><span>${en ? `I received the ${days}-Day Right to Cancel and two copies of the Notice of Cancellation (in the contract).` : `Recibí el aviso de ${days} días para cancelar y dos copias del Aviso de Cancelación.`}</span><input type="checkbox" id="sAck"></label>` : ""}
+      <button class="btn primary" id="save">${isCt ? (en ? "Sign the contract" : "Firmar el contrato") : a.level === 2 ? (en ? "Sign" : "Firmar") : (en ? "Confirm" : "Confirmar")}</button>
+      <div class="small">${isCt ? (en ? "The contractor signed when sending it. Your signed copy is saved in your Binder and emailed to you right away." : "La empresa firmó al mandarlo. Tu copia firmada se guarda y te llega por correo.") : a.level === 2 ? (en ? "The project lead signed when sending it. Work starts only after it's signed." : "El encargado firmó al mandarlo.") : ""}</div>`, (m) => {
       const pad = a.level === 2 ? sigPad(m, "sPad") : null;
+      const rd = m.querySelector("#sRead"); if (rd) rd.onclick = () => { openAgreementPdf(a); m.querySelector("#sReadOk").textContent = "✓ " + (en ? "Opened" : "Abierto"); };
       const cl = m.querySelector("[data-clear]"); if (cl) cl.onclick = () => pad.clear();
       m.querySelector("#save").onclick = (e) => saving(e.target, async () => {
+        if (isCt && !(S.openedPdf || {})[a.id]) throw new Error(en ? "Open and read the full contract first." : "Primero abre y lee el contrato.");
+        if (isCt && !m.querySelector("#sAck").checked) throw new Error(en ? "Check that you received the cancellation notice." : "Marca que recibiste el aviso de cancelación.");
         if (!consent) { if (!m.querySelector("#sCon").checked) throw new Error(en ? "Check the box to sign electronically." : "Marca la casilla para firmar."); const c = await sb.from("esign_consents").insert({ project_id: S.project.id, statement: "I agree to sign and receive agreements electronically. I can download a copy any time.", device: navigator.userAgent.slice(0, 180) }); if (c.error && !/duplicate/.test(c.error.message || "")) throw c.error; }
         let sig = null;
         if (a.level === 2) { if (val(m, "sName").length < 3) throw new Error(en ? "Type your full name." : "Escribe tu nombre completo."); if (pad.empty()) throw new Error(en ? "Sign in the box." : "Firma en el cuadro."); sig = await uploadSig(pad); }
         const r = await sb.rpc("sign_agreement", { p_id: a.id, p_name: a.level === 2 ? val(m, "sName") : S.myName || S.email, p_signature: sig, p_hash: a.content_hash, p_device: navigator.userAgent.slice(0, 180) });
         if (r.error) throw r.error;
         const res = r.data || {};
-        if (!res.ok) throw new Error({ changed: en ? "This changed since it was sent. Reopen it." : "Cambió. Ábrelo otra vez.", expired: en ? "This price expired. Ask the project lead for an updated price." : "Este precio venció.", already_signed: en ? "You already signed this." : "Ya firmaste.", not_allowed: en ? "Only Josh or Annabel can sign." : "Solo la familia firma." }[res.code] || t("not_saved"));
+        if (!res.ok) throw new Error({ changed: en ? "This changed since it was sent. Reopen it." : "Cambió. Ábrelo otra vez.", expired: en ? "This price expired. Ask the project lead for an updated price." : "Este precio venció.", already_signed: en ? "You already signed this." : "Ya firmaste.", not_allowed: en ? "Only the homeowner can sign." : "Solo la familia firma." }[res.code] || t("not_saved"));
         if (res.complete && a.kind === "change_order" && (a.body || {}).change_id) {
           const summary = `Change #${a.body.change_number} signed as agreement A-${a.number}: ${a.title} · ${(a.amount_cents >= 0 ? "+" : "−") + fMoney(Math.abs(a.amount_cents))} · ${a.days_impact || 0} days · ${a.summary}`;
           const ap = await sb.rpc("approve_record", { p_kind: "change", p_record: a.body.change_id, p_version: a.source_version || 1, p_decision: "approved", p_summary: summary, p_device: navigator.userAgent.slice(0, 180) });
@@ -2080,13 +2089,15 @@
     return r.data;
   }
   function modalSendAgreement(a) {
-    const en = L() === "en";
-    openModal(en ? `Sign and send A-${a.number}` : `Firmar y mandar A-${a.number}`, `${agrBody(a)}
-      <div class="small">${en ? "The family sees it in English." : "La familia lo ve en inglés."} ${a.owner_signers === 2 ? (en ? "Josh and Annabel both sign (over $5,000)." : "Firman Josh y Annabel (más de $5,000).") : ""}</div>
+    const en = L() === "en", isCt = a.kind === "contract" && !!(a.body || {}).contract, ctCo = isCt ? a.body.contract.company || {} : {};
+    openModal(isCt ? (en ? "Sign and send the contract" : "Firmar y mandar el contrato") : en ? `Sign and send A-${a.number}` : `Firmar y mandar A-${a.number}`, `${isCt ? `<section class="card" style="gap:4px"><div class="rowh small"><span>${esc(a.body.contract.title)}</span><b style="color:var(--ink)">${fMoney(a.amount_cents)}${a.body.contract.lines.some((l) => l.unit === "at_cost") ? (en ? " + materials" : " + materiales") : ""}</b></div><div class="rowh small"><span>${en ? "Owner" : "Dueño"}</span><b style="color:var(--ink)">${esc(a.body.contract.owner_names)}</b></div><div class="rowh small"><span>${en ? "Cancel window" : "Plazo para cancelar"}</span><b style="color:var(--ink)">${a.body.contract.cancel_days} ${en ? "business days after they sign" : "días hábiles después de firmar"}</b></div></section>` : agrBody(a)}
+      <div class="small">${en ? "The family sees it in English." : "La familia lo ve en inglés."} ${a.owner_signers === 2 ? (en ? `${famName()} both sign (over $5,000).` : `Firman ${famName()} (más de $5,000).`) : ""}</div>
       <label class="f">${en ? "Your full name" : "Tu nombre completo"}<input class="in" id="sName" value="${esc(S.myName || "")}"></label>${padHtml("sPad")}
-      <label class="check" style="align-items:flex-start;gap:12px"><span>${en ? "I sign for the contractor. We don't start this work until the family signs." : "Firmo como contratista. No empezamos este trabajo hasta que la familia firme."}</span><input type="checkbox" id="sOk"></label>
-      <button class="btn primary" id="save">${en ? "Sign and send" : "Firmar y mandar"}</button>`, (m) => {
+      ${isCt ? `<button class="btn ghost" id="sPrev">${ic("file", 18, 2)} ${en ? "Read the full contract" : "Leer el contrato completo"}</button>` : ""}
+      <label class="check" style="align-items:flex-start;gap:12px"><span>${isCt ? (en ? `I sign for ${esc(ctCo.legal_name || "the contractor")}. Work doesn't start until ${famName()} signs and the cancel window ends.` : `Firmo por ${esc(ctCo.legal_name || "la empresa")}. No empezamos hasta que ${famName()} firme y termine el plazo para cancelar.`) : en ? "I sign for the contractor. We don't start this work until the family signs." : "Firmo como contratista. No empezamos este trabajo hasta que la familia firme."}</span><input type="checkbox" id="sOk"></label>
+      <button class="btn primary" id="save">${isCt ? (en ? `Sign and send to ${famName()}` : `Firmar y mandar a ${famName()}`) : en ? "Sign and send" : "Firmar y mandar"}</button>${isCt ? `<span class="small">${en ? `${famName()} gets an email and sees it in their Binder.` : `${famName()} recibe un correo y lo ve en su Carpeta.`}</span>` : ""}`, (m) => {
       const pad = sigPad(m, "sPad"); m.querySelector("[data-clear]").onclick = () => pad.clear();
+      const pv = m.querySelector("#sPrev"); if (pv) pv.onclick = () => openAgreementPdf(a);
       m.querySelector("#save").onclick = (e) => saving(e.target, async () => {
         if (!m.querySelector("#sOk").checked) throw new Error(en ? "Check the box first." : "Marca la casilla.");
         if (val(m, "sName").length < 3 || pad.empty()) throw new Error(en ? "Type your name and sign." : "Escribe tu nombre y firma.");
@@ -2194,7 +2205,7 @@
   }
   const choiceAgreement = (sel) => (S.D.agreements || []).find((a) => a.source_kind === "selection" && a.source_id === sel.id && (a.body || {}).option_key === sel.chosen_option && a.status !== "void");
   async function openAgreementPdf(a) {
-    const en = L() === "en";
+    const en = L() === "en"; S.openedPdf = S.openedPdf || {}; S.openedPdf[a.id] = true;
     try {
       const { data } = await sb.auth.getSession(); const tok = data && data.session && data.session.access_token;
       const r = await fetch("/api/agreement-pdf", { method: "POST", headers: { authorization: "Bearer " + tok, "content-type": "application/json" }, body: JSON.stringify({ agreement_id: a.id }) });
@@ -2305,7 +2316,7 @@
       ${area(en ? "Documents (vault)" : "Documentos (archivo)", `${S.D.documents.length} ${en ? "files" : "archivos"} · ${en ? "contract, plans, uploads" : "contrato, planos, archivos"}`, 'data-go="docs"')}
       ${area(en ? "Daily log" : "Bitácora diaria", en ? "Everything that happened, by day" : "Todo lo que pasó, por día", 'data-go="log"')}
       ${ready ? area(en ? "For the bookkeeper" : "Para contabilidad", en ? "Download spreadsheet (CSV)" : "Descargar hoja (CSV)", 'data-act="export-csv"') : ""}</div></section>`;
-    return tiles + waiting + money + areas + `<div class="small">🔒 ${en ? "Team only. The family, designer and subcontractors never see this tab; theirs is called Binder." : "Solo el equipo. La familia, la diseñadora y los subcontratistas nunca ven esta pestaña; la de ellos se llama Carpeta."}</div>`;
+    return tiles + contractWindowCard() + waiting + money + areas + `<div class="small">🔒 ${en ? "Team only. The family, designer and subcontractors never see this tab; theirs is called Binder." : "Solo el equipo. La familia, la diseñadora y los subcontratistas nunca ven esta pestaña; la de ellos se llama Carpeta."}</div>`;
   }
   function modalOfficePrice() {
     const en = L() === "en";
@@ -2425,7 +2436,7 @@
     // hero first, then anything waiting, then how it works / the list, then money details, history and documents
     const heroEnd = pay.indexOf("</section>") + "</section>".length;
     const hero = S.seesMoney ? pay.slice(0, heroEnd) : "", rest = S.seesMoney ? pay.slice(heroEnd) : "";
-    return hero + familyEstimateCard() + agreementsSection() + calm + sendRamonCard() + how + rest + act + filesDocs();
+    return hero + contractWindowCard() + familyEstimateCard() + agreementsSection() + calm + sendRamonCard() + how + rest + act + filesDocs();
   }
   function filesPayments() {
     let money = "";
@@ -3219,6 +3230,10 @@
       case "all-jobs": location.hash = "jobs"; break;
       case "est-line": { const l = id ? (S.D.estLines || []).find((x) => x.id === id) : null; modalEstLine(l, !!el.dataset.addon); break; }
       case "est-line-view": { const l = estLinesAll().find((x) => x.id === id); if (l) openModal(esc(l.title), `<span class="small">${esc(estSeesPrices() ? priceTxt(l) : qtyTxt(l.est_qty, l.unit))}</span>${l.details ? `<p>${esc(l.details)}</p>` : ""}<span class="small">${qtyTxt(lineUsed(l), l.unit)} ${L() === "en" ? "used" : "usados"}</span>${estStatus() === "accepted" && l.section === "base" ? `<span class="small">${L() === "en" ? "Signed. A change is a change order." : "Firmado. Un cambio es una orden de cambio."}</span>` : ""}`); break; }
+      case "ct-make": modalMakeContract(); break;
+      case "ct-pdf": { const a = jobContract(); if (a) openAgreementPdf(a); } break;
+      case "ct-record": modalRecordCancel(); break;
+      case "ct-details": modalContractDetails(); break;
       case "est-send": try { await estSend(); } catch (e) { console.warn(e); toast(e.message || t("not_saved")); } break;
       case "est-notes": modalEstNotes(); break;
       case "est-log": modalEstLog(); break;
@@ -3603,7 +3618,9 @@
         <span class="small">${[T.days ? `${en ? "About" : "Aprox."} ${qtyTxt(T.days, "day")}` : "", T.daysUsed ? `${qtyTxt(T.daysUsed, "day")} ${en ? "worked so far" : "trabajados"}` : "", prices && T.usedCents ? `${fMoney(T.usedCents)} ${en ? "used so far" : "usado hasta hoy"}` : "", T.atCost ? (en ? "materials at cost, with receipts" : "materiales al costo con recibos") : ""].filter(Boolean).join(" · ")}</span>
         ${margin != null && isOwner() ? `<span class="small">${en ? "Your cost" : "Tu costo"} ${fMoney(T.cost)} · ${en ? "margin" : "margen"} <b>${margin}%</b> · ${en ? "only owners see this" : "solo dueños"}</span>` : ""}
         ${edit && !locked ? `<div class="row"><label class="btn ghost" style="position:relative">${ic("file", 18, 2)} ${en ? "Read proposal" : "Leer propuesta"}<input type="file" id="estPdf" accept="application/pdf,image/*" style="position:absolute;inset:0;opacity:0"></label><button class="btn ghost" data-act="est-line" data-id="">+ ${en ? "Line" : "Línea"}</button></div>` : ""}
-        ${edit && !locked && base.length ? `<button class="btn primary" data-act="est-send">${st === "sent" ? (en ? "Send the updated estimate to sign" : "Mandar presupuesto actualizado") : (en ? `Send to ${famName()} to sign` : `Mandar a ${famName()} para firmar`)}</button>` : ""}
+        ${edit && !locked && base.length ? (S.D.contractDetails !== undefined ? `<div class="card" style="gap:6px;border:2px solid var(--primary)"><b>${st === "sent" ? (en ? "Contract sent" : "Contrato enviado") : (en ? "Next: the contract" : "Siguiente: el contrato")}</b><span class="small" style="color:var(--ink)">${en ? `The app turns this estimate into a California home improvement contract with every required notice and the right to cancel. You sign first, then ${famName()} signs on their phone.` : `La app hace el contrato de California con este presupuesto. Firmas tú y luego ${famName()}.`}</span>
+          <button class="btn primary" data-act="ct-make">${st === "sent" ? (en ? "Make an updated contract" : "Hacer contrato actualizado") : (en ? "Make the contract" : "Hacer el contrato")}</button><span class="small">${en ? "Schedule the start at least 3 business days after they sign." : "Agenda el inicio al menos 3 días hábiles después de que firmen."}</span></div>`
+          : `<button class="btn primary" data-act="est-send">${st === "sent" ? (en ? "Send the updated estimate to sign" : "Mandar presupuesto actualizado") : (en ? `Send to ${famName()} to sign` : `Mandar a ${famName()} para firmar`)}</button>`) : ""}
         ${locked ? `<span class="small">${en ? "Signed: base lines are part of the contract. A change to them is a change order." : "Firmado: las líneas base son parte del contrato. Un cambio es una orden de cambio."}</span>` : ""}</section>
       ${isTeam() && base.some((l) => estCounts(l.unit)) ? `<section class="card"><div class="rowh"><div style="display:flex;flex-direction:column;gap:2px"><b>${en ? "Log the work done" : "Registrar lo trabajado"}</b><span class="small">${en ? "Days worked, loads hauled. The family sees it; you bill from it." : "Días trabajados, viajes. La familia lo ve; con eso cobras."}</span></div><button class="btn primary small" data-act="est-log" style="white-space:nowrap">${en ? "Log today" : "Registrar hoy"}</button></div>
         ${prices && seesProfit() && (ub.length || flatUnbilled().length || atCostUnbilled().length) ? `<div class="rowh"><span>${en ? "Ready to bill" : "Listo para cobrar"}: <b>${fMoney(ubCents + flatUnbilled().reduce((s2, l) => s2 + Number(l.unit_price_cents || 0), 0) + atCostUnbilled().reduce((s2, c) => s2 + costAmt(c), 0))}</b></span><button class="btn small ghost" data-act="est-bill">${en ? "Bill it" : "Cobrar"}</button></div>` : ""}
@@ -3741,12 +3758,193 @@
     await sb.from("estimates").update({ status: "sent", sent_at: new Date().toISOString(), agreement_id: r.data.id, updated_at: new Date().toISOString() }).eq("project_id", S.project.id);
     await loadAll(); modalSendAgreement(r.data);
   }
+  /* --------------------------- Contracts: a California home improvement contract made from the Estimate.
+     The content is copied into the agreement (body.contract) when it's made, so it's locked and fingerprinted when sent.
+     The database sets the cancel window when the family signs. Cancelling happens outside the app (the notice in the PDF); the team records it. */
+  const CA_HOL = (y) => { const nth = (m, wd, n) => { const d = new Date(Date.UTC(y, m, 1)); d.setUTCDate(1 + ((wd - d.getUTCDay() + 7) % 7) + (n - 1) * 7); return d.toISOString().slice(0, 10); };
+    const last = (m, wd) => { const d = new Date(Date.UTC(y, m + 1, 0)); d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() - wd + 7) % 7)); return d.toISOString().slice(0, 10); };
+    return [`${y}-01-01`, nth(1, 1, 3), last(4, 1), `${y}-07-04`, nth(8, 1, 1), nth(9, 1, 2), `${y}-11-11`, nth(10, 4, 4), `${y}-12-25`]; };
+  const caBiz = (s) => { const d = new Date(s + "T12:00:00Z"); return d.getUTCDay() !== 0 && !CA_HOL(d.getUTCFullYear()).includes(s); };
+  const addDay = (s, n) => { const d = new Date(s + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+  const caAfter = (s, n) => { let x = s; while (n > 0) { x = addDay(x, 1); if (caBiz(x)) n--; } return x; };
+  const caNext = (s) => { let x = addDay(s, 1); while (!caBiz(x)) x = addDay(x, 1); return x; };
+  const laToday = () => new Date().toLocaleDateString("en-CA", { timeZone: "America/Los_Angeles" });
+  const fLong = (s) => (s ? new Date(s + "T12:00:00Z").toLocaleDateString(L() === "en" ? "en-US" : "es-MX", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" }) : "");
+  const DEFAULT_TERMS = [
+    ["Permits, plans and drawings.", "Owner is responsible for obtaining and paying for all permits, plans, drawings, engineering, surveys and approvals required for this project, including any required by the city or county, the California Coastal Commission, or any homeowners association. Contractor will not begin work until Owner confirms in writing that all required permits are in hand or that none are required. Contractor is not responsible for delays, stop-work orders, fines or added costs caused by missing, late or incorrect permits, plans or drawings."],
+    ["Underground utilities.", "Contractor will contact Underground Service Alert (DigAlert, 811) before any excavation. DigAlert marks public utility lines only. Owner must disclose the location of all private underground lines, including irrigation, landscape lighting, private electrical, gas, drainage and sewer lines. Contractor is not responsible for damage to private lines that were not disclosed or marked."],
+    ["Concealed or unforeseen conditions.", "The price is based on visible conditions at the time of the walkthrough. If Contractor uncovers conditions that could not reasonably be seen, Contractor will notify Owner before proceeding, and any added work will be handled by written change order."],
+    ["Hazardous materials.", "This contract does not include testing, handling or removal of asbestos, lead, contaminated soil or other hazardous materials. If any are suspected, Contractor will stop work in the affected area and notify Owner. Testing and abatement, if required, are Owner's responsibility."],
+    ["Trees and existing landscape.", "Contractor will use reasonable care around existing trees, plantings, fences and structures to remain. Contractor is not responsible for the future health of existing trees or for settlement of areas that were not part of the scope."],
+    ["Change orders.", "Any change to the scope, price or schedule must be agreed in a written change order signed by Owner and Contractor before the changed work begins, stating the work, the change in price and any change in schedule."],
+    ["Unit-price billing.", "Items priced per day, per load or per unit are billed for the quantities actually done. Quantities shown are estimates. Owner will receive a written record of the days, loads or units with each invoice."],
+    ["Payment.", "Payment is due on each invoice for work performed and materials delivered, as set out in the Schedule of Progress Payments."],
+    ["Site access and conditions.", "Owner will provide clear access to the work area, a place to stage equipment, and access to water and power. Owner will move furniture and personal items from the work area before work begins. Contractor will leave the site broom-clean at the end of the job."],
+    ["Delays.", "Contractor is not responsible for delays caused by weather, permit or inspection timing, Owner-requested changes, unforeseen conditions, or other causes beyond Contractor's reasonable control."],
+    ["License and insurance.", "Contractor is licensed by the Contractors State License Board and carries workers' compensation and commercial general liability insurance. Certificates of insurance are available on request."],
+    ["Proposal validity.", "This proposal is valid for 30 days from the proposal date. It becomes a contract when signed and dated by both the Owner and the Contractor."],
+  ];
+  const FIXED_TERMS = (word) => [
+    ["Start of work and the right to cancel.", `Contractor will not begin any work, deliver equipment or remove anything from the property until the Owner's ${word}-business-day cancellation period has ended without a cancellation. If the Owner cancels within that period, Contractor will return any payment within 10 days, as stated in the Notice of Cancellation. A business day is any day except Sunday and the holidays listed in Civil Code section 1689.5.`],
+    ["Electronic signatures and copies.", "The parties agree that this contract, change orders and notices may be signed and delivered electronically, and that an electronic signature has the same effect as a handwritten one. The Owner may ask for a paper copy at any time at no charge. Signing electronically is optional; the Owner may sign on paper instead."],
+  ];
+  const coDetails = () => Object.assign({}, (S.D.contractDetails && S.D.contractDetails.value) || {});
+  const DETAIL_KEYS = [["legal_name", "Legal name", "Nombre legal"], ["address", "Business address", "Dirección"], ["phone", "Phone", "Teléfono"], ["email", "Email for cancellations", "Correo para cancelaciones"], ["license", "CSLB license #", "Licencia CSLB #"], ["cgl_carrier", "Liability insurer", "Aseguradora"], ["cgl_phone", "Insurer phone", "Teléfono de la aseguradora"], ["signer_title", "Your title when you sign", "Tu puesto al firmar"]];
+  const missingDetails = (c) => DETAIL_KEYS.filter(([k]) => k !== "signer_title" && !String(c[k] || "").trim()).map(([, en, es]) => (L() === "en" ? en : es));
+  // The contract agreement for this job's estimate (newest that isn't void), its cancellation, and its window.
+  const jobContract = () => (S.D.agreements || []).filter((a) => a.kind === "contract" && (a.body || {}).contract && a.status !== "void").sort((x, y) => y.number - x.number)[0] || null;
+  const contractCancel = (a) => a && (S.D.cancellations || []).find((x) => x.agreement_id === a.id);
+  const signedContract = () => { const a = jobContract(); return a && a.status === "complete" && a.cancel_by ? a : null; };
+
+  // Company owners: the contract details every new contract uses.
+  async function modalContractDetails(after) {
+    const en = L() === "en";
+    const r = await sb.from("company_settings").select("value").eq("key", "contract").maybeSingle();
+    if (r.error) { toast(en ? "Contract details aren't set up yet (run the contracts SQL)." : "Falta activar los contratos."); return; }
+    const c = (r.data && r.data.value) || {}, terms = (c.terms && c.terms.length ? c.terms : DEFAULT_TERMS);
+    openModal(en ? "Contract details" : "Datos del contrato", `<span class="small">${en ? "Company-wide. Every new contract uses these. A contract already sent keeps the details it was sent with." : "Para toda la empresa. Un contrato ya enviado no cambia."}</span>
+      ${DETAIL_KEYS.map(([k, e1, e2]) => `<label class="f">${en ? e1 : e2}<input class="in" id="cd_${k}" value="${esc(c[k] || "")}"${k === "cgl_phone" ? ` placeholder="${en ? "Needed before sending a contract" : "Necesario para mandar"}"` : ""}></label>`).join("")}
+      <label class="f">${en ? "Workers' comp" : "Compensación laboral"}<select class="in" id="cd_wc"><option value="yes">${en ? "Carries it for all employees" : "Tiene para todos los empleados"}</option><option value="exempt" ${/exempt/i.test(c.workers_comp || "") ? "selected" : ""}>${en ? "Exempt: no employees" : "Exento: sin empleados"}</option></select></label>
+      <label class="f">${en ? "Standard terms (one per paragraph; the first sentence is the heading)" : "Términos (uno por párrafo)"}<textarea class="in" id="cd_terms" rows="10">${esc(terms.map((t2) => t2[0] + " " + t2[1]).join("\n\n"))}</textarea></label>
+      <span class="small">${en ? "Two terms are always added: start of work and the right to cancel, and electronic signatures. The state notices are built in." : "Siempre se agregan el inicio y el derecho a cancelar, y las firmas electrónicas."}</span>
+      <button class="btn primary" id="save">${t("save")}</button>`, (m) => {
+      m.querySelector("#save").onclick = (e) => saving(e.target, async () => {
+        const v = {}; DETAIL_KEYS.forEach(([k]) => (v[k] = val(m, "cd_" + k)));
+        v.workers_comp = val(m, "cd_wc") === "exempt" ? "This contractor is exempt from workers' compensation insurance because it has no employees." : "This contractor carries workers' compensation insurance for all employees.";
+        v.terms = val(m, "cd_terms").split(/\n\s*\n/).map((p) => p.replace(/\s+/g, " ").trim()).filter(Boolean).map((p) => { const i = p.search(/\.\s/); return i > 0 && i < 80 ? [p.slice(0, i + 1), p.slice(i + 2)] : ["", p]; });
+        const w = await sb.from("company_settings").upsert({ key: "contract", value: Object.assign({}, c, v), updated_at: new Date().toISOString() }); if (w.error) throw w.error;
+        if (after) setTimeout(after, 400);
+      });
+    });
+  }
+
+  // Make the contract: job answers on top of the estimate and the company details. Preview (draft PDF) or go on to sign.
+  function modalMakeContract() {
+    const en = L() === "en", T = estTotals(), base = estBase(), det = coDetails();
+    const prev = (jobContract() && jobContract().status === "draft" ? jobContract().body.contract : null) || {};
+    const owners = (S.D.members || []).filter((m) => m.role === "decision" && m.status !== "removed" && m.sees_money !== false);
+    const signedToday = laToday(), soon = caNext(caAfter(signedToday, 3)), soon5 = caNext(caAfter(signedToday, 5));
+    const dpCap = Math.min(100000, Math.floor(T.total / 10));
+    const miss = missingDetails(det);
+    openModal(en ? "Make the contract" : "Hacer el contrato", `
+      ${miss.length ? `<div class="overnote"><b>${en ? "Contract details missing" : "Faltan datos del contrato"}:</b> ${esc(miss.join(", "))}. ${coOwner() ? `<button class="btn small ghost" id="ctDet" style="margin-top:6px">${en ? "Fill in contract details" : "Llenar datos"}</button>` : (en ? "Ask a company owner to fill them in." : "Pídele a un dueño que los llene.")}</div>` : ""}
+      <label class="f">${en ? "What the job is (contract title)" : "Título del contrato"}<input class="in" id="ctTitle" value="${esc(prev.title || S.project.name)}"></label>
+      <label class="f">${en ? "Owner name(s) on the contract" : "Nombre(s) del dueño"}<input class="in" id="ctOwn" value="${esc(prev.owner_names || owners.map((m) => m.name || m.email).join(" and "))}"></label>
+      <label class="f">${en ? "Project address" : "Dirección de la obra"}<input class="in" id="ctAddr" value="${esc(prev.project_address || S.project.address || "")}"></label>
+      <div class="f" style="font-size:13px;font-weight:600">${en ? "Is any owner 65 or older?" : "¿Algún dueño tiene 65 años o más?"}</div>
+      <div class="chips" id="ctAge"><button type="button" class="pill" data-age="3" aria-pressed="${prev.cancel_days === 3}">${en ? "No · 3 days to cancel" : "No · 3 días"}</button><button type="button" class="pill" data-age="5" aria-pressed="${prev.cancel_days === 5}">${en ? "Yes · 5 days to cancel" : "Sí · 5 días"}</button></div>
+      <div class="grid2"><label class="f">${en ? "Approximate start" : "Inicio aproximado"}<input class="in" type="date" id="ctStart" value="${esc(prev.approx_start || soon)}" min="${signedToday}"></label>
+        <label class="f">${en ? "Approximate finish" : "Fin aproximado"}<input class="in" id="ctFin" value="${esc(prev.approx_finish || (T.days ? `About ${T.days} working days after the start` : ""))}"></label></div>
+      <span class="small" id="ctSoon" style="margin-top:-6px"></span>
+      <div class="grid2"><label class="f">${en ? "Downpayment ($, blank for none)" : "Anticipo ($, vacío = ninguno)"}<input class="in" id="ctDp" inputmode="decimal" value="${prev.downpayment_cents ? prev.downpayment_cents / 100 : ""}"></label>
+        <label class="f">${en ? "Subcontractors" : "Subcontratistas"}<select class="in" id="ctSubs"><option value="no">${en ? "No" : "No"}</option><option value="yes" ${prev.subcontractors ? "selected" : ""}>${en ? "Yes" : "Sí"}</option></select></label></div>
+      <span class="small" style="margin-top:-6px">${en ? `Most it can be on this job: ${fMoney(dpCap)} ($1,000 or 10%, whichever is less).` : `Máximo en esta obra: ${fMoney(dpCap)}.`}</span>
+      <label class="f">${en ? "Scope of work" : "Alcance del trabajo"}<textarea class="in" id="ctScope" rows="4">${esc(prev.scope || "")}</textarea></label>
+      <span class="small">${en ? "Prices, what's not included and billing come from the estimate. License, insurance and terms come from Contract details. The contract is in English." : "Precios y notas vienen del presupuesto. El contrato es en inglés."}</span>
+      <div class="grid2"><button class="btn ghost" id="ctPrev">${ic("file", 18, 2)} ${en ? "Preview" : "Vista previa"}</button><button class="btn primary" id="ctNext">${en ? "Next: sign" : "Siguiente: firmar"}</button></div>`, (m) => {
+      let age = prev.cancel_days || null;
+      const soonNote = () => { const s = m.querySelector("#ctSoon"), st = val(m, "ctStart"), e1 = age === 5 ? soon5 : soon;
+        s.innerHTML = !age ? (en ? "Pick whether any owner is 65 or older." : "Escoge si algún dueño tiene 65+.") : st && st < e1 ? `<b style="color:var(--warn)">! ${en ? `If ${famName()} signs today, the earliest start is ${fLong(e1)}.` : `Si firman hoy, lo más pronto es ${fLong(e1)}.`}</b>` : `${en ? `If ${famName()} signs today, the earliest start is` : "Si firman hoy, lo más pronto es"} <b>${fLong(e1)}</b>.`; };
+      m.querySelectorAll("[data-age]").forEach((b) => (b.onclick = () => { age = Number(b.dataset.age); m.querySelectorAll("[data-age]").forEach((x) => x.setAttribute("aria-pressed", String(x === b))); soonNote(); }));
+      m.querySelector("#ctStart").addEventListener("input", soonNote); soonNote();
+      const det2 = m.querySelector("#ctDet"); if (det2) det2.onclick = () => { closeModal(true); modalContractDetails(() => modalMakeContract()); };
+      const build = () => {
+        if (missingDetails(coDetails()).length) throw new Error(en ? "Fill in the contract details first." : "Primero llena los datos del contrato.");
+        if (!age) throw new Error(en ? "Pick whether any owner is 65 or older." : "Escoge si algún dueño tiene 65+.");
+        if (val(m, "ctOwn").length < 2 || val(m, "ctAddr").length < 5) throw new Error(en ? "Add the owner name and project address." : "Agrega el nombre y la dirección.");
+        if (val(m, "ctScope").length < 10) throw new Error(en ? "Write the scope of work." : "Escribe el alcance.");
+        const dpTxt = val(m, "ctDp").replace(/[$,\s]/g, ""), dp = dpTxt ? Math.round(Number(dpTxt) * 100) : null;
+        if (dpTxt && !(dp >= 0)) throw new Error(en ? "The downpayment isn't a number." : "El anticipo no es número.");
+        if (dp && dp > dpCap) throw new Error(en ? `The downpayment can be at most ${fMoney(dpCap)} on this job.` : `El anticipo máximo es ${fMoney(dpCap)}.`);
+        return contractRow({ title: val(m, "ctTitle") || S.project.name, owner_names: val(m, "ctOwn"), project_address: val(m, "ctAddr"), cancel_days: age, approx_start: val(m, "ctStart") || null, approx_finish: val(m, "ctFin"), downpayment_cents: dp || null, subcontractors: val(m, "ctSubs") === "yes", scope: val(m, "ctScope") });
+      };
+      const go2 = async (btn, next) => { const old = btn.textContent; btn.disabled = true; btn.textContent = "…";
+        try { const a = await saveContractDraft(build()); if (next) { closeModal(true); await sendContract(a); } else { await loadAll(); openAgreementPdf(a); btn.disabled = false; btn.textContent = old; } }
+        catch (e) { console.warn(e); btn.disabled = false; btn.textContent = old; toast(e.message && e.message.length < 140 ? e.message : t("not_saved")); } };
+      m.querySelector("#ctPrev").onclick = (e) => go2(e.currentTarget, false);
+      m.querySelector("#ctNext").onclick = (e) => go2(e.currentTarget, true);
+    });
+  }
+  // The agreement row: the summary shown in the app, and body.contract (everything the PDF needs, copied in now).
+  function contractRow(ans) {
+    const T = estTotals(), base = estBase(), co = coDetails(), word = ans.cancel_days === 5 ? "five" : "three";
+    const owners = (S.D.members || []).filter((m) => m.role === "decision" && m.status !== "removed" && m.sees_money !== false);
+    const counted = base.filter((l) => estCounts(l.unit) && l.unit !== "each");
+    const billing = (counted.length ? "Billed for work done: " + counted.map((l) => `${fMoney(l.unit_price_cents)} ${unitTxt(l.unit)} (${l.title.toLowerCase()})`).join(", ") : "Billed for work done") + (base.some((l) => l.unit === "lump") ? "; flat items " + base.filter((l) => l.unit === "lump").map((l) => `${l.title.toLowerCase()} ${fMoney(l.unit_price_cents)}`).join(", ") : "") + (T.atCost ? "; materials at cost with receipts" : "") + ". Each payment is due on invoice for work completed and materials delivered. No payment is due for work not yet done.";
+    const notes = ((S.D.estimate || {}).notes || "").split(/\n+/).map((x) => x.replace(/^[•\-\s]+/, "").trim()).filter((x) => x && !/^not included:?$/i.test(x) && !/^no incluye:?$/i.test(x));
+    const terms = ((co.terms && co.terms.length ? co.terms : DEFAULT_TERMS).filter((t2) => !/right to cancel|electronic signatures/i.test(t2[0]))).concat(FIXED_TERMS(word));
+    const contract = Object.assign({ company: { legal_name: co.legal_name, address: co.address, phone: co.phone, email: co.email, license: co.license, cgl_carrier: co.cgl_carrier, cgl_phone: co.cgl_phone, workers_comp: co.workers_comp || "This contractor carries workers' compensation insurance for all employees.", signer_title: co.signer_title || "" },
+      owner_email: owners[0] ? owners[0].email : "", proposal_date: laToday(), substantial_commencement: "Delivery of equipment or materials to the site and the start of work.",
+      lines: base.map((l) => ({ title: l.title, details: l.details || "", unit: l.unit, price_cents: Number(l.unit_price_cents || 0), est_qty: Number(l.est_qty == null ? 1 : l.est_qty), section: "base" })),
+      est_total_cents: T.total, not_included: notes, progress_payments: billing, terms,
+      price_note: counted.length ? "Some items are priced per day, per load or per unit (see Itemized pricing); the final price is the actual quantities at those prices. Any change in scope needs a signed change order." : "Any change in scope needs a signed change order.",
+      pricing_notes: [counted.length ? "Items billed per day, per load or per unit use the quantities actually done. The quantities above are estimates; the Owner gets a written record with each invoice." : "", T.atCost ? "Materials are billed at cost, with receipts provided." : "", "Any work outside the scope above will be priced in a written change order before it starts."].filter(Boolean) }, ans);
+    const includes = base.map((l) => `${l.title}: ${priceTxt(l)}${estFree(l.unit) ? "" : " = " + fMoney(lineTotal(l))}${l.details ? " · " + l.details : ""}`);
+    return { project_id: S.project.id, level: 2, kind: "contract", audience: "money", title: `Contract: ${ans.title}`,
+      summary: `Home improvement contract with ${co.legal_name}: ${ans.title}. Estimated ${fMoney(T.total)}${T.atCost ? " plus materials at cost" : ""}${T.days ? `, about ${T.days} working days` : ""}. ${ans.cancel_days === 5 ? "Five" : "Three"} business days to cancel after you sign.`,
+      body: { estimate: true, contract, includes, excludes: notes, est_days: T.days || null, new_total_cents: T.total, payment_effect: billing },
+      amount_cents: T.total, days_impact: 0, owner_signers: Math.max(1, Math.min(owners.length, Math.abs(T.total) >= SIGN_LIMIT ? 2 : 1)), rules: "california" };
+  }
+  // Reuse this job's unsent draft; otherwise make a new one (a sent, unsigned one is voided when the new one is sent).
+  async function saveContractDraft(row) {
+    const cur = jobContract();
+    if (cur && cur.status === "draft") { const u = await sb.from("agreements").update(row).eq("id", cur.id).select().single(); if (u.error) throw u.error; return u.data; }
+    const nextN = ((S.D.agreements || []).reduce((mx, a) => Math.max(mx, a.number), 0) || 0) + 1;
+    const r = await sb.from("agreements").insert(Object.assign({ number: nextN, status: "draft" }, row)).select().single(); if (r.error) throw r.error; return r.data;
+  }
+  async function sendContract(a) {
+    // An older contract that was sent but not signed can't be signed any more once this one goes out.
+    const olds = (S.D.agreements || []).filter((x) => x.id !== a.id && x.kind === "contract" && ["draft", "sent", "partly_signed"].includes(x.status));
+    if (olds.length) { const sup = olds.find((x) => x.status !== "draft") || olds[0]; await sb.from("agreements").update({ supersedes: sup.id }).eq("id", a.id); for (const o of olds) await sb.from("agreements").update({ status: "void" }).eq("id", o.id); }
+    await sb.from("estimates").update({ status: "sent", sent_at: new Date().toISOString(), agreement_id: a.id, updated_at: new Date().toISOString() }).eq("project_id", S.project.id);
+    await loadAll(); modalSendAgreement((S.D.agreements || []).find((x) => x.id === a.id) || a);
+  }
+
+  // After it's signed: the window, for the family (with Cancel) and for the team (with record an outside cancellation).
+  function contractWindowCard() {
+    const a = signedContract(); if (!a) return "";
+    const en = L() === "en", x = contractCancel(a), fam = !isTeam();
+    if (x || a.cancelled_at) return `<section class="card warnc" style="gap:6px"><div class="rowh"><h2>${en ? "Contract cancelled" : "Contrato cancelado"}</h2><span class="chip c-err">✕ ${en ? "Cancelled" : "Cancelado"}</span></div>
+      <span class="small" style="color:var(--ink)">${x ? (x.method === "app" ? (en ? `Cancelled in the app on ${fLong(x.sent_on)}.` : `Cancelado en la app el ${fLong(x.sent_on)}.`) : (en ? `Cancellation sent by ${x.method} on ${fLong(x.sent_on)}${x.on_time ? "" : " (after the deadline)"}.` : `Cancelación por ${x.method} el ${fLong(x.sent_on)}.`)) : ""} ${en ? "Any payment made under it is returned within 10 days." : "Cualquier pago se regresa en 10 días."}</span>
+      <button class="btn small ghost" data-act="ct-pdf">${ic("file", 18, 2)} ${en ? "Open the cancelled copy" : "Abrir copia cancelada"}</button></section>`;
+    if (fam) return `<section class="card" style="gap:6px"><div class="rowh"><h2>${en ? "Your contract" : "Tu contrato"}</h2><span class="chip c-ok">✓ ${en ? "Signed by both" : "Firmado"}</span></div>
+      <span class="small">• ${en ? `You have ${((a.body || {}).contract || {}).cancel_days === 5 ? "5" : "3"} business days to cancel, using the Notice of Cancellation in your copy.` : `Tienes ${((a.body || {}).contract || {}).cancel_days === 5 ? "5" : "3"} días hábiles para cancelar con el Aviso de Cancelación de tu copia.`}</span>
+      <button class="btn small ghost" data-act="ct-pdf">${ic("file", 18, 2)} ${en ? "Open your signed copy" : "Abrir tu copia firmada"}</button></section>`;
+    return `<section class="card" style="gap:6px"><div class="rowh"><h2>${en ? "Contract" : "Contrato"}</h2><span class="chip c-ok">✓ ${en ? "Signed" : "Firmado"}</span></div>
+      <div class="rowh small"><span>${en ? "Signed by the owner" : "Firmado por el dueño"}</span><b style="color:var(--ink)">${fLong(a.signed_on)}</b></div>
+      <div class="rowh small"><span>${en ? "Cancel window ends" : "Termina el plazo para cancelar"}</span><b style="color:var(--ink)">${(en ? "Midnight, " : "Medianoche, ") + fLong(a.cancel_by)}</b></div>
+      <div class="rowh small"><span>${en ? "Earliest start" : "Lo más pronto para empezar"}</span><b style="color:var(--ink);font-size:15px">${fLong(a.earliest_start)}</b></div>
+      <div class="grid2"><button class="btn small ghost" data-act="ct-pdf">${ic("file", 18, 2)} ${en ? "Open PDF" : "Abrir PDF"}</button>${seesProfit() ? `<button class="btn small ghost" data-act="ct-record">${en ? "Owner cancelled by email or mail" : "El dueño canceló por correo"}</button>` : ""}</div></section>`;
+  }
+  function modalRecordCancel() {
+    const a = signedContract(), en = L() === "en"; if (!a) return;
+    openModal(en ? "Owner cancelled by email or mail" : "El dueño canceló por correo", `<span class="small">${en ? "Record a cancellation the owner sent outside the app. It's permanent, the price goes to $0 if it was on time, and everyone gets an email with the cancelled copy." : "Registra una cancelación hecha fuera de la app. Es permanente."}</span>
+      <label class="f">${en ? "How it came" : "Cómo llegó"}<select class="in" id="rxM"><option value="email">${en ? "Email" : "Correo electrónico"}</option><option value="mail">${en ? "Mail (use the postmark date)" : "Correo postal"}</option><option value="delivered">${en ? "Delivered by hand" : "En mano"}</option><option value="fax">Fax</option></select></label>
+      <label class="f">${en ? "Day the owner sent it" : "Día que lo mandó"}<input class="in" type="date" id="rxD" value="${laToday()}" min="${a.signed_on}" max="${laToday()}"></label>
+      <span class="small">${en ? `On time if sent by midnight ${fLong(a.cancel_by)}.` : `A tiempo si lo mandó antes de medianoche ${fLong(a.cancel_by)}.`}</span>
+      <label class="f">${en ? "Note (optional)" : "Nota (opcional)"}<input class="in" id="rxN"></label>
+      <button class="btn red" id="rxS">${en ? "Record the cancellation" : "Registrar la cancelación"}</button>`, (m) => {
+      m.querySelector("#rxS").onclick = (e) => saving(e.target, async () => {
+        const r = await sb.rpc("record_contract_cancellation", { p_id: a.id, p_method: val(m, "rxM"), p_sent: val(m, "rxD"), p_note: val(m, "rxN") }); if (r.error) throw r.error;
+        if (!(r.data || {}).ok) throw new Error(t("not_saved"));
+        api("agreement-pdf", { agreement_id: a.id, email: "cancel" }).catch(() => {});
+      });
+    });
+  }
+  // Logging work before the earliest start: one plain note, then it lets you (Marc's call).
+  function contractStartNote(day) {
+    const a = signedContract(); if (!a || a.cancelled_at || !day || day >= a.earliest_start) return "";
+    const en = L() === "en";
+    return `<b>${en ? `${famName()} can still cancel until midnight ${fLong(a.cancel_by)}.` : `${famName()} todavía puede cancelar hasta medianoche ${fLong(a.cancel_by)}.`}</b> ${en ? `Work logged before ${fLong(a.earliest_start)} is at your risk if they cancel.` : `Lo registrado antes de ${fLong(a.earliest_start)} es bajo tu riesgo si cancelan.`}`;
+  }
+
   // Log today: days worked / loads hauled per line. Permanent records (archive a mistake, add the right one).
   function modalEstLog() {
     const en = L() === "en", lines = estBase().concat(estAddons().filter((l) => addonState(l) === "approved")).filter((l) => estCounts(l.unit));
     const now = new Date(), hm = pad(now.getHours()) + ":" + pad(now.getMinutes());
     openModal(en ? "Log the work done" : "Registrar lo trabajado", `<div class="grid2"><label class="f">${en ? "Day" : "Día"}<input class="in" type="date" id="eLd" value="${today()}" max="${today()}"></label><label class="f">${en ? "Time" : "Hora"}<input class="in" type="time" id="eLt" value="${hm}"></label></div>
       <span class="small" style="margin-top:-6px">${en ? "Date and time fill in as now; change them if you're logging later." : "Fecha y hora son ahora; cámbialas si registras después."}</span>
+      <div class="overnote" id="eLc" ${contractStartNote(today()) ? "" : "hidden"}>${contractStartNote(today())}</div>
       <div class="list">${lines.map((l) => `<div class="item" style="cursor:default;flex-wrap:wrap"><div class="grow"><span class="ttl">${esc(l.title)}</span><span class="small">${ofTxt(lineUsed(l), l.est_qty, l.unit)} ${en ? "so far" : "hasta hoy"}</span></div>
         <div class="stepper"><button class="btn small ghost" data-dec="${l.id}" aria-label="${en ? "less" : "menos"}">−</button><input class="in" id="q_${l.id}" inputmode="decimal" value="0" style="width:64px;text-align:center" aria-label="${esc(l.title)}"><button class="btn small ghost" data-inc="${l.id}" aria-label="${en ? "more" : "más"}">+</button></div>
         <div class="overnote" id="ov_${l.id}" hidden style="flex-basis:100%"></div></div>`).join("")}</div>
@@ -3755,6 +3953,7 @@
       <button class="btn primary" id="eLs">${t("save")}</button><span class="small">${en ? "These are permanent records. If one is wrong, archive it and add the right one." : "Son registros permanentes."}</span>`, (m) => {
       let photo = null;
       const fam = famName();
+      m.querySelector("#eLd").addEventListener("input", () => { const n = contractStartNote(val(m, "eLd")), b = m.querySelector("#eLc"); b.innerHTML = n; b.hidden = !n; });
       const check = (id) => { const l = lines.find((x) => x.id === id), add = Number(val(m, "q_" + id) || 0), after = lineUsed(l) + add, box = m.querySelector("#ov_" + id);
         if (add > 0 && after > Number(l.est_qty || 0)) { const n = Math.round((after - Number(l.est_qty)) * 100) / 100; box.hidden = false;
           box.innerHTML = `<b>${en ? `This makes ${ofTxt(after, l.est_qty, l.unit)} estimated.` : `Quedan ${ofTxt(after, l.est_qty, l.unit)} estimados.`}</b> ${estSeesPrices() ? (en ? `Billed at ${fMoney(l.unit_price_cents)} ${unitTxt(l.unit)}, as agreed. ` : `Se cobra a ${fMoney(l.unit_price_cents)} ${unitTxt(l.unit)}, como se acordó. `) : ""}${en ? `When you save, ${fam} gets a heads-up: "${qtyTxt(n, l.unit)} more than estimated."` : `Al guardar, ${fam} recibe un aviso.`}`; }
@@ -4192,6 +4391,7 @@
       <section class="card"><div class="rowh"><h2>${en ? "Company" : "Empresa"}</h2><button class="btn small ghost" data-act="co-person">+ ${en ? "Add" : "Agregar"}</button></div>
       <span class="small">${en ? "Owners see every job, all money, company totals and backups. The office team runs every Mason Pacific job's day: no money, no totals, no backups, can't add people." : "Dueños: todo. Oficina: el día a día, sin dinero."}</span>
       <div class="list">${rows.map((p) => `<div class="item"><span class="grow"><span class="ttl">${esc(p.name || p.email)}</span><span class="small">${esc(p.email)} · ${p.language === "es-MX-SON" ? "Español" : "English"}</span></span><span class="chip ${p.role === "owner" ? "c-ok" : "c-mute"}">${p.role === "owner" ? (en ? "Owner" : "Dueño") : (en ? "Office team" : "Oficina")}</span>${p.email === S.email ? "" : `<button class="btn small ghost" data-act="co-person" data-email="${esc(p.email)}" aria-label="${esc(p.name || p.email)}">…</button>`}</div>`).join("")}</div></section>
+      <section class="card"><div class="rowh"><h2>${en ? "Contract details" : "Datos del contrato"}</h2><button class="btn small ghost" data-act="ct-details">${en ? "Edit" : "Editar"}</button></div><span class="small">${en ? "Legal name, license, insurance and standard terms. Every new contract uses them." : "Nombre legal, licencia, seguro y términos para cada contrato nuevo."}</span></section>
       <section class="card"><h2>${en ? "People on each job" : "Personas en cada obra"}</h2><div class="list">${S.jobs.map((j) => `<button class="item" data-job="${j.project_id}" data-to="people">${logoTile(j, "sm")}<span class="grow"><span class="ttl">${esc(j.name)}</span></span><span class="small">${en ? "People" : "Personas"} ›</span></button>`).join("")}</div></section>`;
   }
   async function loadCoPeople() {
@@ -4341,6 +4541,7 @@
       case "new-job": modalJob(null); break;
       case "job-person": modalJobPerson(null, "lead"); break;
       case "co-person": modalCoPerson(el.dataset.email); break;
+      case "ct-details": modalContractDetails(); break;
       case "co-go": location.hash = "jobs/" + el.dataset.to; break;
       case "co-retry": S.sumAt = 0; loadSummaries(true); break;
       case "bk-retry": S.bk = null; loadBackupHealth(); break;

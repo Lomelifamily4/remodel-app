@@ -3,6 +3,7 @@
 // With email: true and a complete agreement, it emails the PDF to the family and the team.
 import { json, bearer, db, asUser, isUuid, configured, sendEmail, emailHtml } from "../../lib/server.js";
 import { PDFDocument, StandardFonts, rgb } from "../../lib/vendor/pdf-lib.esm.min.js";
+import { buildContractPdf } from "../../lib/contract-pdf.js";
 
 const INK = rgb(0.098, 0.169, 0.22), MUTED = rgb(0.30, 0.37, 0.42), LINE = rgb(0.87, 0.84, 0.78);
 // Standard PDF fonts only know Western characters: swap the few we use and drop anything else.
@@ -102,6 +103,24 @@ export async function buildPdf(env, a, sigs, project, owners) {
   return await doc.save();
 }
 
+// The full California contract: signature images from storage, consents, any cancellation, the MP logo.
+async function contractPdf(env, a, sigs) {
+  const withImg = [];
+  for (const s of sigs) {
+    let image = null;
+    if (s.signature_attachment_id && env.FILES) {
+      try { const att = (await db(env, "GET", `attachments?id=eq.${s.signature_attachment_id}&select=storage_key`))[0]; const obj = att && (await env.FILES.get(att.storage_key)); if (obj) image = new Uint8Array(await obj.arrayBuffer()); } catch (e) {}
+    }
+    withImg.push({ ...s, image });
+  }
+  const consents = (await db(env, "GET", `esign_consents?project_id=eq.${a.project_id}&select=email,created_at&order=created_at`)) || [];
+  const signers = new Set(sigs.map((s) => s.email));
+  const cancellation = a.cancelled_at ? ((await db(env, "GET", `contract_cancellations?agreement_id=eq.${a.id}&select=*`)) || [])[0] : null;
+  let logoPng = null;
+  try { const r = env.ASSETS ? await env.ASSETS.fetch(new Request("https://assets.local/brand/mp-logo-pdf.png")) : null; if (r && r.ok) logoPng = new Uint8Array(await r.arrayBuffer()); } catch (e) {}
+  return buildContractPdf(a, withImg, { logoPng, consents: consents.filter((c) => signers.has(c.email)), cancellation });
+}
+
 export async function onRequestPost({ request, env }) {
   if (!configured(env) || !env.FILES) return json({ ok: false, code: "not_configured" }, 503);
   let body; try { body = await request.json(); } catch (e) { body = {}; }
@@ -111,13 +130,26 @@ export async function onRequestPost({ request, env }) {
   const seen = await asUser(env, token, "GET", `agreements?id=eq.${body.agreement_id}&select=*`);
   const a = Array.isArray(seen) && seen[0];
   if (!a) return json({ ok: false, code: "not_found" }, 404);
-  if (a.status === "draft") return json({ ok: false, code: "not_sent" }, 409);
+  const isContract = a.kind === "contract" && a.body && a.body.contract;
+  // A draft is only ever a preview of a full contract, for the team (the database only shows drafts to the team).
+  if (a.status === "draft" && !isContract) return json({ ok: false, code: "not_sent" }, 409);
   const sigs = (await db(env, "GET", `agreement_signatures?agreement_id=eq.${a.id}&order=created_at&select=*`)) || [];
   const project = (await db(env, "GET", `projects?id=eq.${a.project_id}&select=name,branding,settings`))[0] || {};
   const members = (await db(env, "GET", `members?project_id=eq.${a.project_id}&status=eq.active&select=email,name,role,sees_money`)) || [];
   const owners = members.filter((m) => m.role === "decision").map((m) => m.name || m.email);
-  const pdf = await buildPdf(env, a, sigs, project, owners);
-  const fname = `Agreement-A-${a.number}.pdf`;
+  const pdf = isContract ? await contractPdf(env, a, sigs) : await buildPdf(env, a, sigs, project, owners);
+  const fname = isContract ? `Contract-A-${a.number}${a.cancelled_at ? "-cancelled" : ""}.pdf` : `Agreement-A-${a.number}.pdf`;
+  if (body.email === "cancel") {
+    // Sent once, right after a cancellation: to the family and the team, with the cancelled copy.
+    if (!isContract || !a.cancelled_at || Date.now() - new Date(a.cancelled_at).getTime() > 15 * 60 * 1000) return json({ ok: false, code: "not_cancelled" }, 409);
+    const x = (await db(env, "GET", `contract_cancellations?agreement_id=eq.${a.id}&select=*`))[0] || {};
+    const to = members.filter((m) => ["owner", "admin", "lead"].includes(m.role) || (m.role === "decision" && m.sees_money));
+    const line = `Contract A-${a.number} (${a.body.contract.title || a.title}) was cancelled (notice received by ${x.method}) on ${new Date(a.cancelled_at).toLocaleString("en-US", { timeZone: "America/Los_Angeles", dateStyle: "medium", timeStyle: "short" })}.`;
+    const refund = "Any payment made under this contract is returned within 10 days.";
+    let sent = 0;
+    for (const m of to) { const r = await sendEmail(env, { to: m.email, subject: `Contract cancelled: ${a.body.contract.title || a.title}`, text: `${line} ${refund}`, html: emailHtml([line, refund, "The cancelled copy is attached and kept in the app."]), attachments: [{ filename: fname, content: b64(pdf) }] }); if (r.ok) sent++; }
+    return json({ ok: true, emailed: sent });
+  }
   if (body.email) {
     if (a.status !== "complete") return json({ ok: false, code: "not_complete" }, 409);
     if (Date.now() - new Date(a.completed_at).getTime() > 15 * 60 * 1000) return json({ ok: false, code: "already_sent" }, 409); // emailed once, right when it completes
@@ -125,7 +157,10 @@ export async function onRequestPost({ request, env }) {
     const att = [{ filename: fname, content: b64(pdf) }];
     let sent = 0;
     for (const m of to) {
-      const r = await sendEmail(env, { to: m.email, subject: `Agreement A-${a.number}: ${a.title}`, text: `Agreement A-${a.number} (${a.title}) is complete. The PDF is attached and saved in the app under Agreements.`, html: emailHtml([`Agreement A-${a.number} (${a.title}) is complete.`, "The PDF is attached and saved in the app under Agreements."]), attachments: att });
+      const msg = isContract
+        ? [`Your contract (${a.body.contract.title || a.title}) is signed by everyone. Your signed copy is attached and saved in the app's Binder.`, `• You have ${a.body.contract.cancel_days === 5 ? 5 : 3} business days to cancel, using the Notice of Cancellation in your copy.`]
+        : [`Agreement A-${a.number} (${a.title}) is complete.`, "The PDF is attached and saved in the app under Agreements."];
+      const r = await sendEmail(env, { to: m.email, subject: isContract ? `Signed contract: ${a.body.contract.title || a.title}` : `Agreement A-${a.number}: ${a.title}`, text: msg.join(" "), html: emailHtml(msg), attachments: att });
       if (r.ok) sent++;
     }
     return json({ ok: true, emailed: sent });

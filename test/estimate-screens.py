@@ -1,3 +1,4 @@
+# The old send-to-sign flow (before the contracts SQL); the contract flow is tested in contract-screens.py.
 # Estimate: team builds it (read a proposal PDF, lines, your cost and margin), sends it to sign, logs days and loads,
 # bills the work done, puts per-day work on the schedule; the family sees the budget and asks for add-ons; a lead
 # without money sees scope and quantities only. Privacy: no cost or margin for the family, no prices for that lead.
@@ -26,7 +27,7 @@ with sync_playwright() as p:
     b = p.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--no-sandbox"])
     def ctx_for(multi, role, me, est="accepted", extra=""):
         ctx = b.new_context(viewport={"width": W, "height": 844}, device_scale_factor=2, timezone_id="UTC")
-        ctx.add_init_script(f"window.__MULTI={json.dumps(multi)};window.__ROLE='{role}';window.__ME='{me}';window.__LANG='en';window.__EST={json.dumps(est)};{extra}localStorage.clear();")
+        ctx.add_init_script(f"window.__MULTI={json.dumps(multi)};window.__ROLE='{role}';window.__ME='{me}';window.__LANG='en';window.__EST={json.dumps(est)};window.__NO_CT=true;{extra}localStorage.clear();")
         ctx.route("**/api/**", api); ctx.route("https://fonts.googleapis.com/**", lambda r: r.fulfill(status=200, content_type="text/css", body=""))
         pg = ctx.new_page(); tag = f"{multi}-{est}"
         pg.on("console", lambda m, tag=tag: errors.append(f"{tag} console: {m.text}") if m.type == "error" else None)
