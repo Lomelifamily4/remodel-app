@@ -50,7 +50,7 @@ with sync_playwright() as p:
     def toast(pg): return pg.inner_text("#toast")
 
     # ---------- 1. Owner makes the contract from a draft estimate
-    ctx, pg = ctx_for("owner", "owner", "marc@masonpacificconstruction.com", est="draft")
+    ctx, pg = ctx_for("owner", "owner", "marc@masonpacificconstruction.com", est="draft", extra="window.__CT_PHOTOS=true;")
     into_smith(pg); pg.goto(f"http://127.0.0.1:{PORT}/#estimate"); pg.wait_for_timeout(900)
     t = pg.inner_text("main")
     for want in ["Next: the contract", "Make the contract", "3 business days"]:
@@ -83,6 +83,15 @@ with sync_playwright() as p:
     pg.click("#modal #ctPick"); pg.wait_for_timeout(300)
     if pg.locator("#modal #ctGrid:not([hidden])").count() != 1: errors.append("job photo picker didn't open")
     shot(pg, "2b-make-pictures", False)
+    pks = pg.locator("#modal #ctGrid [data-pk]")
+    if pks.count():
+        pks.first.click(); pg.wait_for_timeout(150)
+        if pg.locator("#modal .ctphrow").count() != 2 or "2 of 6" not in pg.inner_text("#modal #ctPhN"): errors.append("picking a job photo didn't add it")
+        if pks.first.get_attribute("aria-pressed") != "true": errors.append("picked job photo not marked")
+        pks.first.click(); pg.wait_for_timeout(150)
+        if pg.locator("#modal .ctphrow").count() != 1 or pks.first.get_attribute("aria-pressed") != "false": errors.append("tapping a picked job photo again didn't take it out")
+        if pg.input_value("#modal #phc_0") != "After demolition": errors.append("caption lost when un-picking")
+    else: errors.append("mock has no job photos to pick")
     pg.click("#modal #ctPrev"); pg.wait_for_timeout(900)
     ins = pg.evaluate("window.__CALLS.filter(c => c[0]==='agreements' && c[1]==='insert').map(c => c[2])")
     if not ins: errors.append("preview didn't save a draft")
@@ -103,6 +112,20 @@ with sync_playwright() as p:
     for want in ["Sign and send the contract", "I sign for Mason Pacific Construction, LLC. Work doesn't start until Kim signs.", "Read the full contract", "Sign and send to Kim"]:
         if want not in tm: errors.append(f"send modal missing {want!r}: {tm[:300]}")
     shot(pg, "3-owner-sign", False)
+    # Before signing: go back, take the picture out, and the same draft is updated with no picture
+    if pg.locator("#modal #sEdit").count() != 1: errors.append("no Edit pictures or details on the sign sheet")
+    else:
+        pg.click("#modal #sEdit"); pg.wait_for_timeout(500)
+        if pg.locator("#modal .ctphrow").count() != 1: errors.append("Edit didn't bring back the draft's picture")
+        pg.click("#modal [data-phx='0']"); pg.wait_for_timeout(150)
+        if pg.locator("#modal .ctphrow").count() != 0 or "No pictures" not in pg.inner_text("#modal #ctPhN"): errors.append("Remove didn't take the picture out")
+        if "stays in the job" not in toast(pg): errors.append("no removed toast: " + toast(pg))
+        shot(pg, "3b-removed-picture", False)
+        pg.click("#modal #ctNext"); pg.wait_for_timeout(1200)
+        ups = pg.evaluate("window.__CALLS.filter(c => c[0]==='agreements' && c[1]==='update' && c[2].body).map(c => c[2])")
+        if not ups or ups[-1]["body"]["contract"].get("photos") != []: errors.append(f"draft not updated without the picture: {ups[-1]['body']['contract'].get('photos') if ups else None}")
+        if len(pg.evaluate("window.__CALLS.filter(c => c[0]==='agreements' && c[1]==='insert')")) != 1: errors.append("editing made a second draft")
+        if "Sign and send the contract" not in (pg.inner_text("#modal") if pg.locator("#modal").count() else ""): errors.append("didn't come back to the sign sheet")
     pg.fill("#modal #sName", "Marc Lomeli"); pg.check("#modal #sOk"); draw(pg, "#modal #sPad"); pg.click("#modal #save"); pg.wait_for_timeout(800)
     if not calls(pg, "send_agreement"): errors.append("contractor didn't sign and send")
     ctx.close()
