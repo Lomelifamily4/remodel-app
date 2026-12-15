@@ -100,7 +100,7 @@ with sync_playwright() as p:
     est_up = pg.evaluate("window.__CALLS.filter(c => c[0]==='estimates' && c[1]==='update').map(c => c[2])")
     if not any(x.get("status") == "sent" for x in est_up): errors.append("estimate not marked sent")
     tm = pg.inner_text("#modal") if pg.locator("#modal").count() else ""
-    for want in ["Sign and send the contract", "I sign for Mason Pacific Construction, LLC", "Read the full contract", "Sign and send to Kim"]:
+    for want in ["Sign and send the contract", "I sign for Mason Pacific Construction, LLC. Work doesn't start until Kim signs.", "Read the full contract", "Sign and send to Kim"]:
         if want not in tm: errors.append(f"send modal missing {want!r}: {tm[:300]}")
     shot(pg, "3-owner-sign", False)
     pg.fill("#modal #sName", "Marc Lomeli"); pg.check("#modal #sOk"); draw(pg, "#modal #sPad"); pg.click("#modal #save"); pg.wait_for_timeout(800)
@@ -147,10 +147,11 @@ with sync_playwright() as p:
     if not any('"email":true' in (d or "") for u, d in apis if "agreement-pdf" in u): errors.append("signed copy not emailed")
     ctx.close()
 
-    # ---------- 4. Family after signing: a quiet card, one line about cancelling, no cancel button
+    # ---------- 4. Family after signing: a quiet card, nothing about cancelling (it's only in the PDF)
     ctx, pg = ctx_for("family", "decision", "kim@x.com", est="accepted", extra="window.__CT='signed';")
     into_smith(pg); pg.goto(f"http://127.0.0.1:{PORT}/#files"); pg.wait_for_timeout(900); t = pg.inner_text("main")
-    for want in ["Your contract", "Signed by both", "3 business days to cancel", "Open your signed copy"]:
+    if "cancel" in t.lower(): errors.append("family card still mentions cancelling")
+    for want in ["Your contract", "Signed by both", "Open your signed copy"]:
         if want not in t: errors.append(f"family card missing {want!r}")
     if pg.locator("main [data-act=ct-cancel]").count() or "Cancel this contract" in t: errors.append("family still has an in-app cancel")
     shot(pg, "5-family-signed"); ctx.close()

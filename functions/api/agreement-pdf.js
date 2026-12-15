@@ -165,7 +165,7 @@ export async function onRequestPost({ request, env }) {
     let sent = 0;
     for (const m of to) {
       const msg = isContract
-        ? [`Your contract (${a.body.contract.title || a.title}) is signed by everyone. Your signed copy is attached and saved in the app's Binder.`, `• You have ${a.body.contract.cancel_days === 5 ? 5 : 3} business days to cancel, using the Notice of Cancellation in your copy.`]
+        ? [`Your contract (${a.body.contract.title || a.title}) is signed by everyone. Your signed copy is attached and saved in the app's Binder.`]
         : [`Agreement A-${a.number} (${a.title}) is complete.`, "The PDF is attached and saved in the app under Agreements."];
       const r = await sendEmail(env, { to: m.email, subject: isContract ? `Signed contract: ${a.body.contract.title || a.title}` : `Agreement A-${a.number}: ${a.title}`, text: msg.join(" "), html: emailHtml(msg), attachments: att });
       if (r.ok) sent++;
