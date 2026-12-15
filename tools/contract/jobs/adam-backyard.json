@@ -1,0 +1,67 @@
+{
+  "doc_id": "MP-2026-001 Backyard Demo",
+  "title": "Backyard Demolition and Light Leveling",
+  "proposal_date": "2026-12-13",
+  "transaction_date": null,
+  "owner_65_or_older": false,
+  "contractor": {
+    "legal_name": "Mason Pacific Construction, LLC",
+    "address": "1140 La Sombra Dr, San Marcos, CA 92078",
+    "phone": "(760) 505-7766",
+    "email": "bids@masonpacificconstruction.com",
+    "license": "1165129",
+    "signer_title": "Owner"
+  },
+  "owner": { "name": "", "phone": "", "email": "adam@thesandiegohouseclub.com" },
+  "project_address": "3736 Louisiana Street, San Diego, CA 92104",
+  "approx_start_note": "To be scheduled with the Owner",
+  "approx_completion_note": "About 2 working days after the start, weather and site conditions permitting",
+  "substantial_commencement": "Delivery of equipment to the site and the start of demolition.",
+  "subcontractors": false,
+  "downpayment_cents": null,
+  "scope": "Removal and demolition of the existing backyard hardscape and debris as walked on site, followed by light leveling of the area so it is ready for the next phase. This contract covers demolition and site preparation only.",
+  "lines": [
+    { "title": "Demolition and removal", "details": "Demo crew removes existing hardscape and debris as walked on site. Includes a full Mason Pacific crew plus our own equipment on site.", "unit": "day", "price_cents": 150000, "est_qty": 2 },
+    { "title": "Light leveling", "details": "Light grading and leveling after removal", "unit": "included", "price_cents": 0, "included_in": "day rate" },
+    { "title": "Portable restroom", "details": "Port-a-potty on site for the duration of work", "unit": "lump", "price_cents": 15000 },
+    { "title": "Debris haul-off", "details": "Load and haul demo debris to the dump", "unit": "load", "price_cents": 30000, "est_qty": 2 },
+    { "title": "Materials", "details": "Any materials brought in", "unit": "at_cost", "price_cents": 0 }
+  ],
+  "pricing_notes": [
+    "Demolition is billed per day worked and haul-off per load actually hauled. The day and load counts above are estimates; the Owner gets a written record of days worked and loads hauled with each invoice.",
+    "If the work will run past the estimated days or loads, Contractor will tell the Owner before going over.",
+    "Materials are billed at cost, with receipts provided.",
+    "Any work outside the scope above will be priced in a written change order before it starts."
+  ],
+  "not_included": [
+    "Electrical, plumbing and gas work (including the stackable washer/dryer gas line and vent)",
+    "Drywall",
+    "Landscaping, tropical plants and the water fountain",
+    "New hardscape, installations or finish work"
+  ],
+  "photos": [
+    { "file": "photos/adam-current.jpg", "caption": "Current condition" },
+    { "file": "photos/adam-after-concept.jpg", "caption": "After demolition and light leveling: AI-generated concept for illustration only; actual conditions after removal may vary." }
+  ],
+  "terms": [
+    ["Permits, plans and drawings.", "Owner is solely responsible for obtaining and paying for all permits, plans, drawings, engineering, surveys and approvals required for this project, including any required by the City or County of San Diego Development Services, the California Coastal Commission, or any homeowners association. Contractor will not begin work until Owner confirms in writing that all required permits are in hand or that none are required. Contractor is not responsible for delays, stop-work orders, fines or added costs caused by missing, late or incorrect permits, plans or drawings."],
+    ["Underground utilities.", "Contractor will contact Underground Service Alert (DigAlert, 811) before any excavation. DigAlert marks public utility lines only. Owner must disclose the location of all private underground lines, including irrigation, landscape lighting, private electrical, gas, drainage and sewer lines. Contractor is not responsible for damage to private lines that were not disclosed or marked."],
+    ["Concealed or unforeseen conditions.", "This price is based on visible site conditions at the time of the walkthrough. If Contractor uncovers conditions that could not reasonably be seen, such as buried concrete or debris, extra base layers, large roots, or poor or saturated soil, Contractor will notify Owner before proceeding, and any added work will be handled by written change order."],
+    ["Hazardous materials.", "This contract does not include testing, handling or removal of asbestos, lead, contaminated soil or other hazardous materials. If any are suspected, Contractor will stop work in the affected area and notify Owner. Testing and abatement, if required, are Owner's responsibility."],
+    ["Trees and existing landscape.", "Contractor will use reasonable care around existing trees, plantings, fences and structures to remain. Removal of hardscape near trees may expose or disturb roots. Contractor is not responsible for the future health of existing trees or for settlement of areas that were not part of the scope."],
+    ["Change orders.", "Any change to the scope, price or schedule must be agreed in a written change order signed by Owner and Contractor before the changed work begins, stating the work, the change in price and any change in schedule."],
+    ["Day-rate and per-load billing.", "Demolition is billed at the stated day rate for each day worked on site; haul-off is billed per load actually hauled. Quantities shown are estimates. Owner will receive a written record of days worked and loads hauled with each invoice."],
+    ["Payment.", "Payment is due on each invoice for work performed and materials delivered, as set out in the Schedule of Progress Payments."],
+    ["Site access and conditions.", "Owner will provide clear access to the work area, a place to stage equipment and the portable restroom, and access to water. Owner will remove or relocate furniture and personal items from the work area before work begins. Contractor will leave the site broom-clean at the end of the job."],
+    ["Delays.", "Contractor is not responsible for delays caused by weather, permit or inspection timing, Owner-requested changes, unforeseen conditions, or other causes beyond Contractor's reasonable control."],
+    ["License and insurance.", "Mason Pacific Construction, LLC is licensed by the Contractors State License Board, License #1165129, and carries workers' compensation and commercial general liability insurance. Certificates of insurance are available on request."],
+    ["Proposal validity.", "This proposal is valid for 30 days from the proposal date. It becomes a contract when signed and dated by both the Owner and the Contractor."]
+  ],
+  "progress_payments": "Demolition is invoiced at $1,500 per day worked; haul-off at $300 per load hauled; portable restroom $150; materials at cost with receipts. Each payment is due on invoice for work completed and materials delivered. No payment is due for work not yet done.",
+  "insurance": {
+    "cgl_carrier": "Farmers Insurance",
+    "cgl_phone": "",
+    "workers_comp": "This contractor carries workers' compensation insurance for all employees."
+  },
+  "other_documents": ""
+}
