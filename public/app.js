@@ -3564,9 +3564,11 @@
   const estUsageOf = (l) => (S.D.estUsage || []).filter((u) => u.line_id === l.id && !u.archived_at);
   const lineUsed = (l) => (l.used != null && !estSeesPrices() ? Number(l.used) : estUsageOf(l).reduce((s, u) => s + Number(u.qty || 0), 0));
   const qtyTxt = (n, unit) => { const u = EST_UNITS[unit] || EST_UNITS.each, en = L() === "en", v = Math.round(Number(n || 0) * 100) / 100; if (!u[2]) return String(v); return `${v} ${en ? (v === 1 ? u[2] : u[3]) : (v === 1 ? u[4] : u[5])}`; };
-  const ofTxt = (used, est, unit) => `${Math.round(Number(used || 0) * 100) / 100} ${L() === "en" ? "of" : "de"} ${qtyTxt(est, unit)}`; // "3 of 2 loads"
+  // "As needed": a per-load (per-day, each…) line with no estimated count. Billed for however many are done; never "over".
+  const asNeeded = (l) => estCounts(l.unit) && !(Number(l.est_qty) > 0);
+  const ofTxt = (used, est, unit) => !(Number(est) > 0) ? qtyTxt(used, unit) : `${Math.round(Number(used || 0) * 100) / 100} ${L() === "en" ? "of" : "de"} ${qtyTxt(est, unit)}`; // "3 of 2 loads" ("3 loads" when as needed)
   const unitTxt = (u) => (EST_UNITS[u] || EST_UNITS.each)[L() === "en" ? 0 : 1];
-  const priceTxt = (l) => estFree(l.unit) ? unitTxt(l.unit) : l.unit === "lump" ? fMoney(l.unit_price_cents) : l.unit === "each" ? `${fMoney(l.unit_price_cents)} ${unitTxt("each")} × ${qtyTxt(l.est_qty, "each")}` : `${fMoney(l.unit_price_cents)} ${unitTxt(l.unit)} × ${qtyTxt(l.est_qty, l.unit)}`;
+  const priceTxt = (l) => estFree(l.unit) ? unitTxt(l.unit) : asNeeded(l) ? `${fMoney(l.unit_price_cents)} ${unitTxt(l.unit)}, ${L() === "en" ? "as needed" : "según se necesite"}` : l.unit === "lump" ? fMoney(l.unit_price_cents) : l.unit === "each" ? `${fMoney(l.unit_price_cents)} ${unitTxt("each")} × ${qtyTxt(l.est_qty, "each")}` : `${fMoney(l.unit_price_cents)} ${unitTxt(l.unit)} × ${qtyTxt(l.est_qty, l.unit)}`;
   function estTotals() {
     const base = estBase(), days = base.filter((l) => l.unit === "day").reduce((s, l) => s + Number(l.est_qty || 0), 0);
     const total = base.reduce((s, l) => s + lineTotal(l), 0);
@@ -3597,14 +3599,14 @@
     if (l.unit === "at_cost") return lineReceipts(l).reduce((s2, x) => s2 + costAmt(x), 0);
     return 0;
   }
-  const lineOver = (l) => estCounts(l.unit) && lineUsed(l) > Number(l.est_qty || 0) + 1e-9;
+  const lineOver = (l) => estCounts(l.unit) && !asNeeded(l) && lineUsed(l) > Number(l.est_qty || 0) + 1e-9;
   const overQty = (l) => Math.round((lineUsed(l) - Number(l.est_qty || 0)) * 100) / 100;
   const overCents = () => estBase().filter(lineOver).reduce((s2, l) => s2 + Math.round(overQty(l) * Number(l.unit_price_cents || 0)), 0);
   const flatUnbilled = () => estBase().filter((l) => l.unit === "lump" && !(S.D.estUsage || []).some((u) => u.line_id === l.id && !u.archived_at));
   const atCostUnbilled = () => (S.D.costs || []).filter((c) => !c.archived_at && !c.billed_schedule_id && c.estimate_line_id && (estBase().find((l) => l.id === c.estimate_line_id) || {}).unit === "at_cost");
   const looseReceipts = () => (S.D.costs || []).filter((c) => !c.archived_at && !c.estimate_line_id && !c.agreement_id);
   const usageTime = (u) => { const d = u.logged_at ? new Date(u.logged_at) : null; return `${fDate(u.day)}${d ? " · " + d.toLocaleTimeString(locale(), { hour: "numeric", minute: "2-digit" }) : ""}`; };
-  const openNotices = () => (S.D.estNotices || []).filter((n) => !n.archived_at && !n.acknowledged_at);
+  const openNotices = () => (S.D.estNotices || []).filter((n) => !n.archived_at && !n.acknowledged_at && !asNeeded(estLinesAll().find((l) => l.id === n.line_id) || { unit: "lump" }));
   // Guess the estimate line from the store name: dump/landfill -> the per-load line, restroom rental -> the restroom line, stores -> at cost.
   function suggestLine(vendor) {
     const v = String(vendor || "").toLowerCase(), base = estBase();
@@ -3640,7 +3642,7 @@
       return `<button class="item" ${edit && !(locked && l.section === "base") ? `data-act="est-line" data-id="${l.id}"` : `data-act="est-line-view" data-id="${l.id}"`}><div class="grow"><span class="ttl">${esc(l.title)} ${chip}${overChip}</span>
         <span class="small">${prices ? esc(priceTxt(l)) : esc(estFree(l.unit) ? unitTxt(l.unit) : l.unit === "lump" ? (en ? "Flat price" : "Precio fijo") : qtyTxt(l.est_qty, l.unit))}${usedTxt ? " · " + esc(usedTxt) : ""}${l.activity_id ? " · 📅 " + (en ? "on the schedule" : "en la agenda") : ""}</span>
         ${c && l.unit !== "at_cost" && l.unit !== "included" ? `<span class="small">${en ? "Your cost" : "Tu costo"} ${fMoney(c.unit_cost_cents)}${l.unit === "lump" ? "" : " " + esc(unitTxt(l.unit))}${lineTotal(l) ? ` · ${en ? "margin" : "margen"} ${Math.round(((lineTotal(l) - (l.unit === "lump" ? Number(c.unit_cost_cents) : Number(c.unit_cost_cents) * Number(l.est_qty))) / lineTotal(l)) * 100)}% ${en ? "estimated" : "estimado"}` : ""}</span>` : ""}${act}</div>
-        ${prices && !estFree(l.unit) ? `<b class="num">${fMoney(lineTotal(l))}</b>` : `<span class="small">${esc(estFree(l.unit) ? unitTxt(l.unit) : "")}</span>`}</button>`;
+        ${prices && !estFree(l.unit) ? `<b class="num">${asNeeded(l) ? `${fMoney(lineEarned(l))} <span class="small" style="font-weight:400">${en ? "so far" : "hasta ahora"}</span>` : fMoney(lineTotal(l))}</b>` : `<span class="small">${esc(estFree(l.unit) ? unitTxt(l.unit) : "")}</span>`}</button>`;
     };
     const base = estBase(), adds = estAddons(), ub = prices ? unbilled() : [];
     const ubCents = ub.reduce((s, x) => s + Math.round(Number(x.l.unit_price_cents) * Number(x.u.qty)), 0);
@@ -3672,7 +3674,8 @@
     if (!estSeesPrices() || isTeam() || !["sent", "accepted"].includes(estStatus())) return "";
     estRepair();
     const en = L() === "en", T = estTotals(), base = estBase(), adds = estAddons(), st = estStatus();
-    const pct = T.total ? Math.min(100, Math.round((T.usedCents / T.total) * 100)) : 0;
+    const neededSoFar = estBase().filter(asNeeded).reduce((s2, l) => s2 + lineEarned(l), 0); // as-needed work isn't in the estimate, so it's not "budget used"
+    const pct = T.total ? Math.min(100, Math.round(((T.usedCents - neededSoFar) / T.total) * 100)) : 0;
     const notInc = ((S.D.estimate || {}).notes || "").trim();
     const addRow = (l) => { const s = addonState(l);
       return `<div class="item" style="cursor:default"><div class="grow"><span class="ttl">${esc(l.title)}</span>${l.details ? `<span class="small">${esc(l.details)}</span>` : ""}<span class="small">${esc(priceTxt(l))}${!estFree(l.unit) && l.unit !== "lump" ? " · " + fMoney(lineTotal(l)) : ""}</span></div>
@@ -3681,14 +3684,15 @@
         <div class="rowh"><span>${en ? "Estimated total" : "Total estimado"}</span><b class="kbig sm">${fMoney(T.total)}</b></div>
         ${overCents() ? `<div class="rowh small"><span>${en ? "With what went past the estimate" : "Con lo que pasó del estimado"}</span><b>${fMoney(T.total + overCents())}</b></div>` : ""}
         <span class="small">${T.days ? `${en ? "About" : "Aprox."} ${qtyTxt(T.days, "day")} ${en ? "of work" : "de trabajo"}` : ""}${T.atCost ? (T.days ? " · " : "") + (en ? "materials at cost, with receipts" : "materiales al costo, con recibos") : ""}${T.approvedAdd ? ` · +${fMoney(T.approvedAdd)} ${en ? "in add-ons you approved" : "en extras aprobados"}` : ""}</span>
-        ${st === "accepted" ? `<div class="rowh small"><span>${en ? "Used so far" : "Usado hasta hoy"}: <b>${fMoney(T.usedCents)}</b>${T.days ? ` · ${ofTxt(T.daysUsed, T.days, "day")}` : ""}</span><b>${pct}%</b></div>${bar(pct, en ? "Budget used" : "Presupuesto usado")}` : ""}
+        ${estBase().filter(asNeeded).map((l) => `<div class="rowh small"><span>+ ${esc(l.title)}: ${esc(priceTxt(l))}</span><b>${qtyTxt(lineUsed(l), l.unit)} · ${fMoney(lineEarned(l))}</b></div>`).join("")}
+        ${st === "accepted" ? `<div class="rowh small"><span>${en ? "Used so far" : "Usado hasta hoy"}: <b>${fMoney(T.usedCents - neededSoFar)}</b>${T.days ? ` · ${ofTxt(T.daysUsed, T.days, "day")}` : ""}</span><b>${pct}%</b></div>${bar(pct, en ? "Budget used" : "Presupuesto usado")}` : ""}
         ${(() => { const ns = openNotices(); if (!ns.length) return ""; const over = overCents();
           return ns.map((n) => { const l = estLinesAll().find((x) => x.id === n.line_id) || { title: "", unit: "each", unit_price_cents: 0 }; const extra = Math.round((Number(n.used_qty) - Number(n.est_qty)) * 100) / 100;
             return `<div class="overnote"><b>${en ? "Heads-up" : "Aviso"}:</b> ${esc(l.title)}: ${qtyTxt(extra, l.unit)} ${en ? "more than estimated" : "más de lo estimado"} (${ofTxt(n.used_qty, n.est_qty, l.unit)}). ${en ? `Billed at ${fMoney(l.unit_price_cents)} ${unitTxt(l.unit)}, as agreed.` : `Se cobra a ${fMoney(l.unit_price_cents)} ${unitTxt(l.unit)}, como se acordó.`} ${en ? "Your new estimate" : "Tu nuevo estimado"}: <b>${fMoney(T.total + over)}</b>.
               ${canDecide() ? `<div class="row" style="margin-top:8px"><button class="btn small primary" data-act="est-ack" data-id="${n.id}">${en ? "OK, got it" : "Entendido"}</button><button class="btn small ghost" data-act="est-ask" data-id="${l.id}">${en ? "Ask a question" : "Preguntar"}</button></div>` : ""}</div>`; }).join(""); })()}
         <div class="list">${base.map((l) => { const used = lineUsed(l), over = lineOver(l), uses = estUsageOf(l).filter((u) => !(l.unit === "lump"));
           return `<div class="item" style="cursor:default;flex-wrap:wrap"><div class="grow"><span class="ttl">${esc(l.title)}</span>${l.details ? `<span class="small">${esc(l.details)}</span>` : ""}<span class="small">${over ? `${fMoney(l.unit_price_cents)} ${esc(unitTxt(l.unit))} · <b>${qtyTxt(used, l.unit)} ${en ? "used" : "usados"}</b> (${en ? "estimated" : "estimado"} ${qtyTxt(l.est_qty, l.unit)})` : `${esc(priceTxt(l))}${estCounts(l.unit) && st === "accepted" ? ` · ${qtyTxt(used, l.unit)} ${en ? "used" : "usados"}` : ""}`}</span></div>
-            <b class="num" style="text-align:right">${estFree(l.unit) ? "" : over ? `${fMoney(lineEarned(l))}<br><span class="small" style="font-weight:400">${en ? "est." : "est."} ${fMoney(lineTotal(l))}</span>` : fMoney(lineTotal(l))}</b>
+            <b class="num" style="text-align:right">${estFree(l.unit) ? "" : asNeeded(l) ? `${fMoney(lineEarned(l))}<br><span class="small" style="font-weight:400">${en ? "so far" : "hasta ahora"}</span>` : over ? `${fMoney(lineEarned(l))}<br><span class="small" style="font-weight:400">${en ? "est." : "est."} ${fMoney(lineTotal(l))}</span>` : fMoney(lineTotal(l))}</b>
             ${uses.length ? `<details class="small" style="flex-basis:100%"><summary>${en ? "When" : "Cuándo"} (${uses.length})</summary><div style="line-height:1.7;margin-top:4px">${uses.map((u, i) => `${estCounts(l.unit) && l.unit !== "day" ? (unitTxt(l.unit).replace(/^per /, "").replace(/^por /, "")).replace(/^./, (c) => c.toUpperCase()) + " " + (i + 1) + " · " : ""}${esc(usageTime(u))}${Number(u.qty) !== 1 ? " · " + qtyTxt(u.qty, l.unit) : ""}`).join("<br>")}</div></details>` : ""}</div>`; }).join("")}</div>
         ${notInc ? `<details class="small"><summary>${en ? "Not included" : "No incluye"}</summary><div style="white-space:pre-line;margin-top:6px;color:var(--ink)">${esc(notInc)}</div></details>` : ""}
         <span class="small">${en ? "You're billed for work done: days worked and loads hauled as they happen, never ahead." : "Se cobra lo trabajado, nunca por adelantado."}</span></section>
@@ -3703,7 +3707,7 @@
       <label class="f">${en ? "What it is" : "Qué es"}<input class="in" id="elT" value="${esc(l.title || "")}" placeholder="${en ? "Demolition and removal" : "Demolición y retiro"}"></label>
       <label class="f">${en ? "Details the family sees (optional)" : "Detalles (opcional)"}<input class="in" id="elD" value="${esc(l.details || "")}"></label>
       <label class="f">${en ? "Priced" : "Precio"}<select class="in" id="elU">${Object.keys(EST_UNITS).map((k) => `<option value="${k}" ${l.unit === k ? "selected" : ""}>${esc(unitTxt(k))}</option>`).join("")}</select></label>
-      <div class="grid2"><label class="f">${en ? "Price ($)" : "Precio ($)"}<input class="in" id="elP" inputmode="decimal" value="${l.unit_price_cents ? (l.unit_price_cents / 100).toString() : ""}"></label><label class="f" id="elQw">${en ? "Estimated how many" : "Cuántos (estimado)"}<input class="in" id="elQ" inputmode="decimal" value="${esc(String(l.est_qty ?? 1))}"></label></div>
+      <div class="grid2"><label class="f">${en ? "Price ($)" : "Precio ($)"}<input class="in" id="elP" inputmode="decimal" value="${l.unit_price_cents ? (l.unit_price_cents / 100).toString() : ""}"></label><label class="f" id="elQw">${en ? "Estimated how many (blank = as needed)" : "Cuántos (vacío = según se necesite)"}<input class="in" id="elQ" placeholder="${en ? "As needed" : "Según se necesite"}" inputmode="decimal" value="${esc(String(l.est_qty ?? 1))}"></label></div>
       <label class="f">${en ? "Your cost per unit ($) · owners only, never shown to the family" : "Tu costo por unidad ($) · solo dueños"}<input class="in" id="elC" inputmode="decimal" value="${c ? (c.unit_cost_cents / 100).toString() : ""}"></label>
       <div class="seg" role="group" aria-label="${en ? "Section" : "Sección"}"><button data-s="base" aria-pressed="${l.section === "base"}">${en ? "Base work" : "Base"}</button><button data-s="addon" aria-pressed="${l.section === "addon"}">${en ? "Add-on to offer" : "Extra"}</button></div>
       <div class="small" id="elTot"></div>
@@ -3712,7 +3716,7 @@
       let sec = l.section;
       const upd = () => { const u = val(m, "elU"), free = estFree(u); m.querySelector("#elP").disabled = free; m.querySelector("#elQw").style.display = free || u === "lump" ? "none" : "";
         const tot = free ? 0 : u === "lump" ? toCents(val(m, "elP") || "0") : Math.round(toCents(val(m, "elP") || "0") * Number(val(m, "elQ") || 0));
-        m.querySelector("#elTot").textContent = free ? unitTxt(u) : (en ? "Line total: " : "Total de la línea: ") + fMoney(tot); };
+        m.querySelector("#elTot").textContent = free ? unitTxt(u) : u !== "lump" && !(Number(val(m, "elQ")) > 0) ? (en ? `As needed: billed ${unitTxt(u)} for however many are done. Not in the estimated total.` : "Según se necesite: se cobra por cada uno que se haga.") : (en ? "Line total: " : "Total de la línea: ") + fMoney(tot); };
       ["elU", "elP", "elQ"].forEach((k) => (m.querySelector("#" + k).oninput = m.querySelector("#" + k).onchange = upd)); upd();
       m.querySelectorAll("[data-s]").forEach((b) => (b.onclick = (e) => { e.preventDefault(); sec = b.dataset.s; m.querySelectorAll("[data-s]").forEach((x) => x.setAttribute("aria-pressed", x === b)); }));
       if (estStatus() === "accepted") m.querySelectorAll("[data-s]").forEach((b) => (b.disabled = b.dataset.s === "base" && l.section !== "base"));
@@ -3996,13 +4000,15 @@
       <div class="list">${lines.map((l) => `<div class="item" style="cursor:default;flex-wrap:wrap"><div class="grow"><span class="ttl">${esc(l.title)}</span><span class="small">${ofTxt(lineUsed(l), l.est_qty, l.unit)} ${en ? "so far" : "hasta hoy"}</span></div>
         <div class="stepper"><button class="btn small ghost" data-dec="${l.id}" aria-label="${en ? "less" : "menos"}">−</button><input class="in" id="q_${l.id}" inputmode="decimal" value="0" style="width:64px;text-align:center" aria-label="${esc(l.title)}"><button class="btn small ghost" data-inc="${l.id}" aria-label="${en ? "more" : "más"}">+</button></div>
         <div class="overnote" id="ov_${l.id}" hidden style="flex-basis:100%"></div></div>`).join("")}</div>
+      <label class="btn ghost" style="position:relative">${ic("cam", 18, 2)} <span id="eLwl">${en ? `Photos of the work (${famName()} sees them)` : `Fotos del trabajo (${famName()} las ve)`}</span><input type="file" id="eLw" accept="image/*" multiple style="position:absolute;inset:0;opacity:0"></label>
       <label class="btn ghost" style="position:relative">${ic("cam", 18, 2)} <span id="eLpl">${en ? "Add the dump ticket or receipt photo (optional, team only)" : "Agregar foto del ticket (opcional, solo equipo)"}</span><input type="file" id="eLp" accept="image/*,application/pdf" style="position:absolute;inset:0;opacity:0"></label>
       <label class="f">${en ? "Note (optional)" : "Nota (opcional)"}<input class="in" id="eLn"></label>
       <button class="btn primary" id="eLs">${t("save")}</button><span class="small">${en ? "These are permanent records. If one is wrong, archive it and add the right one." : "Son registros permanentes."}</span>`, (m) => {
-      let photo = null;
+      let photo = null, workPh = [];
       const fam = famName();
+      m.querySelector("#eLw").onchange = (e) => { workPh = [...(e.target.files || [])].slice(0, 10); m.querySelector("#eLwl").textContent = workPh.length ? `✓ ${workPh.length} ${en ? (workPh.length === 1 ? "photo" : "photos") : "fotos"}` : (en ? "Photos of the work" : "Fotos del trabajo"); modalDirty = true; };
       const check = (id) => { const l = lines.find((x) => x.id === id), add = Number(val(m, "q_" + id) || 0), after = lineUsed(l) + add, box = m.querySelector("#ov_" + id);
-        if (add > 0 && after > Number(l.est_qty || 0)) { const n = Math.round((after - Number(l.est_qty)) * 100) / 100; box.hidden = false;
+        if (add > 0 && !asNeeded(l) && after > Number(l.est_qty || 0)) { const n = Math.round((after - Number(l.est_qty)) * 100) / 100; box.hidden = false;
           box.innerHTML = `<b>${en ? `This makes ${ofTxt(after, l.est_qty, l.unit)} estimated.` : `Quedan ${ofTxt(after, l.est_qty, l.unit)} estimados.`}</b> ${estSeesPrices() ? (en ? `Billed at ${fMoney(l.unit_price_cents)} ${unitTxt(l.unit)}, as agreed. ` : `Se cobra a ${fMoney(l.unit_price_cents)} ${unitTxt(l.unit)}, como se acordó. `) : ""}${en ? `When you save, ${fam} gets a heads-up: "${qtyTxt(n, l.unit)} more than estimated."` : `Al guardar, ${fam} recibe un aviso.`}`; }
         else box.hidden = true; };
       const step = (id, d) => { const i = m.querySelector("#q_" + id); i.value = String(Math.max(0, Math.round((Number(i.value || 0) + d) * 100) / 100)); modalDirty = true; check(id); };
@@ -4019,9 +4025,16 @@
         if (!rows.length) throw new Error(en ? "Add at least one." : "Agrega al menos uno.");
         const r = await sb.from("estimate_usage").insert(rows); if (r.error) throw r.error;
         // Past the estimate: a heads-up for the family (once per new high).
-        const notes = rows.map((x) => { const l = lines.find((y) => y.id === x.line_id), after = lineUsed(l) + x.qty, prevMax = (S.D.estNotices || []).filter((n) => n.line_id === l.id).reduce((mx, n) => Math.max(mx, Number(n.used_qty)), Number(l.est_qty || 0));
+        const notes = rows.map((x) => { const l = lines.find((y) => y.id === x.line_id); if (asNeeded(l)) return null; const after = lineUsed(l) + x.qty, prevMax = (S.D.estNotices || []).filter((n) => n.line_id === l.id).reduce((mx, n) => Math.max(mx, Number(n.used_qty)), Number(l.est_qty || 0));
           return after > prevMax + 1e-9 ? { project_id: S.project.id, line_id: l.id, used_qty: after, est_qty: Number(l.est_qty || 0) } : null; }).filter(Boolean);
         if (notes.length) { const nr = await sb.from("estimate_notices").insert(notes); if (nr.error) console.warn(nr.error); }
+        // Keep the family posted: an update in the chat with the counts (no prices) and the photos. Nothing for them to do.
+        try {
+          const say = rows.map((x) => { const l = lines.find((y) => y.id === x.line_id), after = lineUsed(l) + x.qty; return `${l.title}: ${qtyTxt(x.qty, l.unit)}${day === today() ? (en ? " today" : " hoy") : ` (${fDate(day)})`} · ${ofTxt(after, l.est_qty, l.unit)} ${en ? "so far" : "hasta ahora"}.`; }).join("\n") + (note ? "\n" + note : "");
+          const th = await threadFor("general");
+          if (th) { const mr = await sb.from("messages").insert({ project_id: S.project.id, thread_id: th.id, author_email: S.email, kind: "text", body: say, lang: L(), meta: { update: true, work_log: true }, client_id: uid() }).select().single();
+            if (!mr.error) { if (workPh.length) await uploadPhotos(workPh, "message", mr.data.id); await translateNow({ message_id: mr.data.id }); notify("update_posted", mr.data.id); } }
+        } catch (er) { console.warn(er); }
         if (att && photo) toast(en ? "Saved. Add the ticket as a receipt in Office > Receipts when you have the amount." : "Guardado. Agrega el ticket como recibo.");
       });
     });

@@ -108,7 +108,7 @@
     const L1 = { id: "el1", project_id: P2, n: 1, section: "base", title: "Demolition and removal", details: "Demo crew removes existing hardscape and debris", unit: "day", unit_price_cents: 150000, est_qty: 2, status: "active", activity_id: window.__EST_OVER ? (DB.activities.find((x) => x.project_id === P2 && x.title === "Cabinets") || {}).id : null };
     const L2 = { id: "el2", project_id: P2, n: 2, section: "base", title: "Light leveling", details: "Grading after removal", unit: "included", unit_price_cents: 0, est_qty: 1, status: "active" };
     const L3 = { id: "el3", project_id: P2, n: 3, section: "base", title: "Portable restroom", unit: "lump", unit_price_cents: 15000, est_qty: 1, status: "active" };
-    const L4 = { id: "el4", project_id: P2, n: 4, section: "base", title: "Debris haul-off", unit: "load", unit_price_cents: 30000, est_qty: 2, status: "active" };
+    const L4 = { id: "el4", project_id: P2, n: 4, section: "base", title: "Debris haul-off", unit: "load", unit_price_cents: 30000, est_qty: window.__AS_NEEDED ? 0 : 2, status: "active" };
     const L5 = { id: "el5", project_id: P2, n: 5, section: "base", title: "Materials", unit: "at_cost", unit_price_cents: 0, est_qty: 1, status: "active" };
     const A1 = { id: "ea1", project_id: P2, n: 1, section: "addon", title: "Paver patio", details: "Pavers on compacted base", unit: "sqft", unit_price_cents: 1800, est_qty: 400, status: "active", requested_at: window.__ADDON_REQ ? new Date().toISOString() : null, requested_by: window.__ADDON_REQ ? "kim@x.com" : null };
     const A2 = { id: "ea2", project_id: P2, n: 2, section: "addon", title: "Turf area", unit: "sqft", unit_price_cents: 1200, est_qty: 300, status: "active" };
