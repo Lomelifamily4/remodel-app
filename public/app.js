@@ -3873,6 +3873,11 @@
         <label class="f">${en ? "Subcontractors" : "Subcontratistas"}<select class="in" id="ctSubs"><option value="no">${en ? "No" : "No"}</option><option value="yes" ${prev.subcontractors ? "selected" : ""}>${en ? "Yes" : "Sí"}</option></select></label></div>
       <span class="small" style="margin-top:-6px">${en ? `Most it can be on this job: ${fMoney(dpCap)} ($1,000 or 10%, whichever is less).` : `Máximo en esta obra: ${fMoney(dpCap)}.`}</span>
       <label class="f">${en ? "Scope of work" : "Alcance del trabajo"}<textarea class="in" id="ctScope" rows="4">${esc(prev.scope || "")}</textarea></label>
+      <div class="f" style="font-size:13px;font-weight:600">${en ? "Pictures in the contract (optional)" : "Fotos en el contrato (opcional)"}</div>
+      <div id="ctPh" class="ctph"></div>
+      <div class="grid2"><button type="button" class="btn ghost" id="ctUp">${ic("cam", 18, 2)} ${en ? "Upload pictures" : "Subir fotos"}</button><button type="button" class="btn ghost" id="ctPick">${en ? "From job photos" : "De la obra"}</button></div>
+      <div id="ctGrid" class="ctgrid" hidden></div>
+      <span class="small" style="margin-top:-6px">${en ? `Up to 6. Mark AI pictures as "Concept" and the contract adds: for illustration only; actual conditions may vary.` : `Hasta 6. Marca las fotos de IA como "Concepto".`}</span>
       <span class="small">${en ? "Prices, what's not included and billing come from the estimate. License, insurance and terms come from Contract details. The contract is in English." : "Precios y notas vienen del presupuesto. El contrato es en inglés."}</span>
       <div class="grid2"><button class="btn ghost" id="ctPrev">${ic("file", 18, 2)} ${en ? "Preview" : "Vista previa"}</button><button class="btn primary" id="ctNext">${en ? "Next: sign" : "Siguiente: firmar"}</button></div>`, (m) => {
       let age = prev.cancel_days || null;
@@ -3881,6 +3886,22 @@
       m.querySelectorAll("[data-age]").forEach((b) => (b.onclick = () => { age = Number(b.dataset.age); m.querySelectorAll("[data-age]").forEach((x) => x.setAttribute("aria-pressed", String(x === b))); soonNote(); }));
       m.querySelector("#ctStart").addEventListener("input", soonNote); soonNote();
       const det2 = m.querySelector("#ctDet"); if (det2) det2.onclick = () => { closeModal(true); modalContractDetails(() => modalMakeContract()); };
+      let photos = (prev.photos || []).map((p2) => Object.assign({}, p2));
+      const keepCaps = () => photos.forEach((p2, i) => { const c = m.querySelector("#phc_" + i); if (c) p2.caption = c.value.trim(); });
+      const drawPh = () => { const box = m.querySelector("#ctPh");
+        box.innerHTML = photos.map((p2, i) => `<div class="ctphrow"><img src="${fileUrl(p2.attachment_id)}" alt="" width="64" height="48"><div class="grow" style="display:flex;flex-direction:column;gap:6px;min-width:0">
+          <input class="in" id="phc_${i}" placeholder="${en ? "Caption, e.g. Current condition" : "Descripción"}" value="${esc(p2.caption || "")}" aria-label="${en ? "Caption" : "Descripción"}">
+          <div class="row" style="gap:6px"><button type="button" class="pill" data-phc="${i}" aria-pressed="${!!p2.concept}">${en ? "Concept (AI)" : "Concepto (IA)"}</button><button type="button" class="btn small ghost" data-phx="${i}" aria-label="${en ? "Remove picture" : "Quitar foto"}">${en ? "Remove" : "Quitar"}</button></div></div></div>`).join("");
+        box.querySelectorAll("[data-phc]").forEach((b) => (b.onclick = () => { keepCaps(); const p2 = photos[+b.dataset.phc]; p2.concept = !p2.concept; drawPh(); modalDirty = true; }));
+        box.querySelectorAll("[data-phx]").forEach((b) => (b.onclick = () => { keepCaps(); photos.splice(+b.dataset.phx, 1); drawPh(); modalDirty = true; })); };
+      const addPh = (ids) => { keepCaps(); ids.forEach((id2) => { if (photos.length < 6 && !photos.some((p2) => p2.attachment_id === id2)) photos.push({ attachment_id: id2, caption: "", concept: false }); }); drawPh(); modalDirty = true; };
+      drawPh();
+      m.querySelector("#ctUp").onclick = async (e) => { const b2 = e.currentTarget; const files = await pickFiles("image/*", true); if (!files.length) return; const old = b2.innerHTML; b2.disabled = true; b2.textContent = "…";
+        try { addPh(await uploadPhotos(files.slice(0, 6 - photos.length))); } catch (err) { console.warn(err); toast(t("not_saved")); } b2.disabled = false; b2.innerHTML = old; };
+      m.querySelector("#ctPick").onclick = () => { const g = m.querySelector("#ctGrid"); if (!g.hidden) { g.hidden = true; return; }
+        const ph = (S.D.attachments || []).filter((x) => x.kind === "photo" && !x.private_to_team).slice().sort((x, y) => String(y.created_at).localeCompare(String(x.created_at))).slice(0, 18);
+        g.innerHTML = ph.length ? ph.map((x) => `<button type="button" data-pk="${x.id}" aria-label="${en ? "Add this picture" : "Agregar esta foto"}"><img src="${fileUrl(x.id)}" alt="" loading="lazy"></button>`).join("") : `<span class="small">${en ? "No job photos yet." : "Aún no hay fotos."}</span>`;
+        g.hidden = false; g.querySelectorAll("[data-pk]").forEach((b) => (b.onclick = () => { addPh([b.dataset.pk]); b.setAttribute("aria-pressed", "true"); })); };
       const build = () => {
         if (missingDetails(coDetails()).length) throw new Error(en ? "Fill in the contract details first." : "Primero llena los datos del contrato.");
         if (!age) throw new Error(en ? "Pick whether any owner is 65 or older." : "Escoge si algún dueño tiene 65+.");
@@ -3889,7 +3910,8 @@
         const dpTxt = val(m, "ctDp").replace(/[$,\s]/g, ""), dp = dpTxt ? Math.round(Number(dpTxt) * 100) : null;
         if (dpTxt && !(dp >= 0)) throw new Error(en ? "The downpayment isn't a number." : "El anticipo no es número.");
         if (dp && dp > dpCap) throw new Error(en ? `The downpayment can be at most ${fMoney(dpCap)} on this job.` : `El anticipo máximo es ${fMoney(dpCap)}.`);
-        return contractRow({ title: val(m, "ctTitle") || S.project.name, owner_names: val(m, "ctOwn"), project_address: val(m, "ctAddr"), cancel_days: age, approx_start: val(m, "ctStart") || null, approx_finish: val(m, "ctFin"), downpayment_cents: dp || null, subcontractors: val(m, "ctSubs") === "yes", scope: val(m, "ctScope") });
+        keepCaps();
+        return contractRow({ photos: photos.map((p2) => ({ attachment_id: p2.attachment_id, caption: p2.caption || "", concept: !!p2.concept })), title: val(m, "ctTitle") || S.project.name, owner_names: val(m, "ctOwn"), project_address: val(m, "ctAddr"), cancel_days: age, approx_start: val(m, "ctStart") || null, approx_finish: val(m, "ctFin"), downpayment_cents: dp || null, subcontractors: val(m, "ctSubs") === "yes", scope: val(m, "ctScope") });
       };
       const go2 = async (btn, next) => { const old = btn.textContent; btn.disabled = true; btn.textContent = "…";
         try { const a = await saveContractDraft(build()); if (next) { closeModal(true); await sendContract(a); } else { await loadAll(); openAgreementPdf(a); btn.disabled = false; btn.textContent = old; } }

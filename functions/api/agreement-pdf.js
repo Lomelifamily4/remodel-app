@@ -118,7 +118,14 @@ async function contractPdf(env, a, sigs) {
   const cancellation = a.cancelled_at ? ((await db(env, "GET", `contract_cancellations?agreement_id=eq.${a.id}&select=*`)) || [])[0] : null;
   let logoPng = null;
   try { const r = env.ASSETS ? await env.ASSETS.fetch(new Request("https://assets.local/brand/mp-logo-pdf.png")) : null; if (r && r.ok) logoPng = new Uint8Array(await r.arrayBuffer()); } catch (e) {}
-  return buildContractPdf(a, withImg, { logoPng, consents: consents.filter((c) => signers.has(c.email)), cancellation });
+  // Contract pictures: only this job's own files, read from storage.
+  const photos = [];
+  for (const ph of (a.body.contract.photos || []).slice(0, 6)) {
+    if (!isUuid(ph.attachment_id) || !env.FILES) continue;
+    try { const att = (await db(env, "GET", `attachments?id=eq.${ph.attachment_id}&project_id=eq.${a.project_id}&select=storage_key,mime`))[0]; const obj = att && (await env.FILES.get(att.storage_key));
+      if (obj && /jpe?g|png/.test(att.mime || "")) photos.push({ bytes: new Uint8Array(await obj.arrayBuffer()), mime: att.mime, caption: ph.caption, concept: ph.concept }); } catch (e) {}
+  }
+  return buildContractPdf(a, withImg, { logoPng, consents: consents.filter((c) => signers.has(c.email)), cancellation, photos });
 }
 
 export async function onRequestPost({ request, env }) {

@@ -75,6 +75,14 @@ with sync_playwright() as p:
     pg.fill("#modal #ctDp", "400"); pg.click("#modal #ctNext"); pg.wait_for_timeout(300)
     if "$375" not in toast(pg): errors.append("downpayment over the cap wasn't refused: " + toast(pg))
     pg.fill("#modal #ctDp", "")
+    with pg.expect_file_chooser() as fc: pg.click("#modal #ctUp")
+    fc.value.set_files(os.path.join(ROOT, "tools", "contract", "photos", "adam-after-concept.jpg")); pg.wait_for_timeout(1200)
+    if pg.locator("#modal .ctphrow").count() != 1: errors.append("uploaded picture not listed")
+    pg.fill("#modal #phc_0", "After demolition"); pg.click("#modal [data-phc='0']"); pg.wait_for_timeout(100)
+    if pg.input_value("#modal #phc_0") != "After demolition": errors.append("caption lost when tagging Concept")
+    pg.click("#modal #ctPick"); pg.wait_for_timeout(300)
+    if pg.locator("#modal #ctGrid:not([hidden])").count() != 1: errors.append("job photo picker didn't open")
+    shot(pg, "2b-make-pictures", False)
     pg.click("#modal #ctPrev"); pg.wait_for_timeout(900)
     ins = pg.evaluate("window.__CALLS.filter(c => c[0]==='agreements' && c[1]==='insert').map(c => c[2])")
     if not ins: errors.append("preview didn't save a draft")
@@ -83,7 +91,7 @@ with sync_playwright() as p:
         checks = [(a["kind"] == "contract" and a["status"] == "draft", "kind/status"), (c["cancel_days"] == 3, "cancel days"), (c["company"]["license"] == "1165129", "license copied in"),
                   (c["downpayment_cents"] is None, "no downpayment"), (c["est_total_cents"] == 375000, f"total {c['est_total_cents']}"), (len(c["lines"]) == 5, "5 lines"),
                   (any("right to cancel" in x[0].lower() for x in c["terms"]), "start-of-work term"), (any("Electronic" in x[0] for x in c["terms"]), "e-sign term"),
-                  (c["project_address"].startswith("3736"), "address"), ("Electrical, plumbing and gas work" in c["not_included"], "not included from estimate"), (a["amount_cents"] == 375000, "amount")]
+                  (c["project_address"].startswith("3736"), "address"), ("Electrical, plumbing and gas work" in c["not_included"], "not included from estimate"), (a["amount_cents"] == 375000, "amount"), (c.get("photos") == [{"attachment_id": "att-sig", "caption": "After demolition", "concept": True}], f"photos {c.get('photos')}")]
         for ok, what in checks:
             if not ok: errors.append("draft contract wrong: " + what)
     if not any("/api/agreement-pdf" in u for u, _ in apis): errors.append("preview didn't ask for the PDF")
