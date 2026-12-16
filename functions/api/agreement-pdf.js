@@ -1,7 +1,7 @@
 // POST /api/agreement-pdf {agreement_id, email?}
 // Makes the agreement's PDF from its locked content (so every copy is identical). Only people who can see the agreement get it.
 // With email: true and a complete agreement, it emails the PDF to the family and the team.
-import { json, bearer, db, asUser, isUuid, configured, sendEmail, emailHtml, rpcAsUser } from "../../lib/server.js";
+import { json, bearer, db, asUser, isUuid, configured, sendEmail, emailHtml, rpcAsUser, escHtml } from "../../lib/server.js";
 import { PDFDocument, StandardFonts, rgb } from "../../lib/vendor/pdf-lib.esm.min.js";
 import { buildContractPdf } from "../../lib/contract-pdf.js";
 import { buildFinalBillPdf } from "../../lib/final-bill-pdf.js";
@@ -178,6 +178,35 @@ export async function onRequestPost({ request, env }) {
   const isFinal = !!((a.body || {}).final_bill) && !project.is_pilot;
   const pdf = isContract ? await contractPdf(env, a, sigs) : isFinal ? await finalBillPdf(env, a, sigs, project, members) : await buildPdf(env, a, sigs, project, owners);
   const fname = (a.body || {}).final_bill ? `Final-bill-A-${a.number}.pdf` : isContract ? `Contract-A-${a.number}${a.cancelled_at ? "-cancelled" : ""}.pdf` : `Agreement-A-${a.number}.pdf`;
+  if (body.email === "final_bill") {
+    // Right after the team sends a final bill: the family's email with the bill attached and how to pay (Zelle for now).
+    const fb = (a.body || {}).final_bill;
+    if (!fb || a.status === "draft" || !a.sent_at || Date.now() - new Date(a.sent_at).getTime() > 15 * 60 * 1000) return json({ ok: false, code: "not_sent" }, 409);
+    const full = await rpcAsUser(env, token, "full_money", { p: a.project_id }).catch(() => false);
+    if (full !== true) return json({ ok: false, code: "not_allowed" }, 403);
+    const cs = ((await db(env, "GET", "company_settings?key=eq.contract&select=value")) || [])[0], co = (cs && cs.value) || {};
+    const zelle = co.zelle || co.phone || "", venmo = String(co.venmo || "").replace(/^@/, "");
+    const memo = `${project.name || ""} ${String(fb.name || "").replace(/:.*$/, "")}`.trim();
+    const base = String(env.APP_URL || new URL(request.url).origin).replace(/\/$/, "");
+    const m$ = (c) => "$" + (Number(c || 0) / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const fam = members.filter((m) => m.role === "decision" && m.sees_money !== false);
+    let sent = 0;
+    for (const m of fam) {
+      const first = String(m.name || "").split(/\s+/)[0];
+      const html = `<div style="font-family:Arial,sans-serif;font-size:15px;line-height:1.55;color:#0B1F3A">
+        <p style="font-size:20px;font-weight:700;margin:0 0 8px">${escHtml(fb.name || "Your phase")} is done</p>
+        <p style="margin:0 0 14px;color:#46586B">${first ? "Hi " + escHtml(first) + ", here" : "Here"}'s your final bill for ${escHtml(project.name || "the job")}: the work done at the contract prices. The bill is attached.</p>
+        <div style="background:#F4F6F8;border-left:3px solid #C9A24B;border-radius:6px;padding:12px 14px;margin:0 0 14px"><div style="font-size:13px;color:#46586B">Balance due</div><div style="font-size:28px;font-weight:700">${m$(fb.balance_cents)}</div></div>
+        <div style="border:1px solid #D9DFE5;border-radius:10px;padding:12px 14px;margin:0 0 16px"><b>Pay with Zelle</b> (suggested)${zelle ? `<br>Send to <b>${escHtml(zelle)}</b>` : ""}<br>${escHtml(co.legal_name || "")}<br><span style="color:#46586B">Memo: ${escHtml(memo)}</span></div>
+        ${venmo ? `<a href="${escHtml(`https://venmo.com/${encodeURIComponent(venmo)}?txn=pay&amount=${(Number(fb.balance_cents || 0) / 100).toFixed(2)}&note=${encodeURIComponent(memo)}`)}" style="display:block;text-align:center;border:1px solid #0B1F3A;color:#0B1F3A;border-radius:12px;padding:12px;font-weight:700;text-decoration:none;margin:0 0 10px">Or pay with Venmo (@${escHtml(venmo)})</a>` : ""}
+        <a href="${escHtml(base)}/#pay" style="display:block;text-align:center;background:#0B1F3A;color:#fff;border-radius:12px;padding:14px;font-weight:700;text-decoration:none">I sent it</a>
+        <p style="font-size:13px;color:#46586B;text-align:center;margin:8px 0 0">Opens the app so we can confirm it. You'll get a receipt and a lien release once it's received.</p></div>`;
+      const text = `${fb.name || "Your phase"} is done. Balance due: ${m$(fb.balance_cents)}. Pay with Zelle${zelle ? " to " + zelle : ""} (${co.legal_name || ""}), memo: ${memo}.${venmo ? " Or Venmo @" + venmo + "." : ""} Then tap I sent it: ${base}/#pay`;
+      const r = await sendEmail(env, { to: m.email, subject: `Your ${fb.name || "final"} bill: ${m$(fb.balance_cents)} due`, text, html, attachments: [{ filename: fname, content: b64(pdf) }] });
+      if (r.ok) sent++;
+    }
+    return json({ ok: true, emailed: sent });
+  }
   if (body.email === "cancel") {
     // Sent once, right after a cancellation: to the family and the team, with the cancelled copy.
     if (!isContract || !a.cancelled_at || Date.now() - new Date(a.cancelled_at).getTime() > 15 * 60 * 1000) return json({ ok: false, code: "not_cancelled" }, 409);

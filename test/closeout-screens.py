@@ -16,9 +16,10 @@ srv = http.server.ThreadingHTTPServer(("127.0.0.1", PORT), functools.partial(H, 
 W = int(os.environ.get("W", "390")); OUT = sys.argv[1] if len(sys.argv) > 1 else "/tmp/ra-close"; os.makedirs(OUT, exist_ok=True)
 errors = []; shots = []; MONEY = re.compile(r"\$\s?\d")
 READ = json.dumps({"ok": True, "lines": [{"title": "Demolition and removal", "details": "Demo crew removes hardscape", "unit": "day", "section": "base", "unit_price": 1500, "est_qty": 2}, {"title": "Debris haul-off", "details": None, "unit": "load", "section": "base", "unit_price": 300, "est_qty": 2}, {"title": "Materials", "details": None, "unit": "at_cost", "section": "base", "unit_price": 0, "est_qty": 1}], "not_included": ["Electrical, plumbing and gas work", "Drywall"], "est_days": 2, "note": None})
-PREV = []
+PREV = []; API_BODIES = []
 def api(route):
     u = route.request.url
+    API_BODIES.append(route.request.post_data or "")
     if "/api/agreement-pdf" in u and "preview_final_bill" in (route.request.post_data or ""):
         PREV.append(json.loads(route.request.post_data)); return route.fulfill(status=200, content_type="application/pdf", body=b"%PDF-1.4 preview")
     if "/api/upload" in u: return route.fulfill(status=200, content_type="application/json", body='{"ok":true,"attachment":{"id":"att-prop"}}')
@@ -90,6 +91,9 @@ with sync_playwright() as p:
         a = fb[-1]
         if a["level"] != 1 or a["amount_cents"] != 0 or a["body"]["final_bill"]["phase"] != 1 or "Balance due" not in a["summary"]: errors.append(f"final bill wrong: {a}")
     if not calls(pg, "send_agreement"): errors.append("final bill not sent")
+    chat = [m for m in ins(pg, "messages") if isinstance(m, dict) and (m.get("meta") or {}).get("agreement_id")]
+    if chat and "$" in chat[-1]["body"]: errors.append("final bill chat message shows amounts: " + chat[-1]["body"])
+    if not any('"email":"final_bill"' in (d or "") for d in API_BODIES): errors.append("family final bill email not sent")
     # Close Phase 1
     pg.click("main [data-act=phase-close]"); pg.wait_for_timeout(400)
     pg.fill("#modal #pcN", "Demo"); shot(pg, "4-close", False)
@@ -208,6 +212,31 @@ with sync_playwright() as p:
     fb2 = [a for a in ins(pg, "agreements") if a.get("kind") == "final_signoff"]
     if not fb2 or not sa: errors.append("final bill not sent in the same step")
     elif "qty_txt" not in fb2[-1]["body"]["final_bill"]["items"][0]: errors.append("final bill items lack done/price columns")
+    ctx.close()
+    # The family pays: one card for everything due, Zelle with Copy, Venmo with the amount filled in, one "I sent it".
+    ctx, pg = ctx_for("family", "decision", "kim@x.com", extra="window.__PAYDUE=true;window.__PAYDUE_VENMO=true;")
+    into_smith(pg); pg.goto(f"http://127.0.0.1:{PORT}/#files"); pg.wait_for_timeout(1000); t = pg.inner_text("main")
+    for want in ["Phase 1: Demo final bill", "Due now", "$5,100", "Pay with Zelle (suggested)", "(760) 505-7766", "Memo: Smith Kitchen Phase 1", "I sent $5,100", "Or pay with Venmo (@MasonPacific)"]:
+        if want not in t: errors.append(f"pay card missing {want!r}")
+    if pg.locator("main .paycard").count() != 1: errors.append("not exactly one pay card")
+    if pg.locator("main [data-act=pay-sent]").count(): errors.append("old per-request pay buttons still shown")
+    if pg.locator("main section:has(.paycard) [data-act=agreement][data-id=agf]").count(): errors.append("final bill still listed separately to confirm in Waiting for you")
+    vh = pg.get_attribute("main .paycard a[href*='venmo.com']", "href") or ""
+    if "amount=5100.00" not in vh or "MasonPacific" not in vh: errors.append("Venmo link wrong: " + vh)
+    shot(pg, "10-family-pay")
+    pg.click("main [data-act=pay-all]"); pg.wait_for_timeout(300)
+    if "This also confirms you received the final bill" not in pg.inner_text("#modal"): errors.append("pay sheet doesn't say it confirms the bill")
+    shot(pg, "11-pay-sheet", False)
+    pg.click("#modal #paGo"); pg.wait_for_timeout(1200)
+    ms = calls(pg, "mark_payment_sent")
+    if [round(c[2]["p_amount"]) for c in ms] != [300000, 210000]: errors.append(f"payments not each marked sent: {[c[2] for c in ms]}")
+    if not calls(pg, "sign_agreement"): errors.append("final bill not confirmed by paying")
+    ctx.close()
+    # From the email's I sent it link: the pay sheet opens by itself; with no Venmo handle, no Venmo button.
+    ctx, pg = ctx_for("family", "decision", "kim@x.com", extra="window.__PAYDUE=true;")
+    pg.goto(f"http://127.0.0.1:{PORT}/#pay"); pg.wait_for_timeout(1800)
+    if pg.locator(".paycard").count() and "Venmo" in pg.inner_text("main .paycard"): errors.append("Venmo shown without a handle")
+    if not pg.locator("#modal #paGo").count(): errors.append("#pay link didn't open the pay sheet")
     ctx.close()
     b.close()
 errors = [e for e in errors if "accounts.google" not in e and "ERR_" not in e]

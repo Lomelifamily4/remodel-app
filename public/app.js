@@ -327,6 +327,7 @@
     const { D, failed } = await fetchJobData(P, S.role, S.seesMoney, leadFull());
     if (!S.project || S.project.id !== P || S.view === "company") return; // switched jobs while loading
     Object.keys(D).forEach((k) => { S.D[k] = D[k]; });
+    S.dataReady = true;
     if (S.D.projClosed && S.project) S.project.closed_at = S.D.projClosed.closed_at || null;
     S.D.messages = S.D.messages || [];
     setTimeout(retryMissingTranslations, 1500);
@@ -462,6 +463,7 @@
     else if (a === "chat") { S.tab = "chat"; S.chatThread = b || "all"; S.page = null; }
     else if (a === "room" && b) { S.tab = "rooms"; S.page = { type: "room", id: b }; }
     else if (["project", "schedule", "rooms", "files"].includes(a)) { S.tab = a; S.page = null; }
+    else if (a === "pay") { S.tab = "files"; S.page = null; S.openPay = true; }
     else if (a === "people") { S.page = { type: "people" }; }
     else if (a === "print" && b === "schedule") { S.page = { type: "print-schedule" }; }
     else if (a === "log") { S.page = { type: "log" }; }
@@ -535,6 +537,8 @@
       <nav class="tabs" aria-label="Tabs">${tabs.map(([k, i]) => `<button data-tab="${k}" ${S.tab === k && !S.page ? 'aria-current="page"' : ""}>${ic(i, 22, S.tab === k ? 2 : 1.8)}${esc(k === "files" && isTeam() ? officeName() : t(k))}${k === "chat" && unread ? `<span class="dot">${unread > 9 ? "9+" : unread}</span>` : ""}${k === "files" && famAg ? `<span class="dot" aria-label="${famAg} ${L() === "en" ? "waiting on you" : "te tocan"}">${famAg}</span>` : ""}${k === "files" && officeN ? `<span class="dot" aria-label="${officeN} ${L() === "en" ? "waiting on you" : "te tocan"}">${officeN > 9 ? "9+" : officeN}</span>` : ""}</button>`).join("")}</nav>
     </div>`;
     bind();
+    // From the bill email's "I sent it" link: open the pay sheet once the payments are loaded.
+    if (S.openPay && S.dataReady && !isTeam()) { S.openPay = false; if ((S.D.payments || []).some((p) => p.status === "requested")) setTimeout(modalPayAll, 60); }
     Object.keys(keep).forEach((id) => { const el = document.getElementById(id); if (!el) return; if (el.type === "checkbox") el.checked = keep[id]; else el.value = keep[id]; });
     if (focusId) { const el = document.getElementById(focusId); if (el) { el.focus({ preventScroll: true }); try { if (selStart != null) el.setSelectionRange(selStart, selEnd); } catch (e) {} } }
     if (S.tab === "chat" && !S.page && !focusId) afterChatRender();
@@ -2141,7 +2145,8 @@
     try { const a = await makeChangeAgreement(changeId, cv, extra); await loadAll(); modalSendAgreement(a); }
     catch (e) { console.warn(e); toast(L() === "en" ? "Saved. The agreement couldn't be made; open the change to try again." : "Guardado. No se pudo hacer el acuerdo."); }
   }
-  function agreementsSection() {
+  // part "wait": only the Waiting for you card (the family Binder puts it first); "rest": everything else.
+  function agreementsSection(part) {
     if (!agrReady()) return "";
     const en = L() === "en", list = (S.D.agreements || []).filter((a) => a.status !== "draft" || isTeam()).slice().sort((x, y) => y.number - x.number);
     const wait = list.filter(waitingOnMe), f = S.agrFilter || "all";
@@ -2149,7 +2154,10 @@
     const shown = list.filter((a) => a.status !== "draft" && !wait.includes(a) && (f === "all" || (f === "signed" && a.level === 2) || (f === "confirmed" && a.level === 1)));
     const drafts = isTeam() ? list.filter((a) => a.status === "draft") : [];
     const item = (a) => `<button class="item" data-act="agreement" data-id="${a.id}"><div class="grow"><span class="ttl">A-${a.number} · ${esc(a.title)}</span><span class="small">${a.amount_cents ? (a.amount_cents > 0 ? "+" : "−") + fMoney(Math.abs(a.amount_cents)) + " · " : ""}${esc(fDate((a.completed_at || a.sent_at || a.created_at).slice(0, 10)))}</span></div>${agrChip(a)}</button>`;
-    return `${wait.length || payDue.length ? `<section class="card" style="border:2px solid var(--primary)"><div class="rowh"><h2>${en ? "Waiting for you" : "Pendiente"}</h2><span class="chip c-warn">${wait.length + payDue.length}</span></div>${wait.length ? `<div class="list">${wait.map(item).join("")}</div>` : ""}${payDue.map((p) => paymentCard(p)).join("")}</section>` : ""}
+    const fbPay = payDue.length ? payBill() : null, wait2 = fbPay ? wait.filter((a) => a.id !== fbPay.id) : wait;
+    const waitHtml = wait2.length || payDue.length ? `<section class="card" style="border:2px solid var(--primary)"><div class="rowh"><h2>${en ? "Waiting for you" : "Pendiente"}</h2><span class="chip c-warn">${wait2.length + (payDue.length ? 1 : 0)}</span></div>${wait2.length ? `<div class="list">${wait2.map(item).join("")}</div>` : ""}${payDue.length ? payCard(payDue, fbPay) : ""}</section>` : "";
+    if (part === "wait") return waitHtml;
+    return `${part === "rest" ? "" : waitHtml}
       ${isTeam() ? `<div class="chips">${["final_signoff", "plan_approval", "other"].map((k) => `<button class="pill" data-act="agr-new" data-k="${k}">+ ${esc(AGR_TEMPLATES[k][en ? 0 : 1])}</button>`).join("")}</div>` : ""}
       ${drafts.length ? `<section class="card"><h2>${en ? "Not sent yet" : "Sin mandar"}</h2><div class="list">${drafts.map((a) => item(a).replace('data-act="agreement"', 'data-act="agreement-send"')).join("")}</div></section>` : ""}
       ${list.length ? `<section class="card"><div class="rowh"><h2>${en ? "Agreements" : "Acuerdos"}</h2></div><div class="chips">${[["all", "All", "Todos"], ["signed", "Signed", "Firmados"], ["confirmed", "Confirmed", "Confirmados"]].map(([k, e2, s2]) => `<button class="pill" data-act="agr-filter" data-k="${k}" aria-pressed="${f === k}">${en ? e2 : s2}</button>`).join("")}</div><div class="list">${shown.map(item).join("") || `<span class="muted">${wait.length ? (en ? "Nothing else yet. The ones waiting for you are above." : "Nada más por ahora. Los que te tocan están arriba.") : (en ? "None yet." : "Ninguno.")}</span>`}</div>
@@ -2500,7 +2508,7 @@
       const z = m.querySelector("#fbZ"); if (z) z.onclick = (e) => { e.preventDefault(); closeModal(true); modalContractDetails(() => modalFinalBill()); };
       const row = () => { const num = ((S.D.agreements || []).reduce((mx, a) => Math.max(mx, a.number), 0) || 0) + 1;
         return { project_id: S.project.id, number: num, level: 1, kind: "final_signoff", audience: "money", title: `${nm}: final bill`.slice(0, 120), summary, amount_cents: 0,
-          body: { final_bill: { phase: n, name: nm, job_title: S.project.name, items, total_cents: total, paid_cents: paid, balance_cents: bal, from: r.range.from, to: today() } }, rules: (S.project.settings || {}).agreement_rules || "california" }; };
+          body: { final_bill: { phase: n, name: nm, job_title: S.project.name, pay: { zelle: coDetails().zelle || coDetails().phone || "", venmo: coDetails().venmo || "", legal_name: coDetails().legal_name || "" }, items, total_cents: total, paid_cents: paid, balance_cents: bal, from: r.range.from, to: today() } }, rules: (S.project.settings || {}).agreement_rules || "california" }; };
       // Preview: built on the server from what would be sent; nothing is saved.
       m.querySelector("#fbP").onclick = async (e) => { const b = e.currentTarget, old = b.innerHTML; b.disabled = true; b.textContent = "…";
         try { const { data } = await sb.auth.getSession(); const tok = data && data.session && data.session.access_token, rw = row();
@@ -2516,8 +2524,8 @@
         const s2 = await sb.rpc("send_agreement", { p_id: id, p_name: S.myName || S.email, p_signature: null, p_device: navigator.userAgent.slice(0, 180) });
         if (s2.error || !(s2.data || {}).ok) throw s2.error || new Error(t("not_saved"));
         const th = await threadFor("general");
-        if (th) await sb.from("messages").insert({ project_id: S.project.id, thread_id: th.id, kind: "text", body: `${nm}: final bill (${fMoney(total)}, balance ${fMoney(bal)})`, lang: "en", meta: { agreement_id: id }, client_id: uid() });
-        notify("agreement_sent", id);
+        if (th) await sb.from("messages").insert({ project_id: S.project.id, thread_id: th.id, kind: "text", body: `${nm}: the final bill is in your Binder.`, lang: "en", meta: { agreement_id: id }, client_id: uid() });
+        api("agreement-pdf", { agreement_id: id, email: "final_bill" }).catch(() => {}); // the family's email: bill attached, balance, how to pay
       });
     });
   }
@@ -2731,7 +2739,7 @@
     // hero first, then anything waiting, then how it works / the list, then money details, history and documents
     const heroEnd = pay.indexOf("</section>") + "</section>".length;
     const hero = S.seesMoney ? pay.slice(0, heroEnd) : "", rest = S.seesMoney ? pay.slice(heroEnd) : "";
-    return hero + contractWindowCard() + familyEstimateCard() + agreementsSection() + calm + sendRamonCard() + how + rest + act + filesDocs();
+    return hero + agreementsSection("wait") + contractWindowCard() + familyEstimateCard() + agreementsSection("rest") + calm + sendRamonCard() + how + rest + act + filesDocs();
   }
   function filesPayments() {
     let money = "";
@@ -2761,6 +2769,61 @@
   function filesDocs() {
     const docs = S.D.documents.map((d) => `<a class="item" href="${fileUrl(d.attachment_id)}" target="_blank" rel="noopener" style="text-decoration:none;color:inherit">${ic("file", 22)}<div class="grow"><span class="ttl">${esc(d.title)}</span><span class="small">${esc(d.kind)}${!d.published ? " · " + t("private_team") : ""}</span></div></a>`).join("");
     return `<section class="card"><div class="rowh"><h2>${t("documents")}</h2>${isTeam() ? `<button class="btn small ghost" data-act="add-doc">${t("upload_doc")}</button>` : ""}</div><div class="list">${docs || `<div class="empty">${L() === "en" ? "Your contract, plans and signed agreement PDFs will show up here." : "Aquí van a aparecer el contrato, los planos y los PDFs de acuerdos firmados."}</div>`}</div></section>`;
+  }
+  // The family's newest final bill that isn't void: it carries how to pay (Zelle/Venmo) as sent.
+  const payBill = () => (S.D.agreements || []).filter((a) => a.kind === "final_signoff" && (a.body || {}).final_bill && !["void", "declined", "draft"].includes(a.status)).sort((x, y) => y.number - x.number)[0] || null;
+  const payInfo = (fb) => Object.assign({ legal_name: S.project.branding_business || "Mason Pacific Construction, LLC" }, ((fb && fb.body.final_bill.pay) || {}));
+  const payMemo = (fb) => `${S.project.name}${fb ? " " + String(fb.body.final_bill.name || "").replace(/:.*$/, "") : ""}`.trim();
+  const venmoUrl = (handle, cents, memo) => `https://venmo.com/${encodeURIComponent(String(handle).replace(/^@/, ""))}?txn=pay&amount=${(cents / 100).toFixed(2)}&note=${encodeURIComponent(memo)}`;
+  // One card for everything due: the balance, how to pay, and one "I sent it" (Zelle/Venmo now; a card or bank option can go here later).
+  function payCard(due, fb) {
+    const en = L() === "en", tot = due.reduce((s2, p) => s2 + Number(p.amount_cents || 0), 0), pi = payInfo(fb), memo = payMemo(fb), F = fb ? fb.body.final_bill : null;
+    return `<div class="card paycard" style="gap:8px;margin-top:8px"><div class="rowh"><b style="font-size:17px">${F ? esc(F.name) + (en ? " final bill" : ": factura final") : (en ? "Payment due" : "Pago pendiente")}</b><span class="chip c-warn">${en ? "To pay" : "Por pagar"}</span></div>
+      ${F ? `<div class="rowh small"><span>${en ? "Total" : "Total"}</span><b style="color:var(--ink)">${fMoney(F.total_cents)}</b></div><div class="rowh small"><span>${en ? "Paid so far" : "Pagado"}</span><b style="color:var(--ink)">${fMoney(F.paid_cents)}</b></div>` : ""}
+      ${!F || due.length > 1 ? due.map((p) => { const sc = (S.D.schedule || []).find((x) => x.id === p.schedule_id) || {}; return `<div class="rowh small"><span>${esc(sc.label || t("payments"))}</span><span class="num" style="color:var(--ink)">${fMoney(p.amount_cents)}</span></div>`; }).join("") : ""}
+      <div class="rowh"><span>${en ? "Due now" : "Por pagar"}</span><b class="num" style="font-size:20px">${fMoney(tot)}</b></div>
+      <div class="payhow"><b>${en ? "Pay with Zelle (suggested)" : "Paga con Zelle (sugerido)"}</b>
+        ${pi.zelle ? `<div class="rowh"><span style="font-size:17px;font-weight:600">${esc(pi.zelle)}</span><button class="btn small ghost" data-act="pay-copy" data-v="${esc(pi.zelle)}">${en ? "Copy" : "Copiar"}</button></div>` : ""}
+        <span class="small" style="color:var(--ink)">${esc(pi.legal_name)} · ${en ? "Memo" : "Nota"}: ${esc(memo)}</span>
+        ${pi.venmo ? `<a class="btn small ghost" href="${esc(venmoUrl(pi.venmo, tot, memo))}" target="_blank" rel="noopener">${en ? "Or pay with Venmo" : "O paga con Venmo"} (@${esc(String(pi.venmo).replace(/^@/, ""))})</a>` : ""}</div>
+      <button class="btn primary" data-act="pay-all">${en ? `I sent ${fMoney(tot)}` : `Ya mandé ${fMoney(tot)}`}</button>
+      <div class="grid2">${fb ? `<button class="btn small ghost" data-act="pay-bill">${ic("file", 16, 2)} ${en ? "Open the bill" : "Ver la factura"}</button>` : "<span></span>"}<button class="btn small ghost" data-act="send-ramon" data-k="question">${en ? "Ask a question" : "Preguntar"}</button></div></div>`;
+  }
+  // One tap for the whole balance: marks each open request sent (in order, up to the amount) and confirms the final bill.
+  function modalPayAll() {
+    const en = L() === "en", due = (S.D.payments || []).filter((p) => p.status === "requested"), fb = payBill(), tot = due.reduce((s2, p) => s2 + Number(p.amount_cents || 0), 0);
+    if (!due.length) return;
+    const consent = (S.D.consents || []).some((c) => c.email === S.email), confirmFb = fb && waitingOnMe(fb);
+    openModal(en ? "I sent it" : "Ya lo mandé", `<label class="f">${en ? "Amount" : "Monto"}<input class="in" id="paA" inputmode="decimal" value="${(tot / 100).toFixed(2)}"></label>
+      <div class="chips" id="paM"><button type="button" class="pill" data-m="Zelle" aria-pressed="true">Zelle</button>${payInfo(fb).venmo ? `<button type="button" class="pill" data-m="Venmo" aria-pressed="false">Venmo</button>` : ""}</div>
+      <label class="f">${en ? "Confirmation # (optional)" : "Número de confirmación (opcional)"}<input class="in" id="paR" placeholder="${en ? "From your bank or Venmo" : "De tu banco o Venmo"}"></label>
+      <label class="btn ghost" style="position:relative">${ic("cam", 18, 2)} <span id="paSl">${en ? "Add a screenshot (optional)" : "Agregar captura (opcional)"}</span><input type="file" id="paS" accept="image/*,application/pdf" style="position:absolute;inset:0;opacity:0"></label>
+      ${confirmFb && !consent ? `<label class="check" style="align-items:flex-start;gap:12px"><span>${en ? "I agree to receive and confirm bills electronically." : "Acepto recibir y confirmar facturas electrónicamente."}</span><input type="checkbox" id="paC" checked></label>` : ""}
+      <button class="btn primary" id="paGo">${en ? `I sent ${fMoney(tot)}` : `Ya mandé ${fMoney(tot)}`}</button>
+      <span class="small">${confirmFb ? (en ? "This also confirms you received the final bill. " : "Esto también confirma que recibiste la factura. ") : ""}${en ? "We're told right away and mark it received when it lands. You'll get a receipt and a lien release." : "Se avisa al momento y se marca recibido cuando llegue."}</span>`, (m) => {
+      let method = "Zelle";
+      m.querySelectorAll("[data-m]").forEach((b) => (b.onclick = () => { method = b.dataset.m; m.querySelectorAll("[data-m]").forEach((x) => x.setAttribute("aria-pressed", String(x === b))); }));
+      m.querySelector("#paS").onchange = (e) => { const f = (e.target.files || [])[0]; m.querySelector("#paSl").textContent = f ? "✓ " + (f.name || (en ? "Added" : "Agregada")) : (en ? "Add a screenshot (optional)" : "Agregar captura"); };
+      const amt = m.querySelector("#paA"), go = m.querySelector("#paGo");
+      amt.addEventListener("input", () => { go.textContent = (en ? "I sent " : "Ya mandé ") + fMoney(toCents(amt.value)); });
+      go.onclick = (e) => saving(e.target, async () => {
+        let left = toCents(amt.value); if (!(left > 0)) throw new Error(en ? "Enter the amount you sent." : "Escribe el monto.");
+        const shot = (m.querySelector("#paS").files || [])[0], ref = [method, val(m, "paR")].filter(Boolean).join(" ").slice(0, 80);
+        const att = shot ? (await uploadPhotos([shot], "payment", due[0].id))[0] || null : null;
+        let first = null;
+        for (let i = 0; i < due.length && left > 0; i++) {
+          const p = due[i], put = i === due.length - 1 ? left : Math.min(left, Number(p.amount_cents)); // anything extra lands on the last one
+          const r = await sb.rpc("mark_payment_sent", { p_payment: p.id, p_amount: put, p_ref: ref, p_attachment: i === 0 ? att : null }); if (r.error) throw r.error;
+          left -= put; if (!first) first = p.id;
+        }
+        if (confirmFb) {
+          if (!consent && m.querySelector("#paC") && m.querySelector("#paC").checked) await sb.from("esign_consents").insert({ project_id: S.project.id, statement: "I agree to receive and confirm bills electronically." });
+          const c = await sb.rpc("sign_agreement", { p_id: fb.id, p_name: S.myName || S.email, p_signature: null, p_hash: fb.content_hash, p_device: navigator.userAgent.slice(0, 180) });
+          if (c.error) console.warn(c.error);
+        }
+        if (first) notify("payment_sent", first);
+      });
+    });
   }
   function paymentCard(p) {
     const sch = S.D.schedule.find((x) => x.id === p.schedule_id) || {};
@@ -3761,6 +3824,9 @@
       case "money-setup": modalMoneySetup(); break;
       case "request-pay": { const s = S.D.schedule.find((x) => x.id === id); const r = await sb.rpc("request_payment", { p_schedule: id, p_amount: s.amount_cents, p_note: null }); if (r.error) toast(t("not_saved")); else { notify("payment_requested", r.data); loadAll(); } break; }
       case "pay-sent": modalPaySent(S.D.payments.find((x) => x.id === id)); break;
+      case "pay-all": modalPayAll(); break;
+      case "pay-bill": { const fb = payBill(); if (fb) openAgreementPdf(fb); } break;
+      case "pay-copy": try { await navigator.clipboard.writeText(el.dataset.v); toast(L() === "en" ? "Copied" : "Copiado"); } catch (e) { toast(el.dataset.v); } break;
       case "pay-received": modalPayReceived(S.D.payments.find((x) => x.id === id)); break;
       case "add-doc": {
         openModal(t("upload_doc"), `<label class="f">${t("title")}<input class="in" id="dTitle"></label><label class="f">${L() === "en" ? "Type" : "Tipo"}<select class="in" id="dKind">${["contract", "permit", "invoice", "change_order", "warranty", "other"].map((k) => `<option value="${k}">${k}</option>`).join("")}</select></label>
@@ -4125,8 +4191,8 @@
     ["Electronic signatures and copies.", "The parties agree that this contract, change orders and notices may be signed and delivered electronically, and that an electronic signature has the same effect as a handwritten one. The Owner may ask for a paper copy at any time at no charge. Signing electronically is optional; the Owner may sign on paper instead."],
   ];
   const coDetails = () => Object.assign({}, (S.D.contractDetails && S.D.contractDetails.value) || {});
-  const DETAIL_KEYS = [["legal_name", "Legal name", "Nombre legal"], ["address", "Business address", "Dirección"], ["phone", "Phone", "Teléfono"], ["email", "Email for cancellations", "Correo para cancelaciones"], ["license", "CSLB license #", "Licencia CSLB #"], ["cgl_carrier", "Liability insurer", "Aseguradora"], ["cgl_phone", "Insurer phone", "Teléfono de la aseguradora"], ["signer_title", "Your title when you sign", "Tu puesto al firmar"], ["zelle", "Zelle (email or phone for payments)", "Zelle (correo o teléfono para pagos)"]];
-  const missingDetails = (c) => DETAIL_KEYS.filter(([k]) => !["signer_title", "cgl_phone", "zelle"].includes(k) && !String(c[k] || "").trim()).map(([, en, es]) => (L() === "en" ? en : es));
+  const DETAIL_KEYS = [["legal_name", "Legal name", "Nombre legal"], ["address", "Business address", "Dirección"], ["phone", "Phone", "Teléfono"], ["email", "Email for cancellations", "Correo para cancelaciones"], ["license", "CSLB license #", "Licencia CSLB #"], ["cgl_carrier", "Liability insurer", "Aseguradora"], ["cgl_phone", "Insurer phone", "Teléfono de la aseguradora"], ["signer_title", "Your title when you sign", "Tu puesto al firmar"], ["zelle", "Zelle (email or phone for payments)", "Zelle (correo o teléfono para pagos)"], ["venmo", "Venmo handle (optional, like @MasonPacific)", "Usuario de Venmo (opcional)"]];
+  const missingDetails = (c) => DETAIL_KEYS.filter(([k]) => !["signer_title", "cgl_phone", "zelle", "venmo"].includes(k) && !String(c[k] || "").trim()).map(([, en, es]) => (L() === "en" ? en : es));
   // The contract agreement for this job's estimate (newest that isn't void), its cancellation, and its window.
   const jobContract = () => (S.D.agreements || []).filter((a) => a.kind === "contract" && (a.body || {}).contract && a.status !== "void").sort((x, y) => y.number - x.number)[0] || null;
   const contractCancel = (a) => a && (S.D.cancellations || []).find((x) => x.agreement_id === a.id);

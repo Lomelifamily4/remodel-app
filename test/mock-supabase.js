@@ -141,6 +141,13 @@
     DB.agreements.push(ag);
     if (DB.estimates[0] && st !== "draft") { DB.estimates[0].agreement_id = "agc"; if (st === "sent") DB.estimates[0].status = "sent"; }
   }
+  // A final bill waiting to be paid on the Smith job (window.__PAYDUE; __PAYDUE_VENMO adds a Venmo handle).
+  if (MULTI && window.__PAYDUE) {
+    DB.payment_schedule.push({ id: "ps-f1", project_id: P2, n: 3, label: "Work done: 2 days demo", amount_cents: 300000 }, { id: "ps-f2", project_id: P2, n: 4, label: "Work done: 6.5 loads", amount_cents: 210000 });
+    DB.payments.push({ id: "pay-f1", project_id: P2, schedule_id: "ps-f1", amount_cents: 300000, status: "requested", created_at: new Date().toISOString() }, { id: "pay-f2", project_id: P2, schedule_id: "ps-f2", amount_cents: 210000, status: "requested", created_at: new Date().toISOString() });
+    DB.agreements.push({ id: "agf", project_id: P2, number: 9, level: 1, kind: "final_signoff", audience: "money", title: "Phase 1: Demo: final bill", summary: "Final bill", amount_cents: 0, status: "sent", content_hash: "hf", owner_signers: 1, rules: "california", sent_at: new Date().toISOString(), created_at: new Date().toISOString(),
+      body: { final_bill: { phase: 1, name: "Phase 1: Demo", job_title: "Smith Kitchen", pay: { zelle: "(760) 505-7766", venmo: window.__PAYDUE_VENMO ? "MasonPacific" : "", legal_name: "Mason Pacific Construction, LLC" }, items: [], total_cents: 510000, paid_cents: 0, balance_cents: 510000 } } });
+  }
   const JOB = (pid, name, role, money, extra) => Object.assign({ project_id: pid, name, role, language: LANG, sees_money: money, member_name: (DB.members.find((m) => m.email === ME) || { name: "Donna Office" }).name, address: "", is_pilot: false, status: "active", logo: "", company_role: null, lead_name: null, target_finish: null, job_role: role, settings: (DB.projects.find((x) => x.id === pid) || {}).settings || {} }, extra || {});
   function myJobs() {
     const jam = JOB(P, "Jamison Remodel", ROLE, true, { is_pilot: true, logo: "/brand/logo.png", lead_name: "Ramon Rodriguez", address: "Jamison home" });

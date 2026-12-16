@@ -14,8 +14,10 @@ const must = ["MASON PACIFIC CONSTRUCTION, LLC", "CSLB License #1165129", "FINAL
   "Zelle is currently the suggested payment method: send to (760) 505-7766", "unconditional lien release", "Confirmed received by Adam on Dec 15, 2026"];
 const miss = must.filter((m) => !T.includes(m));
 const bad = /margin|profit|your cost|receipt total/i.test(T) ? ["shows team-only words"] : [];
-const z = await buildFinalBillPdf({ ...a, body: { final_bill: { ...a.body.final_bill } } }, { co: { ...co, zelle: "pay@masonpacific.com" }, owners: ["Adam"] });
+const z = await buildFinalBillPdf({ ...a, body: { final_bill: { ...a.body.final_bill } } }, { co: { ...co, zelle: "pay@masonpacific.com", venmo: "@MasonPacific" }, owners: ["Adam"] });
 writeFileSync("/tmp/final-bill-z.pdf", z);
 if (!execSync("pdftotext -raw /tmp/final-bill-z.pdf -").toString().replace(/\s+/g, " ").includes("send to pay@masonpacific.com")) bad.push("Zelle field not used");
+if (!execSync("pdftotext -raw /tmp/final-bill-z.pdf -").toString().replace(/\s+/g, " ").includes("Or Venmo: @MasonPacific")) bad.push("Venmo line missing");
+if (T.includes("Venmo")) bad.push("Venmo shown without a handle");
 if (miss.length || bad.length) { console.log("FINAL BILL PDF FAIL:", miss.join(" | "), bad.join(" | ")); process.exit(1); }
 console.log(`FINAL BILL PDF OK (${pdf.length} bytes)`);

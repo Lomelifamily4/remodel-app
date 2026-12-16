@@ -70,7 +70,7 @@ with sync_playwright() as p:
             assert lines.count("A-1 · New LVP flooring") == 1 and lines.count("A-2 · Crew uses the side gate") == 1, "agreement listed twice"
             first_card = pg.locator("main > section:has-text('Waiting for you')").first.inner_text()
             assert "Waiting for you" in first_card and "Deposit" in first_card, "deposit not in Waiting for you"
-            assert t.count("I sent it") == 1, "pay button twice"
+            assert pg.locator("main [data-act=pay-all]").count() == 1 and pg.locator("main [data-act=pay-sent]").count() == 0, "pay button twice (one Pay card for everything due)"
             for w in ["Your project", "paid", "left", "Recent activity"]:
                 assert w in t, f"agreements tab missing {w}"
             assert "REMAINING BALANCE" not in t.upper() or "Your project" in t, "old hero"
