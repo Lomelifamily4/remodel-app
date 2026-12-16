@@ -72,9 +72,8 @@ with sync_playwright() as p:
             pg.locator("#modal [data-q]").first.click(); pg.wait_for_timeout(300); assert pg.locator("#modal").count() == 1, "quote didn't open"
         pg.click("#modal [data-x]"); pg.wait_for_timeout(200)
         if pg.locator("#modal [data-d=y]").count(): pg.click("#modal [data-d=y]")
-        pg.locator(".otile[data-act=office-hours]").click(); pg.wait_for_timeout(400)
-        if pg.locator("#modal").count(): pg.click("#modal [data-x]"); pg.wait_for_timeout(200)
-        if pg.locator("#modal [data-d=y]").count(): pg.click("#modal [data-d=y]")
+        pg.locator(".otile[data-go=crewhours]").click(); pg.wait_for_timeout(400)
+        assert pg.locator("header.top h1").inner_text() in ("Crew hours", "Horas del equipo"), "crew hours tile didn't open the page"; pg.go_back(); pg.wait_for_timeout(300)
         pg.locator(".otile[data-go=compras]").click(); pg.wait_for_timeout(300)
         assert pg.locator("header.top h1").inner_text() in ("Shopping list", "Lista de compras"); pg.go_back(); pg.wait_for_timeout(300)
         # everything else pages, with a back arrow

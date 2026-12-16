@@ -127,6 +127,7 @@
   // Contracts (window.__CT = undefined | "draft" | "sent" | "signed" | "cancelled"; window.__NO_CT = contracts SQL not run).
   if (!window.__NO_CT) DB.company_settings = [{ key: "contract", value: { legal_name: "Mason Pacific Construction, LLC", address: "1140 La Sombra Dr, San Marcos, CA 92078", phone: "(760) 505-7766", email: "bids@masonpacificconstruction.com", license: "1165129", cgl_carrier: "Farmers Insurance", cgl_phone: window.__CT_NOPHONE ? "" : "(800) 555-0100", signer_title: "Owner" } }];
   DB.contract_cancellations = [];
+  if (window.__HRS && DB.crew_logs) DB.crew_logs.push({ id: "clh1", project_id: P, activity_id: A1, work_day: d(-2), entries: [{ crew_id: "cw1", name: "Luis", hours: 9.5 }], total_hours: 9.5, cost_cents: 26600 }, { id: "clh2", project_id: P, activity_id: A1, work_day: d(-9), entries: [{ crew_id: "cw2", name: "Beto", hours: 6 }, { name: "Chuy", hours: 4 }], total_hours: 10, cost_cents: 0 });
   if (window.__CT_PHOTOS && MULTI) DB.attachments.push({ id: "ph-a", project_id: P2, kind: "photo", mime: "image/jpeg", private_to_team: false, created_at: new Date(Date.now() - 7200e3).toISOString() }, { id: "ph-b", project_id: P2, kind: "photo", mime: "image/jpeg", private_to_team: false, created_at: new Date(Date.now() - 3600e3).toISOString() });
   if (MULTI && window.__CT) {
     const dd = (n) => { const x = new Date(); x.setDate(x.getDate() + n); return x.toLocaleDateString("en-CA", { timeZone: "America/Los_Angeles" }); };
