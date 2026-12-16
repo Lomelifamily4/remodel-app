@@ -161,6 +161,16 @@ with sync_playwright() as p:
         t = pg.inner_text("main")
         if "How it did" in t or "Profit" in t or "Close out" in t: errors.append(f"{role} sees the close-out")
         ctx.close()
+    # Half loads: 6.5 loads shows as "6.5 loads" and bills $1,950 at $300 a load.
+    ctx, pg = ctx_for("owner", "owner", "marc@masonpacificconstruction.com", extra=OVER)
+    into_smith(pg); pg.wait_for_timeout(300)
+    pg.goto(f"http://127.0.0.1:{PORT}/#estimate"); pg.wait_for_timeout(900); pg.click("main [data-act=est-log]"); pg.wait_for_timeout(300)
+    pg.fill("#modal #q_el4", "3.5"); pg.click("#modal #eLs"); pg.wait_for_timeout(1500)
+    u = [y for x in ins(pg, "estimate_usage") for y in (x if isinstance(x, list) else [x]) if y.get("line_id") == "el4"]
+    if not u or float(u[-1]["qty"]) != 3.5: errors.append(f"half load not logged: {u}")
+    pg.goto(f"http://127.0.0.1:{PORT}/#closeout"); pg.wait_for_timeout(1000); pg.click("main [data-act=final-bill] >> nth=0"); pg.wait_for_timeout(400); mt = pg.inner_text("#modal")
+    if "6.5 loads × $300" not in mt or "$1,950" not in mt: errors.append("6.5 loads not on the final bill: " + mt[:400])
+    shot(pg, "3c-half-loads", False); ctx.close()
     # One step: work not billed yet is billed and requested when the final bill is sent; the preview saves nothing.
     ctx, pg = ctx_for("owner", "owner", "marc@masonpacificconstruction.com", extra=OVER + "window.open=()=>({});")
     into_smith(pg); pg.goto(f"http://127.0.0.1:{PORT}/#closeout"); pg.wait_for_timeout(1200)
