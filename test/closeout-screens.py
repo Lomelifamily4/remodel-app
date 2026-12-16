@@ -16,8 +16,11 @@ srv = http.server.ThreadingHTTPServer(("127.0.0.1", PORT), functools.partial(H, 
 W = int(os.environ.get("W", "390")); OUT = sys.argv[1] if len(sys.argv) > 1 else "/tmp/ra-close"; os.makedirs(OUT, exist_ok=True)
 errors = []; shots = []; MONEY = re.compile(r"\$\s?\d")
 READ = json.dumps({"ok": True, "lines": [{"title": "Demolition and removal", "details": "Demo crew removes hardscape", "unit": "day", "section": "base", "unit_price": 1500, "est_qty": 2}, {"title": "Debris haul-off", "details": None, "unit": "load", "section": "base", "unit_price": 300, "est_qty": 2}, {"title": "Materials", "details": None, "unit": "at_cost", "section": "base", "unit_price": 0, "est_qty": 1}], "not_included": ["Electrical, plumbing and gas work", "Drywall"], "est_days": 2, "note": None})
+PREV = []
 def api(route):
     u = route.request.url
+    if "/api/agreement-pdf" in u and "preview_final_bill" in (route.request.post_data or ""):
+        PREV.append(json.loads(route.request.post_data)); return route.fulfill(status=200, content_type="application/pdf", body=b"%PDF-1.4 preview")
     if "/api/upload" in u: return route.fulfill(status=200, content_type="application/json", body='{"ok":true,"attachment":{"id":"att-prop"}}')
     if "/api/estimate-read" in u: return route.fulfill(status=200, content_type="application/json", body=READ)
     return route.fulfill(status=200, content_type="application/json", body='{"ok":true}')
@@ -158,6 +161,28 @@ with sync_playwright() as p:
         t = pg.inner_text("main")
         if "How it did" in t or "Profit" in t or "Close out" in t: errors.append(f"{role} sees the close-out")
         ctx.close()
+    # One step: work not billed yet is billed and requested when the final bill is sent; the preview saves nothing.
+    ctx, pg = ctx_for("owner", "owner", "marc@masonpacificconstruction.com", extra=OVER + "window.open=()=>({});")
+    into_smith(pg); pg.goto(f"http://127.0.0.1:{PORT}/#closeout"); pg.wait_for_timeout(1200)
+    pg.click("main [data-act=final-bill] >> nth=0"); pg.wait_for_timeout(400); mt = pg.inner_text("#modal")
+    for want in ["isn't billed yet", "Send and request $", "Zelle is currently the suggested payment method ((760) 505-7766)", "Preview the final bill", "letterhead"]:
+        if want not in mt: errors.append(f"one-step final bill missing {want!r}: {mt[:300]}")
+    import re as _re
+    tot = _re.search(r"Total for Phase 1\s*\$([\d,]+)", mt); req = _re.search(r"Send and request \$([\d,]+)", mt)
+    if not tot or not req or tot.group(1) != req.group(1): errors.append(f"bill total and request differ: {tot and tot.group(1)} vs {req and req.group(1)}")
+    shot(pg, "3b-final-bill-one-step", False)
+    pg.click("#modal #fbP"); pg.wait_for_timeout(700)
+    if not PREV or PREV[-1]["preview_final_bill"]["items"] == [] or "qty_txt" not in PREV[-1]["preview_final_bill"]["items"][0]: errors.append(f"preview not asked right: {PREV[-1] if PREV else None}")
+    if [a for a in ins(pg, "agreements") if a.get("kind") == "final_signoff"]: errors.append("preview saved an agreement")
+    if not pg.locator("#modal #fbS").count(): errors.append("preview closed the sheet")
+    pg.click("#modal #fbS"); pg.wait_for_timeout(1500)
+    order = pg.evaluate("window.__CALLS.map(c => c[0] + ':' + c[1]).filter(x => ['payment_schedule:insert','agreements:insert','request_payment:rpc','send_agreement:rpc'].includes(x) || x.endsWith('request_payment') || x.endsWith('send_agreement'))")
+    rq, sa = calls(pg, "request_payment"), calls(pg, "send_agreement")
+    if not ins(pg, "payment_schedule") or not rq: errors.append("unbilled work wasn't billed and requested")
+    fb2 = [a for a in ins(pg, "agreements") if a.get("kind") == "final_signoff"]
+    if not fb2 or not sa: errors.append("final bill not sent in the same step")
+    elif "qty_txt" not in fb2[-1]["body"]["final_bill"]["items"][0]: errors.append("final bill items lack done/price columns")
+    ctx.close()
     b.close()
 errors = [e for e in errors if "accounts.google" not in e and "ERR_" not in e]
 if errors: print("\n".join(errors)); sys.exit(1)

@@ -2474,30 +2474,49 @@
     return head + body + past;
   }
   function modalFinalBill() {
-    const en = L() === "en", n = curPhaseN(), r = phaseReport(n), nm = phaseName(n);
-    const items = r.items.filter((it) => it.earned).map((it) => ({ title: it.title, detail: estCounts(it.unit) ? `${qtyTxt(it.used, it.unit)} × ${fMoney(it.price)}` : it.unit === "at_cost" ? "at cost, receipts in the app" : "flat price", amount_cents: it.earned }));
-    const total = r.earned, paid = r.received, bal = Math.max(0, total - paid);
+    const en = L() === "en", n = curPhaseN(), r = phaseReport(n), nm = phaseName(n), bill = billableRows();
+    const items = r.items.filter((it) => it.earned).map((it) => { const cnt = estCounts(it.unit);
+      return { title: it.title, qty_txt: cnt ? qtyTxt(it.used, it.unit) : it.unit === "at_cost" ? "" : "1", price_txt: cnt ? `${fMoney(it.price)} ${unitTxt(it.unit)}` : it.unit === "at_cost" ? "at cost, with receipts" : "flat",
+        detail: cnt ? `${qtyTxt(it.used, it.unit)} × ${fMoney(it.price)}` : it.unit === "at_cost" ? "at cost, receipts in the app" : "flat price", amount_cents: it.earned }; });
+    // Flat items (like the restroom) only count as earned once billed; ones not billed yet go on the bill too, so it matches the request.
+    bill.rows.filter((x) => x.kind === "flat").forEach((x) => { const it = items.find((i2) => i2.title === x.l.title && i2.price_txt === "flat");
+      if (!it) items.push({ title: x.l.title, qty_txt: "1", price_txt: "flat", detail: "flat price", amount_cents: x.cents }); });
+    const flatAdd = bill.rows.filter((x) => x.kind === "flat" && !r.items.some((i2) => i2.title === x.l.title && i2.earned)).reduce((s2, x) => s2 + x.cents, 0);
+    const total = r.earned + flatAdd, paid = r.received, bal = Math.max(0, total - paid), unb = bill.rows.reduce((s2, x) => s2 + x.cents, 0);
     const summary = [`${nm} is done. Final bill for the work done${r.range.from ? ` from ${fDate(r.range.from)}` : ""}:`, ...items.map((it) => `• ${it.title}: ${it.detail} = ${fMoney(it.amount_cents)}`),
       `Total: ${fMoney(total)}. Paid so far: ${fMoney(paid)}. Balance due: ${fMoney(bal)}.`].join("\n");
-    openModal(en ? "Final bill" : "Factura final", `<span class="small">${en ? `${famName()} gets this to confirm. It's a record of what was done and billed at the contract prices; it doesn't change the contract.` : "La familia la confirma. Es un registro; no cambia el contrato."}</span>
-      <div class="list">${items.map((it) => `<div class="kvrow"><span>${esc(it.title)}<br><span class="small">${esc(it.detail)}</span></span><b class="num">${fMoney(it.amount_cents)}</b></div>`).join("") || `<span class="muted">${en ? "No billed work in this phase yet." : "Nada cobrado aún."}</span>`}</div>
-      <div class="kvrow"><b>${en ? "Total" : "Total"}</b><b class="num">${fMoney(total)}</b></div><div class="kvrow"><span>${en ? "Paid so far" : "Pagado"}</span><span class="num">${fMoney(paid)}</span></div><div class="kvrow"><b>${en ? "Balance due" : "Saldo"}</b><b class="num">${fMoney(bal)}</b></div>
-      ${r.unbilled ? `<div class="card warnc"><b>${fMoney(r.unbilled)} ${en ? "of work isn't billed yet." : "sin cobrar."}</b><span class="small" style="color:var(--ink)">${en ? "Bill it first so the balance on this bill has been requested in the app." : "Cóbralo primero."}</span></div>` : ""}
-      <button class="btn primary" id="fbS">${en ? "Send the final bill" : "Mandar la factura final"}</button>`, (m) => {
+    openModal(en ? `Final bill · ${nm}` : `Factura final · ${nm}`, `<span class="small">${en ? `${famName()} gets this on Mason Pacific letterhead, in their Binder and by email${unb ? ", with a payment request for what isn't billed yet" : ""}. Only the budget items: no costs or margins.` : "Le llega con el membrete de Mason Pacific, en su Carpeta y por correo."}</span>
+      <div class="card" style="gap:6px">${items.map((it) => `<div class="kvrow"><span>${esc(it.title)}<br><span class="small">${esc(it.detail)}</span></span><b class="num">${fMoney(it.amount_cents)}</b></div>`).join("") || `<span class="muted">${en ? "No work logged in this phase yet." : "Nada registrado aún."}</span>`}
+        <div class="kvrow"><span>${en ? `Total for ${nm}` : `Total de ${nm}`}</span><b class="num">${fMoney(total)}</b></div><div class="kvrow"><span>${en ? "Paid so far" : "Pagado"}</span><span class="num">${fMoney(paid)}</span></div><div class="kvrow"><b>${en ? "Balance due" : "Saldo"}</b><b class="num" style="font-size:17px">${fMoney(bal)}</b></div></div>
+      ${unb ? `<div class="card warnc" style="gap:4px"><b>${fMoney(unb)} ${en ? "of work isn't billed yet." : "sin cobrar."}</b><span class="small" style="color:var(--ink)">${en ? "It's billed and requested when you send. Nothing is billed twice." : "Se cobra al mandar. Nada se cobra dos veces."}</span></div>` : ""}
+      <span class="small">${en ? `How to pay on the bill: Zelle is currently the suggested payment method (${esc(coDetails().zelle || coDetails().phone || "")}).` : "Forma de pago: Zelle es el método sugerido."}${coOwner() ? ` <a href="#" id="fbZ">${en ? "Change" : "Cambiar"}</a>` : ""}</span>
+      <button class="btn ghost" id="fbP">${ic("file", 18, 2)} ${en ? "Preview the final bill" : "Vista previa"}</button>
+      <button class="btn primary" id="fbS">${unb ? (en ? `Send and request ${fMoney(unb)}` : `Mandar y pedir ${fMoney(unb)}`) : (en ? "Send the final bill" : "Mandar la factura final")}</button>`, (m) => {
+      const z = m.querySelector("#fbZ"); if (z) z.onclick = (e) => { e.preventDefault(); closeModal(true); modalContractDetails(() => modalFinalBill()); };
+      const row = () => { const num = ((S.D.agreements || []).reduce((mx, a) => Math.max(mx, a.number), 0) || 0) + 1;
+        return { project_id: S.project.id, number: num, level: 1, kind: "final_signoff", audience: "money", title: `${nm}: final bill`.slice(0, 120), summary, amount_cents: 0,
+          body: { final_bill: { phase: n, name: nm, job_title: S.project.name, items, total_cents: total, paid_cents: paid, balance_cents: bal, from: r.range.from, to: today() } }, rules: (S.project.settings || {}).agreement_rules || "california" }; };
+      // Preview: built on the server from what would be sent; nothing is saved.
+      m.querySelector("#fbP").onclick = async (e) => { const b = e.currentTarget, old = b.innerHTML; b.disabled = true; b.textContent = "…";
+        try { const { data } = await sb.auth.getSession(); const tok = data && data.session && data.session.access_token, rw = row();
+          const r2 = await fetch("/api/agreement-pdf", { method: "POST", headers: { authorization: "Bearer " + tok, "content-type": "application/json" }, body: JSON.stringify({ project_id: S.project.id, number: rw.number, preview_final_bill: rw.body.final_bill }) });
+          if (!r2.ok) throw new Error(); const url = URL.createObjectURL(await r2.blob()); const w = window.open(url, "_blank");
+          if (!w) { const l = document.createElement("a"); l.href = url; l.download = "Final-bill-preview.pdf"; document.body.appendChild(l); l.click(); l.remove(); }
+        } catch (er) { toast(en ? "The preview didn't open. Try again." : "No se abrió la vista previa."); }
+        b.disabled = false; b.innerHTML = old; };
       m.querySelector("#fbS").onclick = (e) => saving(e.target, async () => {
         if (!items.length) throw new Error(en ? "Nothing to put on the bill yet." : "Nada que facturar.");
-        const num = ((S.D.agreements || []).reduce((mx, a) => Math.max(mx, a.number), 0) || 0) + 1;
-        const row = { project_id: S.project.id, number: num, level: 1, kind: "final_signoff", audience: "money", title: `${nm}: final bill`.slice(0, 120), summary, amount_cents: 0,
-          body: { final_bill: { phase: n, name: nm, items, total_cents: total, paid_cents: paid, balance_cents: bal, from: r.range.from, to: today() } }, rules: (S.project.settings || {}).agreement_rules || "california" };
-        const a = await sb.from("agreements").insert(row).select().single(); if (a.error) throw a.error;
-        const s2 = await sb.rpc("send_agreement", { p_id: a.data.id, p_name: S.myName || S.email, p_signature: null, p_device: navigator.userAgent.slice(0, 180) });
+        if (bill.rows.length) await billRows(bill.rows, bill.days);
+        const ins = await sb.from("agreements").insert(row()).select().single(); if (ins.error) throw ins.error; const id = ins.data.id;
+        const s2 = await sb.rpc("send_agreement", { p_id: id, p_name: S.myName || S.email, p_signature: null, p_device: navigator.userAgent.slice(0, 180) });
         if (s2.error || !(s2.data || {}).ok) throw s2.error || new Error(t("not_saved"));
         const th = await threadFor("general");
-        if (th) await sb.from("messages").insert({ project_id: S.project.id, thread_id: th.id, kind: "text", body: `${nm}: final bill to confirm (${fMoney(total)}, balance ${fMoney(bal)})`, lang: "en", meta: { agreement_id: a.data.id }, client_id: uid() });
-        notify("agreement_sent", a.data.id);
+        if (th) await sb.from("messages").insert({ project_id: S.project.id, thread_id: th.id, kind: "text", body: `${nm}: final bill (${fMoney(total)}, balance ${fMoney(bal)})`, lang: "en", meta: { agreement_id: id }, client_id: uid() });
+        notify("agreement_sent", id);
       });
     });
   }
+
   function modalPhaseClose() {
     const en = L() === "en", n = curPhaseN(), r = phaseReport(n), fb = finalBillOf(n);
     const open = [missingLaborDays().some((m) => inPhase(m.cur.visit_date, n)) && (en ? "some work days have no crew hours" : "días sin horas"), r.unbilled && (en ? `${fMoney(r.unbilled)} isn't billed` : "trabajo sin cobrar"),
@@ -4101,8 +4120,8 @@
     ["Electronic signatures and copies.", "The parties agree that this contract, change orders and notices may be signed and delivered electronically, and that an electronic signature has the same effect as a handwritten one. The Owner may ask for a paper copy at any time at no charge. Signing electronically is optional; the Owner may sign on paper instead."],
   ];
   const coDetails = () => Object.assign({}, (S.D.contractDetails && S.D.contractDetails.value) || {});
-  const DETAIL_KEYS = [["legal_name", "Legal name", "Nombre legal"], ["address", "Business address", "Dirección"], ["phone", "Phone", "Teléfono"], ["email", "Email for cancellations", "Correo para cancelaciones"], ["license", "CSLB license #", "Licencia CSLB #"], ["cgl_carrier", "Liability insurer", "Aseguradora"], ["cgl_phone", "Insurer phone", "Teléfono de la aseguradora"], ["signer_title", "Your title when you sign", "Tu puesto al firmar"]];
-  const missingDetails = (c) => DETAIL_KEYS.filter(([k]) => !["signer_title", "cgl_phone"].includes(k) && !String(c[k] || "").trim()).map(([, en, es]) => (L() === "en" ? en : es));
+  const DETAIL_KEYS = [["legal_name", "Legal name", "Nombre legal"], ["address", "Business address", "Dirección"], ["phone", "Phone", "Teléfono"], ["email", "Email for cancellations", "Correo para cancelaciones"], ["license", "CSLB license #", "Licencia CSLB #"], ["cgl_carrier", "Liability insurer", "Aseguradora"], ["cgl_phone", "Insurer phone", "Teléfono de la aseguradora"], ["signer_title", "Your title when you sign", "Tu puesto al firmar"], ["zelle", "Zelle (email or phone for payments)", "Zelle (correo o teléfono para pagos)"]];
+  const missingDetails = (c) => DETAIL_KEYS.filter(([k]) => !["signer_title", "cgl_phone", "zelle"].includes(k) && !String(c[k] || "").trim()).map(([, en, es]) => (L() === "en" ? en : es));
   // The contract agreement for this job's estimate (newest that isn't void), its cancellation, and its window.
   const jobContract = () => (S.D.agreements || []).filter((a) => a.kind === "contract" && (a.body || {}).contract && a.status !== "void").sort((x, y) => y.number - x.number)[0] || null;
   const contractCancel = (a) => a && (S.D.cancellations || []).find((x) => x.agreement_id === a.id);
@@ -4318,14 +4337,38 @@
     });
   }
   // Bill the work done: one invoice line in the payment plan + a payment request, for everything logged and not billed yet.
-  function modalEstBill() {
+  // Everything done but not billed yet, as invoice rows (also used by the final bill).
+  function billableRows() {
     const en = L() === "en", ub = unbilled(), flats = flatUnbilled(), ac = atCostUnbilled();
-    if (!ub.length && !flats.length && !ac.length) { toast(en ? "Nothing to bill yet." : "Nada que cobrar todavía."); return; }
     const groups = {}; ub.forEach(({ u, l }) => { const g = (groups[l.id] = groups[l.id] || { l, qty: 0, ids: [] }); g.qty += Number(u.qty); g.ids.push(u.id); });
     const rows = Object.values(groups).map((g) => ({ key: "u" + g.l.id, kind: "use", ...g, cents: Math.round(Number(g.l.unit_price_cents) * g.qty), label: `${g.l.title} · ${qtyTxt(g.qty, g.l.unit)} × ${fMoney(g.l.unit_price_cents)}`, short: `${qtyTxt(g.qty, g.l.unit)} ${g.l.title.toLowerCase()}` }))
       .concat(flats.map((l) => ({ key: "f" + l.id, kind: "flat", l, cents: Number(l.unit_price_cents || 0), label: `${l.title} · ${en ? "flat price" : "precio fijo"}`, short: l.title.toLowerCase() })))
       .concat(ac.map((c) => ({ key: "c" + c.id, kind: "cost", c, cents: costAmt(c), label: `${en ? "At cost" : "Al costo"}: ${c.vendor || "—"} · ${c.spent_on ? fDate(c.spent_on) : ""}`, short: `${c.vendor || (en ? "receipt" : "recibo")} ${en ? "at cost" : "al costo"}` })));
     const days = [...new Set(ub.map((x) => x.u.day))].sort();
+    return { rows, days };
+  }
+  // One payment-plan line for the picked rows, each marked billed (never twice), and a payment request to the family.
+  async function billRows(pk, days) {
+    const en = L() === "en";
+    const total = pk.reduce((s2, r) => s2 + r.cents, 0); if (!total) throw new Error(en ? "Pick at least one." : "Escoge al menos uno.");
+    const when = days.length ? ` ${fDate(days[0])}${days.length > 1 ? "–" + fDate(days[days.length - 1]) : ""}` : "";
+    const label = `${en ? "Work done" : "Trabajo hecho"}${when}: ${pk.map((r) => r.short).join(", ")}`;
+    const n = ((S.D.schedule || []).reduce((mx, x) => Math.max(mx, x.n || 0), 0) || 0) + 1;
+    const ins = await sb.from("payment_schedule").insert({ project_id: S.project.id, n, label: label.slice(0, 140), amount_cents: total, trigger_note: en ? "Billed for work done" : "Trabajo hecho" }).select().single();
+    if (ins.error) throw ins.error; const sid = ins.data.id;
+    const useIds = pk.filter((r) => r.kind === "use").flatMap((r) => r.ids);
+    if (useIds.length) { const up = await sb.from("estimate_usage").update({ billed_schedule_id: sid }).in("id", useIds); if (up.error) throw up.error; }
+    const fl = pk.filter((r) => r.kind === "flat");
+    if (fl.length) { const fi = await sb.from("estimate_usage").insert(fl.map((r) => ({ project_id: S.project.id, line_id: r.l.id, day: today(), qty: 1, logged_at: new Date().toISOString(), billed_schedule_id: sid, note: en ? "Flat price, billed" : "Precio fijo, cobrado" }))); if (fi.error) throw fi.error; }
+    const cs = pk.filter((r) => r.kind === "cost").map((r) => r.c.id);
+    if (cs.length) { const cu = await sb.from("costs").update({ billed_schedule_id: sid }).in("id", cs); if (cu.error) throw cu.error; }
+    const rq = await sb.rpc("request_payment", { p_schedule: sid, p_amount: total, p_note: null }); if (rq.error) throw rq.error;
+    notify("payment_requested", rq.data);
+    return total;
+  }
+  function modalEstBill() {
+    const en = L() === "en", { rows, days } = billableRows();
+    if (!rows.length) { toast(en ? "Nothing to bill yet." : "Nada que cobrar todavía."); return; }
     openModal(en ? "Bill the work done" : "Cobrar lo trabajado", `<span class="small">${en ? "Untick anything you don't want on this invoice." : "Quita lo que no quieras en esta factura."}</span>
       <div class="list">${rows.map((r) => `<label class="item check" style="cursor:pointer"><input type="checkbox" data-k="${r.key}" checked><span class="grow"><span class="ttl">${esc(r.label)}</span></span><b class="num">${fMoney(r.cents)}</b></label>`).join("")}</div>
       <div class="kvrow"><b>${en ? "Total" : "Total"}</b><b class="num" id="ebT"></b></div>
@@ -4334,22 +4377,7 @@
       const picked = () => rows.filter((r) => m.querySelector(`[data-k="${r.key}"]`).checked);
       const upd = () => { const tot = picked().reduce((s2, r) => s2 + r.cents, 0); m.querySelector("#ebT").textContent = fMoney(tot); m.querySelector("#ebS").textContent = (en ? "Request " : "Pedir ") + fMoney(tot); m.querySelector("#ebS").disabled = !tot; };
       m.querySelectorAll("[data-k]").forEach((x) => (x.onchange = upd)); upd();
-      m.querySelector("#ebS").onclick = (e) => saving(e.target, async () => {
-        const pk = picked(); const total = pk.reduce((s2, r) => s2 + r.cents, 0); if (!total) throw new Error(en ? "Pick at least one." : "Escoge al menos uno.");
-        const when = days.length ? ` ${fDate(days[0])}${days.length > 1 ? "–" + fDate(days[days.length - 1]) : ""}` : "";
-        const label = `${en ? "Work done" : "Trabajo hecho"}${when}: ${pk.map((r) => r.short).join(", ")}`;
-        const n = ((S.D.schedule || []).reduce((mx, x) => Math.max(mx, x.n || 0), 0) || 0) + 1;
-        const ins = await sb.from("payment_schedule").insert({ project_id: S.project.id, n, label: label.slice(0, 140), amount_cents: total, trigger_note: en ? "Billed for work done" : "Trabajo hecho" }).select().single();
-        if (ins.error) throw ins.error; const sid = ins.data.id;
-        const useIds = pk.filter((r) => r.kind === "use").flatMap((r) => r.ids);
-        if (useIds.length) { const up = await sb.from("estimate_usage").update({ billed_schedule_id: sid }).in("id", useIds); if (up.error) throw up.error; }
-        const fl = pk.filter((r) => r.kind === "flat");
-        if (fl.length) { const fi = await sb.from("estimate_usage").insert(fl.map((r) => ({ project_id: S.project.id, line_id: r.l.id, day: today(), qty: 1, logged_at: new Date().toISOString(), billed_schedule_id: sid, note: en ? "Flat price, billed" : "Precio fijo, cobrado" }))); if (fi.error) throw fi.error; }
-        const cs = pk.filter((r) => r.kind === "cost").map((r) => r.c.id);
-        if (cs.length) { const cu = await sb.from("costs").update({ billed_schedule_id: sid }).in("id", cs); if (cu.error) throw cu.error; }
-        const rq = await sb.rpc("request_payment", { p_schedule: sid, p_amount: total, p_note: null }); if (rq.error) throw rq.error;
-        notify("payment_requested", rq.data);
-      });
+      m.querySelector("#ebS").onclick = (e) => saving(e.target, async () => { await billRows(picked(), days); });
     });
   }
   // Receipts not on an estimate line: pick their line (or "overhead").

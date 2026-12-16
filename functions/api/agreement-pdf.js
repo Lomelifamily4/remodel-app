@@ -1,9 +1,10 @@
 // POST /api/agreement-pdf {agreement_id, email?}
 // Makes the agreement's PDF from its locked content (so every copy is identical). Only people who can see the agreement get it.
 // With email: true and a complete agreement, it emails the PDF to the family and the team.
-import { json, bearer, db, asUser, isUuid, configured, sendEmail, emailHtml } from "../../lib/server.js";
+import { json, bearer, db, asUser, isUuid, configured, sendEmail, emailHtml, rpcAsUser } from "../../lib/server.js";
 import { PDFDocument, StandardFonts, rgb } from "../../lib/vendor/pdf-lib.esm.min.js";
 import { buildContractPdf } from "../../lib/contract-pdf.js";
+import { buildFinalBillPdf } from "../../lib/final-bill-pdf.js";
 
 const INK = rgb(0.098, 0.169, 0.22), MUTED = rgb(0.30, 0.37, 0.42), LINE = rgb(0.87, 0.84, 0.78);
 // Standard PDF fonts only know Western characters: swap the few we use and drop anything else.
@@ -107,6 +108,18 @@ export async function buildPdf(env, a, sigs, project, owners) {
   return await doc.save();
 }
 
+// The final bill on letterhead (company contract details; the latest signed contract as the reference).
+async function finalBillPdf(env, a, sigs, project, members) {
+  const cs = ((await db(env, "GET", "company_settings?key=eq.contract&select=value")) || [])[0];
+  const co = (cs && cs.value) || {};
+  const fam = members.filter((m) => m.role === "decision");
+  const ct = ((await db(env, "GET", `agreements?project_id=eq.${a.project_id}&kind=eq.contract&status=eq.complete&select=number,signed_on,completed_at&order=number.desc&limit=1`)) || [])[0];
+  const contractRef = ct ? `A-${ct.number}, signed ${new Date((ct.signed_on ? ct.signed_on + "T12:00:00Z" : ct.completed_at)).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: ct.signed_on ? "UTC" : "America/Los_Angeles" })}` : "";
+  let logoPng = null;
+  try { const r = env.ASSETS ? await env.ASSETS.fetch(new Request("https://assets.local/brand/mp-logo-pdf.png")) : null; if (r && r.ok) logoPng = new Uint8Array(await r.arrayBuffer()); } catch (e) {}
+  return buildFinalBillPdf(a, { co, owners: fam.map((m) => m.name || m.email), ownerEmail: (fam[0] || {}).email || "", address: project.address || (project.settings || {}).address || "", jobTitle: (a.body.final_bill || {}).job_title || "", contractRef, logoPng, sigs });
+}
+
 // The full California contract: signature images from storage, consents, any cancellation, the MP logo.
 async function contractPdf(env, a, sigs) {
   const withImg = [];
@@ -135,8 +148,22 @@ async function contractPdf(env, a, sigs) {
 export async function onRequestPost({ request, env }) {
   if (!configured(env) || !env.FILES) return json({ ok: false, code: "not_configured" }, 503);
   let body; try { body = await request.json(); } catch (e) { body = {}; }
-  if (!isUuid(body.agreement_id)) return json({ ok: false, code: "bad_request" }, 400);
   const token = bearer(request);
+  // Preview a final bill before it's sent: built from what the app would send, stored nowhere; full money only.
+  if (body.preview_final_bill && isUuid(body.project_id)) {
+    const ok = await rpcAsUser(env, token, "full_money", { p: body.project_id }).catch(() => false);
+    if (ok !== true) return json({ ok: false, code: "not_allowed" }, 403);
+    const fb = body.preview_final_bill || {};
+    const project = (await db(env, "GET", `projects?id=eq.${body.project_id}&select=name,branding,settings,is_pilot,address`))[0] || {};
+    const members = (await db(env, "GET", `members?project_id=eq.${body.project_id}&status=eq.active&select=email,name,role,sees_money`)) || [];
+    const a = { project_id: body.project_id, number: Number(body.number) || 0, title: String(fb.name || "Final bill").slice(0, 120), status: "draft", sent_at: new Date().toISOString(),
+      body: { final_bill: { name: String(fb.name || "").slice(0, 80), job_title: String(fb.job_title || "").slice(0, 120), from: fb.from || null, to: fb.to || null,
+        items: (Array.isArray(fb.items) ? fb.items : []).slice(0, 60).map((it) => ({ title: String(it.title || "").slice(0, 120), qty_txt: String(it.qty_txt || "").slice(0, 40), price_txt: String(it.price_txt || "").slice(0, 60), amount_cents: Math.round(Number(it.amount_cents) || 0) })),
+        total_cents: Math.round(Number(fb.total_cents) || 0), paid_cents: Math.round(Number(fb.paid_cents) || 0), balance_cents: Math.round(Number(fb.balance_cents) || 0) } } };
+    const pdf = await finalBillPdf(env, a, [], project, members);
+    return new Response(pdf, { headers: { "content-type": "application/pdf", "content-disposition": 'inline; filename="Final-bill-preview.pdf"', "cache-control": "no-store" } });
+  }
+  if (!isUuid(body.agreement_id)) return json({ ok: false, code: "bad_request" }, 400);
   // Read through the person's own access: if they can't see it, they can't get it.
   const seen = await asUser(env, token, "GET", `agreements?id=eq.${body.agreement_id}&select=*`);
   const a = Array.isArray(seen) && seen[0];
@@ -145,11 +172,12 @@ export async function onRequestPost({ request, env }) {
   // A draft is only ever a preview of a full contract, for the team (the database only shows drafts to the team).
   if (a.status === "draft" && !isContract) return json({ ok: false, code: "not_sent" }, 409);
   const sigs = (await db(env, "GET", `agreement_signatures?agreement_id=eq.${a.id}&order=created_at&select=*`)) || [];
-  const project = (await db(env, "GET", `projects?id=eq.${a.project_id}&select=name,branding,settings,is_pilot`))[0] || {};
+  const project = (await db(env, "GET", `projects?id=eq.${a.project_id}&select=name,branding,settings,is_pilot,address`))[0] || {};
   const members = (await db(env, "GET", `members?project_id=eq.${a.project_id}&status=eq.active&select=email,name,role,sees_money`)) || [];
   const owners = members.filter((m) => m.role === "decision").map((m) => m.name || m.email);
-  const pdf = isContract ? await contractPdf(env, a, sigs) : await buildPdf(env, a, sigs, project, owners);
-  const fname = isContract ? `Contract-A-${a.number}${a.cancelled_at ? "-cancelled" : ""}.pdf` : `Agreement-A-${a.number}.pdf`;
+  const isFinal = !!((a.body || {}).final_bill) && !project.is_pilot;
+  const pdf = isContract ? await contractPdf(env, a, sigs) : isFinal ? await finalBillPdf(env, a, sigs, project, members) : await buildPdf(env, a, sigs, project, owners);
+  const fname = (a.body || {}).final_bill ? `Final-bill-A-${a.number}.pdf` : isContract ? `Contract-A-${a.number}${a.cancelled_at ? "-cancelled" : ""}.pdf` : `Agreement-A-${a.number}.pdf`;
   if (body.email === "cancel") {
     // Sent once, right after a cancellation: to the family and the team, with the cancelled copy.
     if (!isContract || !a.cancelled_at || Date.now() - new Date(a.cancelled_at).getTime() > 15 * 60 * 1000) return json({ ok: false, code: "not_cancelled" }, 409);
