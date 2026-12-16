@@ -34,13 +34,30 @@ export async function dumpTable(env, t) {
   }
   return out;
 }
+// Many tables per request (backup_export, 2026-12-16-backup-export.sql), so a backup stays far under Cloudflare's
+// ~50 requests per run however many tables there are. Without that function it falls back to one request per table.
+const BATCH = 10;
+export async function dumpTables(env, tables, data, counts, errors) {
+  let batched = true;
+  for (let i = 0; i < tables.length; i += BATCH) {
+    const part = tables.slice(i, i + BATCH);
+    if (batched) {
+      try {
+        const got = await db(env, "POST", "rpc/backup_export", { p_tables: part });
+        for (const t of part) { if (got && Array.isArray(got[t])) { data[t] = got[t]; counts[t] = got[t].length; } else { counts[t] = null; errors[t] = "table not found"; } }
+        continue;
+      } catch (e) { if (!/backup_export|PGRST202|404/.test(String(e.message || e))) { part.forEach((t) => { errors[t] = String(e.message || e).slice(0, 160); counts[t] = null; }); continue; } batched = false; }
+    }
+    for (const t of part) {
+      try { data[t] = await dumpTable(env, t); counts[t] = data[t].length; if (counts[t] > 200000) errors[t] = "over 200,000 rows: partial"; }
+      catch (e) { errors[t] = String(e.message || e).slice(0, 160); counts[t] = null; }
+    }
+  }
+}
 // Every table, every row, into one JSON file in the private R2 bucket. Returns the file name and row counts.
 export async function fullBackup(env, key, kind) {
   const data = {}, counts = {}, errors = {};
-  for (const t of ALL) {
-    try { data[t] = await dumpTable(env, t); counts[t] = data[t].length; if (counts[t] > 200000) errors[t] = "over 200,000 rows: partial"; }
-    catch (e) { errors[t] = String(e.message || e).slice(0, 160); counts[t] = null; }
-  }
+  await dumpTables(env, ALL, data, counts, errors);
   const body = JSON.stringify({ at: new Date().toISOString(), kind, tables: ALL.length, counts, errors, data });
   await env.FILES.put(key, body, { httpMetadata: { contentType: "application/json" } });
   const check = await env.FILES.head(key);
@@ -137,10 +154,9 @@ export async function onRequestPost({ request, env }) {
     key = st.key; counts = await lastCounts(env, key);
     if (st.ok) { try { report.retention = await retention(env, day); } catch (e) { report.retention_error = String(e.message || e).slice(0, 200); } }
   } else {
-    const data = {};
-    for (const t of HOURLY) {
-      try { data[t] = await dumpTable(env, t); counts[t] = data[t].length; } catch (e) { counts[t] = "error: " + String(e.message || e).slice(0, 120); }
-    }
+    const data = {}, errs = {};
+    await dumpTables(env, HOURLY, data, counts, errs);
+    Object.keys(errs).forEach((t) => (counts[t] = "error: " + errs[t].slice(0, 120)));
     key = `backups/hourly/${day}/${hour}.json`;
     await env.FILES.put(key, JSON.stringify({ at: new Date().toISOString(), kind: "hourly", counts, data }), { httpMetadata: { contentType: "application/json" } });
   }

@@ -21,6 +21,8 @@
 - 2026-12-15 phases: one new table (`job_phases`), new columns with defaults (`estimate_lines.phase` = 1, `costs.job_pct` = 100, `projects.closed_at`), new functions (`job_phase_list`, `phase_closed`, `estimate_scope_phased`, `close_phase`, `start_phase`, `close_job`); `accept_estimate` and the two estimate-line write policies are replaced with versions that behave the same on one-phase jobs. Safe to run twice. Run after the contracts change. The nightly backup now also covers every table from the dated changes (it had been missing the estimate, contract and company tables).
 - 2026-12-15 contracts: two new tables (`company_settings`, `contract_cancellations`), four new columns on `agreements` (`signed_on`, `cancel_by`, `earliest_start`, `cancelled_at`), new functions and one new trigger. Safe to run twice. Run after the estimate-actual change.
 
+- 2026-12-16 backup export: one new function, `backup_export(text[])`, callable only by the server. The nightly and hourly backups read 10 tables per request with it (56 tables went past Cloudflare's ~50 requests per run on Dec 15). Without it they fall back to one request per table. Safe to run twice.
+
 ## Fail-safes
 1. `audit_log` keeps every insert and update (who, when, old and new values).
 2. Supabase Pro daily backups (7 days).
