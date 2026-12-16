@@ -135,6 +135,22 @@ with sync_playwright() as p:
     ctx.close()
 
     # ---------- Phase 1 already closed: close the whole job
+    # A phase closed before its final bill was sent: send it from Closed phases, from the saved report, billing nothing new.
+    ctx, pg = ctx_for("owner", "owner", "marc@masonpacificconstruction.com", extra=OVER + "window.__PHASE1_CLOSED=true;")
+    into_smith(pg); pg.goto(f"http://127.0.0.1:{PORT}/#closeout"); pg.wait_for_timeout(900)
+    if pg.locator("main [data-act=final-bill][data-n='1']").count() != 1: errors.append("closed phase has no Send the final bill")
+    else:
+        pg.click("main [data-act=final-bill][data-n='1']"); pg.wait_for_timeout(400); mt = pg.inner_text("#modal")
+        for want in ["Final bill · Phase 1", "6.5 loads × $300", "$1,950", "Send the final bill"]:
+            if want not in mt: errors.append(f"closed-phase final bill missing {want!r}: {mt[:300]}")
+        if "Send and request" in mt or "isn't billed yet" in mt: errors.append("closed phase tries to bill again")
+        shot(pg, "8b-closed-phase-bill", False)
+        pg.click("#modal #fbS"); pg.wait_for_timeout(1200)
+        fbx = [a for a in ins(pg, "agreements") if a.get("kind") == "final_signoff"]
+        if not fbx or fbx[-1]["body"]["final_bill"]["phase"] != 1 or fbx[-1]["body"]["final_bill"]["total_cents"] != 495000: errors.append(f"closed-phase final bill wrong: {fbx[-1]['body'] if fbx else None}")
+        if ins(pg, "payment_schedule"): errors.append("closed-phase final bill billed again")
+        if not calls(pg, "send_agreement"): errors.append("closed-phase final bill not sent")
+    ctx.close()
     ctx, pg = ctx_for("owner", "owner", "marc@masonpacificconstruction.com", extra=OVER + "window.__PHASE1_CLOSED=true;")
     into_smith(pg); pg.goto(f"http://127.0.0.1:{PORT}/#closeout"); pg.wait_for_timeout(900)
     pg.on("dialog", lambda dlg: dlg.accept())

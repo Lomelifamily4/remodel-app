@@ -2470,11 +2470,16 @@
         : `<b>${en ? "What's next?" : "¿Qué sigue?"}</b><button class="btn primary" data-act="phase-start">${en ? `Start Phase ${n + 1}` : `Empezar Fase ${n + 1}`}</button><span class="small">${en ? "Same job, chat, photos and people. It gets its own estimate, contract, bills and report." : "Misma obra; su propio presupuesto, contrato y reporte."}</span>
         <button class="btn ghost" data-act="job-close">${en ? "Close the whole job" : "Cerrar toda la obra"}</button><span class="small">${en ? "When everything is done. It moves to Closed and stays readable." : "Cuando todo esté terminado. Se puede seguir viendo."}</span>`}</section>`;
     }
-    const past = saved.length ? `<section class="card"><h2>${en ? "Closed phases" : "Fases cerradas"}</h2>${saved.slice().reverse().map((p2) => `<details ${p2.n === n && closedNow ? "open" : ""}><summary><b>${esc(phaseName(p2.n))}</b> · ${en ? "closed" : "cerrada"} ${fDate(p2.closed_on)}${p2.report ? ` · ${p2.report.profit < 0 ? "−" + fMoney(-p2.report.profit) : fMoney(p2.report.profit)} ${en ? "profit" : "ganancia"}` : ""}</summary><div style="display:flex;flex-direction:column;gap:6px;margin-top:8px">${p2.report ? reportHtml(p2.report, en) : ""}<span class="small">${en ? "Saved" : "Guardado"} ${esc(fWhen(p2.closed_at))} · ${esc(nameOf(p2.closed_by))}</span></div></details>`).join("")}</section>` : "";
+    const past = saved.length ? `<section class="card"><h2>${en ? "Closed phases" : "Fases cerradas"}</h2>${saved.slice().reverse().map((p2) => `<details ${p2.n === n && closedNow ? "open" : ""}><summary><b>${esc(phaseName(p2.n))}</b> · ${en ? "closed" : "cerrada"} ${fDate(p2.closed_on)}${p2.report ? ` · ${p2.report.profit < 0 ? "−" + fMoney(-p2.report.profit) : fMoney(p2.report.profit)} ${en ? "profit" : "ganancia"}` : ""}</summary><div style="display:flex;flex-direction:column;gap:6px;margin-top:8px">${(() => { const fbc = finalBillOf(p2.n);
+        return fbc ? `<div class="rowh"><span class="small">${en ? "Final bill" : "Factura final"} · ${fbc.status === "complete" ? (en ? "confirmed by " : "confirmada por ") + esc(famName()) : (en ? "sent, waiting for " : "enviada, esperando a ") + esc(famName())}</span><button class="btn small ghost" data-act="agreement" data-id="${fbc.id}">${en ? "Open" : "Abrir"}</button></div>`
+          : `<button class="btn primary" data-act="final-bill" data-n="${p2.n}">${en ? `Send the final bill to ${esc(famName())}` : `Mandar la factura final a ${esc(famName())}`}</button>`; })()}${p2.report ? reportHtml(p2.report, en) : ""}<span class="small">${en ? "Saved" : "Guardado"} ${esc(fWhen(p2.closed_at))} · ${esc(nameOf(p2.closed_by))}</span></div></details>`).join("")}</section>` : "";
     return head + body + past;
   }
-  function modalFinalBill() {
-    const en = L() === "en", n = curPhaseN(), r = phaseReport(n), nm = phaseName(n), bill = billableRows();
+  function modalFinalBill(nArg) {
+    const en = L() === "en", n = nArg || curPhaseN(), nm = phaseName(n), closedRep = ((S.D.phaseRows || []).find((x) => x.n === n && x.status === "closed") || {}).report || null;
+    // A closed phase bills from its saved report (its own lines and dates); paid so far is live while no later phase has started.
+    const r = closedRep ? Object.assign({}, closedRep, { received: curPhaseN() === n ? phaseReport(n).received : closedRep.received || 0, range: closedRep.range || phaseRange(n) }) : phaseReport(n);
+    const bill = closedRep ? { rows: [], days: [] } : billableRows();
     const items = r.items.filter((it) => it.earned).map((it) => { const cnt = estCounts(it.unit);
       return { title: it.title, qty_txt: cnt ? qtyTxt(it.used, it.unit) : it.unit === "at_cost" ? "" : "1", price_txt: cnt ? `${fMoney(it.price)} ${unitTxt(it.unit)}` : it.unit === "at_cost" ? "at cost, with receipts" : "flat",
         detail: cnt ? `${qtyTxt(it.used, it.unit)} × ${fMoney(it.price)}` : it.unit === "at_cost" ? "at cost, receipts in the app" : "flat price", amount_cents: it.earned }; });
@@ -2482,7 +2487,7 @@
     bill.rows.filter((x) => x.kind === "flat").forEach((x) => { const it = items.find((i2) => i2.title === x.l.title && i2.price_txt === "flat");
       if (!it) items.push({ title: x.l.title, qty_txt: "1", price_txt: "flat", detail: "flat price", amount_cents: x.cents }); });
     const flatAdd = bill.rows.filter((x) => x.kind === "flat" && !r.items.some((i2) => i2.title === x.l.title && i2.earned)).reduce((s2, x) => s2 + x.cents, 0);
-    const total = r.earned + flatAdd, paid = r.received, bal = Math.max(0, total - paid), unb = bill.rows.reduce((s2, x) => s2 + x.cents, 0);
+    const total = items.reduce((s2, it) => s2 + Number(it.amount_cents || 0), 0), paid = r.received, bal = Math.max(0, total - paid), unb = bill.rows.reduce((s2, x) => s2 + x.cents, 0);
     const summary = [`${nm} is done. Final bill for the work done${r.range.from ? ` from ${fDate(r.range.from)}` : ""}:`, ...items.map((it) => `• ${it.title}: ${it.detail} = ${fMoney(it.amount_cents)}`),
       `Total: ${fMoney(total)}. Paid so far: ${fMoney(paid)}. Balance due: ${fMoney(bal)}.`].join("\n");
     openModal(en ? `Final bill · ${nm}` : `Factura final · ${nm}`, `<span class="small">${en ? `${famName()} gets this on Mason Pacific letterhead, in their Binder and by email${unb ? ", with a payment request for what isn't billed yet" : ""}. Only the budget items: no costs or margins.` : "Le llega con el membrete de Mason Pacific, en su Carpeta y por correo."}</span>
@@ -3690,7 +3695,7 @@
       case "hrs-week": S.hrsWeek = el.dataset.w; render(); window.scrollTo(0, 0); break;
       case "hrs-csv": payrollCsv(el.dataset.from, el.dataset.to); break;
       case "hrs-range": modalPayrollRange(); break;
-      case "final-bill": modalFinalBill(); break;
+      case "final-bill": modalFinalBill(Number(el.dataset.n) || undefined); break;
       case "phase-close": modalPhaseClose(); break;
       case "phase-start": modalPhaseStart(); break;
       case "job-close": jobCloseOrReopen(false); break;
