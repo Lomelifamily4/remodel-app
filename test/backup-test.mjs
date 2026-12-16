@@ -4,7 +4,10 @@ import { ALL_TABLES } from "../functions/api/cron.js";
 import { onRequestPost, onRequestGet } from "../functions/api/backup.js";
 const P = "11111111-1111-4111-8111-111111111111";
 let fail = 0; const check = (ok, msg) => { console.log((ok ? "OK   " : "FAIL ") + msg); if (!ok) fail++; };
-const schema = readFileSync(new URL("../supabase/schema.sql", import.meta.url), "utf8");
+import { readdirSync } from "node:fs";
+// Every table in schema.sql and in every dated change file.
+const changesDir = new URL("../supabase/changes/", import.meta.url);
+const schema = [readFileSync(new URL("../supabase/schema.sql", import.meta.url), "utf8"), ...readdirSync(changesDir).filter((f) => f.endsWith(".sql")).map((f) => readFileSync(new URL(f, changesDir), "utf8"))].join("\n");
 const tables = [...new Set([...schema.matchAll(/create table if not exists public\.([a-z_]+)/g)].map((m) => m[1]))];
 const missing = tables.filter((t) => !ALL_TABLES.includes(t));
 check(!missing.length, `every table is backed up (${tables.length} tables)${missing.length ? ": missing " + missing.join(", ") : ""}`);

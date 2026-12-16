@@ -34,12 +34,15 @@ export async function buildPdf(env, a, sigs, project, owners) {
   };
   const rule = () => { need(10); page.drawLine({ start: { x: M, y: y - 4 }, end: { x: W - M, y: y - 4 }, thickness: 0.8, color: LINE }); y -= 12; };
   const row = (k, v) => { need(16); page.drawText(clean(k), { x: M, y: y - 10.5, size: 10.5, font: f, color: MUTED }); const vv = clean(v); page.drawText(vv, { x: W - M - fb.widthOfTextAtSize(vv, 10.5), y: y - 10.5, size: 10.5, font: fb, color: INK }); y -= 17; };
-  const st = project.settings || {}, c = st.contractor || {}, b = a.body || {};
+  const st = project.settings || {}, b = a.body || {};
+  // The job's own contractor details; failing that, the company's contract details (Mason Pacific jobs).
+  let c = st.contractor || {};
+  if (!c.address && !c.license && !project.is_pilot) { try { const cs = ((await db(env, "GET", "company_settings?key=eq.contract&select=value")) || [])[0]; const v = (cs && cs.value) || {}; if (v.legal_name) c = { name: v.legal_name, address: v.address, license: v.license, phone: v.phone }; } catch (e) {} }
 
   // Header
-  text((project.branding || {}).business || c.name || "Contractor", { size: 15, font: fb });
+  text((st.contractor || {}).name ? (project.branding || {}).business || c.name : c.name || (project.branding || {}).business || "Contractor", { size: 15, font: fb });
   text([c.address || "[Business address]", c.license ? "License #" + c.license : "CSLB License #[number]", c.phone].filter(Boolean).join(" · "), { size: 9, color: MUTED });
-  y -= 4; text(`${a.level === 2 ? "SIGNED AGREEMENT" : "RECORDED AGREEMENT"} A-${a.number}${b.change_number ? " · CHANGE ORDER #" + b.change_number : ""}`, { size: 10, font: fb, color: MUTED });
+  y -= 4; text(`${b.final_bill ? "FINAL BILL" : a.level === 2 ? "SIGNED AGREEMENT" : "RECORDED AGREEMENT"} A-${a.number}${b.change_number ? " · CHANGE ORDER #" + b.change_number : ""}`, { size: 10, font: fb, color: MUTED });
   rule();
   text(`Owner: ${owners.join(" and ") || "[Owner]"}`, { size: 10 });
   text(`Project: ${project.name}${st.address ? " · " + st.address : ""}`, { size: 10 });
@@ -70,7 +73,8 @@ export async function buildPdf(env, a, sigs, project, owners) {
     rule(); text("Note about extra work and change orders", { font: fb, size: 10 });
     text(st.change_order_notice || "Extra work and change orders become part of the contract once the order is prepared in writing and signed by the parties before the work covered by it begins. [Final wording to be reviewed by the contractor's attorney.]", { size: 9, color: MUTED });
   }
-  if (a.level === 1) { y -= 4; text("This is a recorded agreement. It does not change the contract price, schedule or scope.", { size: 9, color: MUTED }); }
+  if (b.final_bill) { rule(); row("Total for this phase", money(b.final_bill.total_cents)); row("Paid so far", money(b.final_bill.paid_cents)); row("Balance due", money(b.final_bill.balance_cents)); }
+  if (a.level === 1) { y -= 4; text(b.final_bill ? "Billed at the contract prices for the work actually done. Confirming it records that the owner received this bill; it does not change the contract." : "This is a recorded agreement. It does not change the contract price, schedule or scope.", { size: 9, color: MUTED }); }
 
   // Signatures
   rule(); text("Signatures", { font: fb, size: 11 }); y -= 4;
@@ -141,7 +145,7 @@ export async function onRequestPost({ request, env }) {
   // A draft is only ever a preview of a full contract, for the team (the database only shows drafts to the team).
   if (a.status === "draft" && !isContract) return json({ ok: false, code: "not_sent" }, 409);
   const sigs = (await db(env, "GET", `agreement_signatures?agreement_id=eq.${a.id}&order=created_at&select=*`)) || [];
-  const project = (await db(env, "GET", `projects?id=eq.${a.project_id}&select=name,branding,settings`))[0] || {};
+  const project = (await db(env, "GET", `projects?id=eq.${a.project_id}&select=name,branding,settings,is_pilot`))[0] || {};
   const members = (await db(env, "GET", `members?project_id=eq.${a.project_id}&status=eq.active&select=email,name,role,sees_money`)) || [];
   const owners = members.filter((m) => m.role === "decision").map((m) => m.name || m.email);
   const pdf = isContract ? await contractPdf(env, a, sigs) : await buildPdf(env, a, sigs, project, owners);

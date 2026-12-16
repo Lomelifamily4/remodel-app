@@ -1,0 +1,164 @@
+# Phases and close-out: checklist, sorting receipts into job expenses (tools at a share), billing, the final bill the family confirms,
+# closing a phase with its saved report, starting the next phase (fresh estimate), closing the whole job. Owners only.
+import sys, os, json, re, threading, http.server, functools
+from playwright.sync_api import sync_playwright
+ROOT = os.path.join(os.path.dirname(__file__), ".."); PUB = os.path.join(ROOT, "public")
+class H(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def do_GET(self):
+        if self.path.startswith("/vendor/supabase.js"):
+            self.send_response(200); self.send_header("content-type","application/javascript"); self.end_headers(); self.wfile.write(open(os.path.join(ROOT,"test","mock-supabase.js"),"rb").read()); return
+        if self.path.startswith("/config.js"):
+            self.send_response(200); self.send_header("content-type","application/javascript"); self.end_headers(); self.wfile.write(b'window.RA_CONFIG={supabaseUrl:"https://x.supabase.co",supabaseAnonKey:"k"};'); return
+        return super().do_GET()
+PORT = int(os.environ.get("PORT", "8806"))
+srv = http.server.ThreadingHTTPServer(("127.0.0.1", PORT), functools.partial(H, directory=PUB)); threading.Thread(target=srv.serve_forever, daemon=True).start()
+W = int(os.environ.get("W", "390")); OUT = sys.argv[1] if len(sys.argv) > 1 else "/tmp/ra-close"; os.makedirs(OUT, exist_ok=True)
+errors = []; shots = []; MONEY = re.compile(r"\$\s?\d")
+READ = json.dumps({"ok": True, "lines": [{"title": "Demolition and removal", "details": "Demo crew removes hardscape", "unit": "day", "section": "base", "unit_price": 1500, "est_qty": 2}, {"title": "Debris haul-off", "details": None, "unit": "load", "section": "base", "unit_price": 300, "est_qty": 2}, {"title": "Materials", "details": None, "unit": "at_cost", "section": "base", "unit_price": 0, "est_qty": 1}], "not_included": ["Electrical, plumbing and gas work", "Drywall"], "est_days": 2, "note": None})
+def api(route):
+    u = route.request.url
+    if "/api/upload" in u: return route.fulfill(status=200, content_type="application/json", body='{"ok":true,"attachment":{"id":"att-prop"}}')
+    if "/api/estimate-read" in u: return route.fulfill(status=200, content_type="application/json", body=READ)
+    return route.fulfill(status=200, content_type="application/json", body='{"ok":true}')
+with sync_playwright() as p:
+    b = p.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--no-sandbox"])
+    def ctx_for(multi, role, me, est="accepted", extra=""):
+        ctx = b.new_context(viewport={"width": W, "height": 844}, device_scale_factor=2, timezone_id="UTC")
+        ctx.add_init_script(f"window.__MULTI={json.dumps(multi)};window.__ROLE='{role}';window.__ME='{me}';window.__LANG='en';window.__EST={json.dumps(est)};{extra}localStorage.clear();")
+        ctx.route("**/api/**", api); ctx.route("https://fonts.googleapis.com/**", lambda r: r.fulfill(status=200, content_type="text/css", body=""))
+        pg = ctx.new_page(); tag = f"{multi}-{est}"
+        pg.on("console", lambda m, tag=tag: errors.append(f"{tag} console: {m.text}") if m.type == "error" else None)
+        pg.on("pageerror", lambda e, tag=tag: errors.append(f"{tag} pageerror: {e}"))
+        return ctx, pg
+    def shot(pg, name, full=True): f = f"{OUT}/{name}.png"; pg.screenshot(path=f, full_page=full); shots.append(f)
+    def calls(pg, fn): return pg.evaluate(f"window.__CALLS.filter(c => c[1] === {json.dumps(fn)})")
+    def into_smith(pg):
+        pg.goto(f"http://127.0.0.1:{PORT}/"); pg.wait_for_timeout(1300)
+        if pg.locator(".jobcard").count(): pg.click(".jobcard >> text=Smith Kitchen"); pg.wait_for_timeout(1200)
+
+    OVER = "window.__EST_OVER=true;"
+    # ---------- Owner: scorecard Estimate vs actual
+    OVER = "window.__EST_OVER=true;"
+    def ins(pg, table): return pg.evaluate(f"window.__CALLS.filter(c => c[0] === {json.dumps(table)} && c[1] === 'insert').map(c => c[2])")
+    def upd(pg, table): return pg.evaluate(f"window.__CALLS.filter(c => c[0] === {json.dumps(table)} && c[1] === 'update').map(c => c[2])")
+    def modal_close(pg):
+        if pg.locator("#modal").count(): pg.click("#modal [data-x]"); pg.wait_for_timeout(200)
+        if pg.locator("#modal [data-d=y]").count(): pg.click("#modal [data-d=y]"); pg.wait_for_timeout(200)
+
+    # ---------- Owner closes Phase 1 and starts Phase 2
+    ctx, pg = ctx_for("owner", "owner", "marc@masonpacificconstruction.com", extra=OVER)
+    into_smith(pg); pg.goto(f"http://127.0.0.1:{PORT}/#files"); pg.wait_for_timeout(900)
+    area = pg.locator("main [data-go=closeout]")
+    if area.count() != 1: errors.append("Office has no Phases and close-out")
+    else:
+        if "Phase 1" not in area.inner_text(): errors.append("area doesn't name Phase 1: " + area.inner_text())
+        area.click(); pg.wait_for_timeout(700)
+    t = pg.inner_text("main")
+    for want in ["Phase 1", "Before you close it", "Every receipt sorted", "All work billed", "Final bill confirmed", "How it did", "Profit", "Close out Phase 1"]:
+        if want not in t: errors.append(f"close-out page missing {want!r}")
+    shot(pg, "1-checklist")
+    # Sort the Chevron receipt into Gas
+    pg.click("main [data-act=est-link]"); pg.wait_for_timeout(400)
+    sel = pg.locator("#modal .lk2[data-id=cl1]")
+    if sel.count() != 1: errors.append("Chevron receipt not in the sort list")
+    else:
+        if sel.input_value() != "exp_gas": errors.append("Chevron not suggested as gas: " + sel.input_value())
+        shot(pg, "2-sort", False)
+        pg.click("#modal #save"); pg.wait_for_timeout(900)
+        u = [x for x in upd(pg, "costs") if x.get("category") == "exp_gas"]
+        if not u: errors.append("receipt not marked gas")
+    t = pg.inner_text("main")
+    if "Gas" not in t or "Job expenses" not in t: errors.append("report doesn't itemize gas under job expenses")
+    # Bill the rest
+    if pg.locator("main [data-act=est-bill]").count():
+        pg.click("main [data-act=est-bill]"); pg.wait_for_timeout(400); pg.click("#modal #ebS"); pg.wait_for_timeout(1000)
+    if pg.locator("main [data-act=est-bill]").count(): errors.append("still work to bill after Bill it")
+    # Final bill
+    pg.click("main [data-act=final-bill] >> nth=0"); pg.wait_for_timeout(400)
+    mt = pg.inner_text("#modal")
+    for want in ["Final bill", "Demolition and removal", "Balance due", "Send the final bill"]:
+        if want not in mt: errors.append(f"final bill missing {want!r}")
+    shot(pg, "3-final-bill", False)
+    pg.click("#modal #fbS"); pg.wait_for_timeout(1000)
+    fb = [a for a in ins(pg, "agreements") if a.get("kind") == "final_signoff"]
+    if not fb: errors.append("final bill agreement not made")
+    else:
+        a = fb[-1]
+        if a["level"] != 1 or a["amount_cents"] != 0 or a["body"]["final_bill"]["phase"] != 1 or "Balance due" not in a["summary"]: errors.append(f"final bill wrong: {a}")
+    if not calls(pg, "send_agreement"): errors.append("final bill not sent")
+    # Close Phase 1
+    pg.click("main [data-act=phase-close]"); pg.wait_for_timeout(400)
+    pg.fill("#modal #pcN", "Demo"); shot(pg, "4-close", False)
+    pg.click("#modal #pcS"); pg.wait_for_timeout(1200)
+    cp = calls(pg, "close_phase")
+    if not cp: errors.append("close_phase not called")
+    else:
+        rep = cp[-1][2]["p_report"]
+        if cp[-1][2]["p_n"] != 1 or cp[-1][2]["p_name"] != "Demo" or "profit" not in rep or rep.get("exp", {}).get("exp_gas") != 4800: errors.append(f"report wrong: {cp[-1][2]}")
+    t = pg.inner_text("main")
+    for want in ["Phase 1: Demo", "Closed", "Start Phase 2", "Close the whole job", "Closed phases"]:
+        if want not in t: errors.append(f"after closing missing {want!r}")
+    shot(pg, "5-closed")
+    # Start Phase 2
+    pg.click("main [data-act=phase-start]"); pg.wait_for_timeout(400)
+    pg.click("#modal #psS"); pg.wait_for_timeout(300)
+    pg.fill("#modal #psN", "Landscaping"); pg.click("#modal #psS"); pg.wait_for_timeout(1200)
+    if not calls(pg, "start_phase"): errors.append("start_phase not called")
+    t = pg.inner_text("main")
+    if "Phase 2: Landscaping" not in t or "In progress" not in t: errors.append("Phase 2 not in progress: " + t[:300])
+    if "Phase 1: Demo" not in t: errors.append("closed Phase 1 report not listed")
+    shot(pg, "6-phase2")
+    # Estimate is fresh for Phase 2
+    pg.goto(f"http://127.0.0.1:{PORT}/#files"); pg.wait_for_timeout(800)
+    if "Phase 2: Landscaping" not in pg.inner_text("main"): errors.append("Office doesn't show Phase 2")
+    pg.locator("main [data-go=estimate]").first.click() if pg.locator("main [data-go=estimate]").count() else None; pg.wait_for_timeout(700)
+    if "Demolition and removal" in pg.inner_text("main"): errors.append("Phase 1 lines still on the Phase 2 estimate")
+    shot(pg, "7-estimate-phase2")
+    # Close the whole job: refused while Phase 2 is open
+    pg.goto(f"http://127.0.0.1:{PORT}/#closeout"); pg.wait_for_timeout(700)
+    if pg.locator("main [data-act=job-close]").count(): errors.append("Close the whole job offered while a phase is open")
+    # Receipt form: tools at a share
+    pg.goto(f"http://127.0.0.1:{PORT}/#files"); pg.wait_for_timeout(600)
+    pg.click("main [data-act=add-cost] >> nth=0"); pg.wait_for_timeout(400)
+    pg.fill("#modal #cV", "Harbor Freight"); pg.wait_for_timeout(150)
+    if pg.input_value("#modal #cK") != "exp_tools": errors.append("Harbor Freight not suggested as tools: " + pg.input_value("#modal #cK"))
+    if pg.locator("#modal #cPctW").is_hidden(): errors.append("percent not shown for tools")
+    if pg.locator("#modal #cEL").count() and pg.locator("#modal #cEL").is_visible(): errors.append("estimate line still shown for a job expense")
+    pg.click("#modal [data-pc='25']"); pg.fill("#modal #cT", "200"); shot(pg, "8-tool-receipt", False)
+    pg.click("#modal #save"); pg.wait_for_timeout(900)
+    c = [x for x in ins(pg, "costs") if x.get("vendor") == "Harbor Freight"]
+    if not c or c[-1].get("category") != "exp_tools" or c[-1].get("job_pct") != 25 or c[-1].get("estimate_line_id"): errors.append(f"tool receipt saved wrong: {c}")
+    ctx.close()
+
+    # ---------- Phase 1 already closed: close the whole job
+    ctx, pg = ctx_for("owner", "owner", "marc@masonpacificconstruction.com", extra=OVER + "window.__PHASE1_CLOSED=true;")
+    into_smith(pg); pg.goto(f"http://127.0.0.1:{PORT}/#closeout"); pg.wait_for_timeout(900)
+    pg.on("dialog", lambda dlg: dlg.accept())
+    if pg.locator("main [data-act=job-close]").count() != 1: errors.append("no Close the whole job after the last phase")
+    else:
+        pg.click("main [data-act=job-close]"); pg.wait_for_timeout(1200)
+        if not calls(pg, "close_job"): errors.append("close_job not called")
+        if "The whole job is closed" not in pg.inner_text("main"): errors.append("page doesn't say the job is closed")
+        shot(pg, "9-job-closed")
+    ctx.close()
+
+    # ---------- No phases SQL yet: the page says so, the estimate still works
+    ctx, pg = ctx_for("owner", "owner", "marc@masonpacificconstruction.com", extra=OVER + "window.__NO_PHASES=true;")
+    into_smith(pg); pg.goto(f"http://127.0.0.1:{PORT}/#closeout"); pg.wait_for_timeout(900)
+    if "database update" not in pg.inner_text("main"): errors.append("no-SQL message missing")
+    pg.goto(f"http://127.0.0.1:{PORT}/#files"); pg.wait_for_timeout(600)
+    if "Estimate" not in pg.inner_text("main"): errors.append("estimate gone without phases SQL")
+    ctx.close()
+
+    # ---------- Lead without money and the family: no close-out
+    for multi, role, me in [("lead2", "lead", "ramon@x.com"), ("family", "decision", "kim@x.com"), ("office", "admin", "donna@x.com")]:
+        ctx, pg = ctx_for(multi, role, me, extra=OVER)
+        into_smith(pg); pg.goto(f"http://127.0.0.1:{PORT}/#closeout"); pg.wait_for_timeout(900)
+        t = pg.inner_text("main")
+        if "How it did" in t or "Profit" in t or "Close out" in t: errors.append(f"{role} sees the close-out")
+        ctx.close()
+    b.close()
+errors = [e for e in errors if "accounts.google" not in e and "ERR_" not in e]
+if errors: print("\n".join(errors)); sys.exit(1)
+print(f"CLOSEOUT SCREENS OK ({len(shots)} shots)")

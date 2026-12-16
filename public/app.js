@@ -300,7 +300,11 @@
     // Estimate: lines with prices only where the database allows (team with full money, or the family once sent); a no-money lead gets scope only.
     if (role !== "sub") Object.assign(optional, { estimate: q("estimates", "*", (x) => x.maybeSingle()), estUsage: q("estimate_usage", "*", (x) => x.order("day")), estNotices: q("estimate_notices", "*", (x) => x.order("created_at")) });
     if (seesMoney || role === "owner" || leadFullFlag) optional.estLines = q("estimate_lines", "*", (x) => x.is("archived_at", null).order("n"));
-    else if (role === "lead" || role === "admin") optional.estScope = sb.rpc("estimate_scope", { p: P }); // office team and no-money leads: scope, no prices
+    else if (role === "lead" || role === "admin") optional.estScope = sb.rpc("estimate_scope_phased", { p: P }).then((r) => (r.error || !Array.isArray(r.data) ? sb.rpc("estimate_scope", { p: P }) : r)); // office team and no-money leads: scope, no prices
+    // Phases: names and dates for everyone but subs; the saved close-out reports only for full money.
+    if (role !== "sub") optional.phaseList = sb.rpc("job_phase_list", { p: P });
+    optional.projClosed = sb.from("projects").select("id,closed_at").eq("id", P).maybeSingle();
+    if ((role === "owner" && seesMoney) || leadFullFlag) optional.phaseRows = q("job_phases", "*", (x) => x.order("n"));
     if ((["owner", "admin"].includes(role) && seesMoney) || leadFullFlag) optional.estCosts = q("estimate_line_costs");
     if (role !== "sub") Object.assign(optional, { agreements: q("agreements", "*", (x) => x.is("archived_at", null).order("number")), agreementSigs: q("agreement_signatures", "*", (x) => x.order("created_at")), consents: q("esign_consents", "email,created_at") });
     // Contracts: cancellations for everyone but subs; the company's contract details for whoever makes contracts.
@@ -323,6 +327,7 @@
     const { D, failed } = await fetchJobData(P, S.role, S.seesMoney, leadFull());
     if (!S.project || S.project.id !== P || S.view === "company") return; // switched jobs while loading
     Object.keys(D).forEach((k) => { S.D[k] = D[k]; });
+    if (S.D.projClosed && S.project) S.project.closed_at = S.D.projClosed.closed_at || null;
     S.D.messages = S.D.messages || [];
     setTimeout(retryMissingTranslations, 1500);
     const ids = S.D.messages.map((m) => m.id);
@@ -466,6 +471,7 @@
     else if (a === "estimate" && isTeam()) { S.tab = "files"; S.page = { type: "estimate" }; }
     else if (a === "scorecard" && isTeam()) { S.tab = "files"; S.page = { type: "scorecard", lead: b === "lead" }; }
     else if (a === "crewhours" && isTeam()) { S.tab = "files"; S.page = { type: "crewhours" }; }
+    else if (a === "closeout" && isTeam()) { S.tab = "files"; S.page = { type: "closeout" }; }
   }
   window.addEventListener("hashchange", () => {
     const h = location.hash.replace(/^#/, "");
@@ -500,6 +506,7 @@
       else if (S.page && S.page.type === "estimate") body = isTeam() ? pageEstimate() : "";
       else if (S.page && S.page.type === "scorecard") body = isTeam() ? pageScorecard(!!S.page.lead) : "";
       else if (S.page && S.page.type === "crewhours") body = isTeam() ? pageCrewHours() : "";
+      else if (S.page && S.page.type === "closeout") body = isTeam() ? pageCloseout() : "";
       else body = ({ project: viewProject, schedule: viewSchedule, rooms: viewRooms, chat: viewChat, files: viewFiles }[S.tab] || viewProject)();
     } catch (e) { console.error(e); body = `<div class="card"><b>Something went wrong showing this screen.</b><span class="muted">${esc(e.message)}</span></div>`; }
     // Keep whatever the person is typing when the screen refreshes in the background.
@@ -555,6 +562,7 @@
     if (S.page.type === "scorecard") return S.page.lead || !(isOwner() && S.seesMoney) ? (L() === "en" ? "Job scorecard" : "Reporte de la obra") : (L() === "en" ? "Job scorecard + money" : "Reporte + dinero");
     if (S.page.type === "money") return L() === "en" ? "Job money" : "Dinero de la obra";
     if (S.page.type === "crewhours") return L() === "en" ? "Crew hours" : "Horas del equipo";
+    if (S.page.type === "closeout") return L() === "en" ? "Phases and close-out" : "Fases y cierre";
     if (S.page.type === "compras") return L() === "en" ? "Shopping list" : "Lista de compras";
     if (S.page.type === "agreements") return L() === "en" ? "Agreements & payments" : "Acuerdos y pagos";
     if (S.page.type === "docs") return L() === "en" ? "Documents" : "Documentos";
@@ -1237,9 +1245,21 @@
   const leadSubs = () => S.role === "lead" && !!((S.project && S.project.settings) || {}).lead_manages_subs;
   const MAT_ST = { to_buy: ["To buy", "Por comprar", "c-warn"], ordered: ["Ordered", "Pedido", "c-mute"], backordered: ["Backordered", "Atrasado", "c-err"], picked_up: ["Bought", "Comprado", "c-ok"] };
   const matSt = (s) => { const x = MAT_ST[s] || MAT_ST.to_buy; return `<span class="chip ${x[2]}">${L() === "en" ? x[0] : x[1]}</span>`; };
-  const CAT = { materials: ["Materials", "Materiales"], labor: ["Labor", "Mano de obra"], subs: ["Subcontractors", "Subcontratistas"], other: ["Other", "Otro"] };
-  const catName = (k) => (CAT[k] || CAT.other)[L() === "en" ? 0 : 1];
+  const CAT = { materials: ["Materials", "Materiales"], labor: ["Labor", "Mano de obra"], subs: ["Subcontractors", "Subcontratistas"], other: ["Other", "Otro"], expenses: ["Job expenses", "Gastos de la obra"] };
+  // Job expenses: receipts that aren't on the estimate and are never billed to the family (gas, food and water, tools …).
+  const EXP = { exp_gas: ["Gas", "Gasolina"], exp_food: ["Food and water", "Comida y agua"], exp_tools: ["Tools", "Herramienta"], exp_dump: ["Dump fees", "Tiradero"], exp_rental: ["Equipment rental", "Renta de equipo"], exp_other: ["Other job expense", "Otro gasto"] };
+  const catName = (k) => (CAT[k] || EXP[k] || CAT.other)[L() === "en" ? 0 : 1];
   const costAmt = (c) => (c.is_return ? -1 : 1) * Number(c.total_cents || 0);
+  const isExp = (c) => !!EXP[c.category];
+  const jobPct = (c) => (isExp(c) && c.job_pct != null ? Math.max(0, Math.min(100, Number(c.job_pct))) : 100);
+  const jobAmt = (c) => Math.round((costAmt(c) * jobPct(c)) / 100); // what counts against this job (part of a tool you'll reuse)
+  function expSuggest(vendor) { const v = String(vendor || "").toLowerCase();
+    if (/shell|chevron|arco|mobil|exxon|76\b|valero|circle k|gas|fuel|costco gas|speedway|sinclair|texaco/.test(v)) return "exp_gas";
+    if (/taco|burger|subway|mcdonald|starbucks|pizza|7-eleven|7 eleven|restaurant|cafe|deli|in-n-out|jack in the box|chipotle|water|food|market|panda|wendy|del taco|carl/.test(v)) return "exp_food";
+    if (/harbor freight|tool|milwaukee|dewalt|makita/.test(v)) return "exp_tools";
+    if (/landfill|transfer station|dump|recycl/.test(v)) return "exp_dump";
+    return ""; }
+  const expOptions = (sel) => Object.keys(EXP).map((k) => `<option value="${k}" ${sel === k ? "selected" : ""}>${esc(catName(k))}</option>`).join("");
   const linesReady = () => Array.isArray(S.D.costLines);
   // Every cost split into its parts: one per receipt line when the receipt is itemized, otherwise the whole receipt.
   // A line with no trade or work of its own follows the receipt.
@@ -1247,7 +1267,8 @@
     const lines = S.D.costLines || []; const out = [];
     (S.D.costs || []).forEach((c) => {
       const ls = lines.filter((l) => l.cost_id === c.id); const sign = c.is_return ? -1 : 1;
-      if (!ls.length) out.push({ cost: c, activity_id: c.activity_id, trade: c.trade || "other", category: c.category === "subs" ? "subs" : "materials", cents: costAmt(c) });
+      if (isExp(c)) out.push({ cost: c, activity_id: null, trade: c.trade || "other", category: "expenses", cents: jobAmt(c) });
+      else if (!ls.length) out.push({ cost: c, activity_id: c.activity_id, trade: c.trade || "other", category: c.category === "subs" ? "subs" : "materials", cents: costAmt(c) });
       else ls.forEach((l) => out.push({ cost: c, line: l, activity_id: l.activity_id || c.activity_id, trade: l.trade || c.trade || "other", category: c.category === "subs" ? "subs" : "materials", cents: sign * Number(l.share_cents || 0) }));
     });
     return out;
@@ -1283,16 +1304,17 @@
   function jobTotals() {
     const x = MX(); const rev = revenueParts();
     const works = S.D.activities.map((a) => ({ a, w: workMoney(a) }));
-    const parts = costParts(); const loose = parts.filter((p) => !p.activity_id);
+    const parts = costParts(); const loose = parts.filter((p) => !p.activity_id && p.category !== "expenses");
+    const expCents = parts.filter((p) => p.category === "expenses").reduce((s, p) => s + p.cents, 0);
     const unlinked = [...new Set(loose.map((p) => p.cost))];
     const unlinkedCents = loose.reduce((s, p) => s + p.cents, 0);
     const byTrade = {}; parts.forEach((p) => (byTrade[p.trade] = (byTrade[p.trade] || 0) + p.cents));
     const chg = rev.approved.reduce((s, c) => s + chgCostCents(changeCostOf(c)), 0);
     const opt = (S.D.selections || []).reduce((s, sel) => { const o = x.optCosts.find((r) => r.selection_id === sel.id && r.option_key === sel.chosen_option); return s + (o ? Number(o.cost_cents || 0) : 0); }, 0);
-    const projected = works.reduce((s, r) => s + r.w.projected, 0) + unlinkedCents + chg + opt;
+    const projected = works.reduce((s, r) => s + r.w.projected, 0) + unlinkedCents + expCents + chg + opt;
     const budget = works.reduce((s, r) => s + r.w.B, 0) + chg + opt;
     const spent = x.costs.reduce((s, c) => s + costAmt(c), 0) + x.logs.reduce((s, l) => s + Number(l.cost_cents || 0), 0);
-    const byCat = { materials: 0, labor: 0, subs: 0 };
+    const byCat = { materials: 0, labor: 0, subs: 0, expenses: 0 };
     parts.forEach((p) => (byCat[p.category] += p.cents));
     x.logs.forEach((l) => (byCat.labor += Number(l.cost_cents || 0)));
     return { rev, works, unlinked, unlinkedCents, byTrade, chg, opt, projected, budget, spent, byCat, profit: rev.revenue - projected, cash: rev.received - spent };
@@ -1339,7 +1361,7 @@
       <div class="small">🔒 ${en ? "Team only. The family, designer and subcontractors never see this page." : "Solo el equipo. La familia, la diseñadora y los subcontratistas nunca ven esta página."}</div>
       ${att.length ? `<section class="card"><h2>${en ? "Needs attention" : "Pendientes"}</h2><div class="list">${att.join("")}</div></section>` : `<section class="card"><b>✓ ${en ? "Nothing needs attention." : "Todo en orden."}</b></section>`}
       <div class="row" style="flex-wrap:wrap;gap:8px"><button class="btn ghost" data-go="compras">${en ? "Shopping list" : "Lista de compras"}</button><button class="btn ghost" data-act="add-cost">+ ${en ? "Receipt" : "Recibo"}</button>${canRates() ? `<button class="btn ghost" data-act="crew-rates">${en ? "Crew & rates" : "Equipo y tarifas"}</button>` : `<button class="btn ghost" data-act="crew-rates">${en ? "Crew" : "Equipo"}</button>`}</div>
-      <section class="card"><h2>${en ? "By category" : "Por categoría"}</h2>${["materials", "labor", "subs"].map((k) => `<div class="rowh"><span>${catName(k)}</span><b>${fM(J.byCat[k])}</b></div>`).join("")}
+      <section class="card"><h2>${en ? "By category" : "Por categoría"}</h2>${["materials", "labor", "subs", "expenses"].map((k) => `<div class="rowh"><span>${catName(k)}</span><b>${fM(J.byCat[k])}</b></div>`).join("")}
         <details><summary class="small">${en ? "By trade" : "Por oficio"}</summary>${Object.entries(J.byTrade).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<div class="rowh small"><span>${esc(workLabel(k))}</span><b>${fM(v)}</b></div>`).join("")}</details>
         <details><summary class="small">${en ? "Budget: original and with changes" : "Presupuesto: original y con cambios"}</summary><div class="rowh"><span>${en ? "Work budgets" : "Presupuestos de trabajo"}</span><b>${fM(J.budget - J.chg - J.opt)}</b></div><div class="rowh"><span>+ ${en ? "Change orders (your cost)" : "Cambios (tu costo)"}</span><b>${fM(J.chg)}</b></div><div class="rowh"><span>+ ${en ? "Finish upgrades (your cost)" : "Acabados extra (tu costo)"}</span><b>${fM(J.opt)}</b></div><div class="rowh"><span>${en ? "Revised budget" : "Presupuesto revisado"}</span><b>${fM(J.budget)}</b></div></details></section>
       <section class="card"><h2>${en ? "By piece of work" : "Por trabajo"}</h2><div class="list">${workRows || `<span class="muted">${en ? "No budgets or costs yet. Tap a piece of work below to set its budget." : "Aún no hay presupuestos."}</span>`}</div>
@@ -1713,7 +1735,7 @@
     const work = (id) => (S.D.activities.find((a) => a.id === id) || {}).title || "";
     const rows = [["date", "type", "work", "vendor_or_crew", "category", "amount", "reference", "note", "receipt_photo", "sent_before"]];
     rows[0].splice(5, 0, "trade", "item");
-    costParts().forEach((p) => { const c = p.cost; rows.push([c.spent_on, c.is_return ? "return" : c.category === "subs" ? "sub payment" : "receipt", work(p.activity_id), c.vendor, c.category || "materials", workLabel(p.trade), p.line ? p.line.name : "", (p.cents / 100).toFixed(2), c.ref || "", c.note || "", c.attachment_id ? "in app" : "", c.exported_at ? "yes" : ""]); });
+    costParts().forEach((p) => { const c = p.cost; rows.push([c.spent_on, c.is_return ? "return" : c.category === "subs" ? "sub payment" : isExp(c) ? "job expense" : "receipt", work(p.activity_id), c.vendor, isExp(c) ? `job expense: ${EXP[c.category][0].toLowerCase()}${jobPct(c) < 100 ? ` (${jobPct(c)}% to this job)` : ""}` : c.category || "materials", workLabel(p.trade), p.line ? p.line.name : "", ((isExp(c) ? costAmt(c) : p.cents) / 100).toFixed(2), c.ref || "", c.note || "", c.attachment_id ? "in app" : "", c.exported_at ? "yes" : ""]); });
     x.logs.forEach((l) => rows.push([l.work_day, "crew day", work(l.activity_id), (l.entries || []).map((e) => `${e.name} ${e.hours}h`).join("; "), "labor", "", "", (Number(l.cost_cents || 0) / 100).toFixed(2), "", `${l.total_hours} hours`, "", l.exported_at ? "yes" : ""]));
     const csv = rows.map((r) => r.map(q).join(",")).join("\n");
     const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" })); a.download = `jamison-job-costs-${today()}.csv`; document.body.appendChild(a); a.click(); a.remove();
@@ -2378,6 +2400,142 @@
         payrollCsv(f, t2); closeModal(true); };
     });
   }
+  /* --------------------------- Phases and close-out: each phase ends with a final bill and a saved report; the job closes after the last one.
+     Full money only (owners, a lead with full money). The family sees the final bill as a recorded agreement they confirm. */
+  function phaseReport(n = curPhaseN()) {
+    const lines = estBase(), lineIds = new Set(estLinesAll().map((l) => l.id)), x = MX();
+    const costsIn = (x.costs || []).filter((c) => !c.archived_at && inPhase(costDay(c), n));
+    const logsIn = (x.logs || []).filter((l) => inPhase(l.work_day, n));
+    const useRows = (S.D.estUsage || []).filter((u) => !u.archived_at && lineIds.has(u.line_id));
+    const schedIds = new Set([...useRows.map((u) => u.billed_schedule_id), ...costsIn.map((c) => c.billed_schedule_id)].filter(Boolean));
+    const billed = (S.D.schedule || []).filter((r) => schedIds.has(r.id)).reduce((s2, r) => s2 + Number(r.amount_cents || 0), 0);
+    const received = (S.D.payments || []).filter((p2) => schedIds.has(p2.schedule_id) && p2.status === "received").reduce((s2, p2) => s2 + Number(p2.received_amount_cents || 0), 0);
+    const items = lines.filter((l) => l.unit !== "included").map((l) => ({ id: l.id, title: l.title, unit: l.unit, used: lineUsed(l), price: Number(l.unit_price_cents || 0), earned: lineEarned(l), cost: lineCost(l) })).filter((r) => r.earned || r.used || r.cost);
+    const earned = items.reduce((s2, r) => s2 + r.earned, 0);
+    const labor = logsIn.reduce((s2, l) => s2 + Number(l.cost_cents || 0), 0), hours = logsIn.reduce((s2, l) => s2 + (Number(l.total_hours) || (l.entries || []).reduce((t2, e) => t2 + (Number(e.hours) || 0), 0)), 0);
+    const noRate = logsIn.filter((l) => !Number(l.cost_cents) && (l.entries || []).some((e) => Number(e.hours) > 0)).length;
+    const exp = {}; costsIn.filter(isExp).forEach((c) => (exp[c.category] = (exp[c.category] || 0) + jobAmt(c)));
+    const subs = costsIn.filter((c) => c.category === "subs").reduce((s2, c) => s2 + costAmt(c), 0);
+    const materials = costsIn.filter((c) => !isExp(c) && c.category !== "subs").reduce((s2, c) => s2 + costAmt(c), 0);
+    const expTotal = Object.values(exp).reduce((s2, v) => s2 + v, 0), cost = labor + materials + subs + expTotal;
+    const revenue = Math.max(billed, earned), profit = revenue - cost;
+    const T = estTotals();
+    return { n, name: (phaseRow(n) || {}).name || "", range: phaseRange(n), billed, received, earned, owed: Math.max(0, billed - received), unbilled: Math.max(0, earned - billed),
+      labor, hours: Math.round(hours * 10) / 10, days: logsIn.length, noRate, materials, subs, exp, expTotal, cost, revenue, profit, margin: revenue ? Math.round((profit / revenue) * 100) : null,
+      estTotal: T.total, estMargin: T.hasCost && T.total ? Math.round(((T.total - T.cost) / T.total) * 100) : null, items, at: new Date().toISOString() };
+  }
+  const finalBillOf = (n) => (S.D.agreements || []).filter((a) => a.kind === "final_signoff" && ((a.body || {}).final_bill || {}).phase === n && !["void", "declined"].includes(a.status)).sort((a, b) => b.number - a.number)[0] || null;
+  function reportHtml(r, en) {
+    const row = (k, v, b) => `<div class="kvrow"><span>${k}</span>${b ? `<b class="num">${v}</b>` : `<span class="num">${v}</span>`}</div>`;
+    const neg = (c) => (c ? "−" + fMoney(c) : fMoney(0)), sm = (c) => (c < 0 ? "−" + fMoney(-c) : fMoney(c));
+    return `<div class="kgrid"><div class="kpi"><span class="lbl">${en ? "Profit" : "Ganancia"}</span><b class="kbig">${sm(r.profit)}</b><span class="small">${r.margin == null ? "—" : r.margin + "%"}${r.estMargin != null ? ` · ${en ? "estimate said" : "el presupuesto decía"} ${r.estMargin}%` : ""}</span></div>
+      <div class="kpi"><span class="lbl">${en ? "Billed" : "Cobrado"}</span><b class="kbig">${fMoney(r.billed)}</b><span class="small">${en ? "paid" : "pagado"} ${fMoney(r.received)}</span></div></div>
+      ${row(en ? "Work done at contract prices" : "Trabajo hecho a precio de contrato", fMoney(r.earned))}
+      ${row(en ? `Crew labor (${r.hours} h, ${r.days} ${r.days === 1 ? "day" : "days"})` : `Mano de obra (${r.hours} h, ${r.days} días)`, neg(r.labor))}
+      ${row(en ? "Materials and receipts" : "Materiales y recibos", neg(r.materials))}
+      ${r.subs ? row(en ? "Subcontractors" : "Subcontratistas", neg(r.subs)) : ""}
+      ${row(en ? "Job expenses" : "Gastos de la obra", neg(r.expTotal))}
+      ${Object.keys(r.exp || {}).map((k) => `<div class="kvrow small" style="padding-left:12px"><span>${esc(catName(k))}</span><span class="num">−${fMoney(r.exp[k])}</span></div>`).join("")}
+      ${row(en ? "Profit" : "Ganancia", sm(r.profit), true)}
+      ${(r.items || []).length ? `<details><summary class="small">${en ? "By estimate line" : "Por línea"}</summary>${r.items.map((it) => `<div class="kvrow small"><span>${esc(it.title)}${estCounts(it.unit) ? " · " + esc(qtyTxt(it.used, it.unit)) : ""}</span><span class="num">${fMoney(it.earned)} · ${en ? "cost" : "costo"} ${fMoney(it.cost)}</span></div>`).join("")}</details>` : ""}`;
+  }
+  function pageCloseout() {
+    const en = L() === "en";
+    if (!seesProfit()) return `<section class="card"><b>${en ? "Only owners see this." : "Solo los dueños ven esto."}</b></section>`;
+    if (!Array.isArray(S.D.phaseList)) return `<section class="card"><b>${en ? "Phases need a quick database update first." : "Las fases necesitan una actualización."}</b><span class="small">${en ? "Run supabase/changes/2026-12-15-phases.sql (back up first)." : "Corre el SQL de fases."}</span></section>`;
+    const n = curPhaseN(), closedNow = phaseClosed(n), list = phaseList(), saved = (S.D.phaseRows || []).filter((r) => r.status === "closed");
+    const nm = phaseName(n), rng = phaseRange(n);
+    const head = `<section class="card" style="gap:6px"><span class="small">${esc(S.project.name)}${jobClosed() ? ` · <b>${en ? "Job closed" : "Obra cerrada"}</b>` : ""}</span><h2>${esc(nm)}</h2>
+      <span class="small">${closedNow ? `✓ ${en ? "Closed" : "Cerrada"} ${fDate(rng.to)}` : `${en ? "In progress" : "En curso"}${rng.from ? ` · ${en ? "since" : "desde"} ${fDate(rng.from)}` : ""}`}</span></section>`;
+    let body = "";
+    if (!closedNow) {
+      const r = phaseReport(n), miss = missingLaborDays().filter((m) => inPhase(m.cur.visit_date, n)), toBill = unbilled().length + flatUnbilled().length + atCostUnbilled().length;
+      const fb = finalBillOf(n), loose = looseReceipts().length;
+      const step = (ok, txt, sub, btn) => `<div class="item" style="cursor:default"><span class="chip ${ok ? "c-ok" : "c-warn"}">${ok ? "✓" : "!"} ${ok ? (en ? "Done" : "Listo") : (en ? "To do" : "Falta")}</span><div class="grow"><span class="ttl">${txt}</span>${sub ? `<span class="small">${sub}</span>` : ""}</div>${!ok && btn ? btn : ""}</div>`;
+      const checks = [
+        step(!miss.length, en ? "Crew hours in for every work day" : "Horas en cada día de trabajo", miss.length ? (en ? nOf(miss.length, "day is missing hours", "days are missing hours") : nOf(miss.length, "día sin horas", "días sin horas")) : "", `<button class="btn small" data-act="labor-day" data-id="${miss.length ? miss[0].v.id : ""}">${en ? "Add" : "Agregar"}</button>`),
+        step(!r.noRate, en ? "Crew rates set" : "Tarifas del equipo", r.noRate ? (en ? "Some crew days have hours but no cost, so profit looks too high." : "Hay días sin costo.") : "", canRates() ? `<button class="btn small" data-act="crew-rates">${en ? "Rates" : "Tarifas"}</button>` : ""),
+        step(!loose, en ? "Every receipt sorted" : "Recibos ordenados", loose ? (en ? `${loose} not on the estimate: pick a line or mark them job expenses` : `${loose} sin línea`) : "", `<button class="btn small" data-act="est-link">${en ? "Sort" : "Ordenar"}</button>`),
+        step(!toBill, en ? "All work billed" : "Todo cobrado", toBill ? `${fMoney(r.unbilled)} ${en ? "not billed yet" : "sin cobrar"}` : "", `<button class="btn small" data-act="est-bill">${en ? "Bill it" : "Cobrar"}</button>`),
+        step(!!fb && fb.status === "complete", en ? "Final bill confirmed by the family" : "Factura final confirmada", fb ? (fb.status === "complete" ? "" : (en ? `Sent ${fAgo(fb.sent_at || fb.created_at)} · waiting for ${famName()}` : "Enviada · esperando")) : (en ? "Not sent yet" : "No enviada"), fb ? `<button class="btn small" data-act="agreement" data-id="${fb.id}">${en ? "Open" : "Abrir"}</button>` : `<button class="btn small primary" data-act="final-bill">${en ? "Send" : "Enviar"}</button>`),
+        step(!r.owed && !r.unbilled, en ? "Paid in full" : "Pagado completo", r.owed ? `${fMoney(r.owed)} ${en ? "still owed" : "por cobrar"}` : r.unbilled ? (en ? "Bill the work first" : "Cobra primero") : ""),
+      ];
+      body = `<section class="card"><h2>${en ? "Before you close it" : "Antes de cerrar"}</h2><div class="list">${checks.join("")}</div></section>
+        <section class="card" style="gap:6px"><h2>${en ? "How it did" : "Cómo quedó"}</h2>${reportHtml(r, en)}<span class="small">🔒 ${en ? "Only you see this. Saved for good when you close the phase." : "Solo tú lo ves. Se guarda al cerrar."}</span></section>
+        <section class="card" style="gap:8px">${fb ? "" : `<button class="btn ghost" data-act="final-bill">${en ? "Send the final bill to" : "Mandar la factura final a"} ${esc(famName())}</button>`}
+          <button class="btn primary" data-act="phase-close">${en ? "Close out" : "Cerrar"} ${esc(nm)}</button>
+          <span class="small">${en ? "Saves this report and the scorecard as they stand, and locks this phase's estimate lines. Nothing is deleted." : "Guarda el reporte y bloquea las líneas de esta fase."}</span></section>`;
+    } else {
+      body = `<section class="card" style="gap:8px">${jobClosed() ? `<b>✓ ${en ? "The whole job is closed." : "La obra está cerrada."}</b><button class="btn ghost" data-act="job-reopen">${en ? "Reopen the job" : "Reabrir la obra"}</button>`
+        : `<b>${en ? "What's next?" : "¿Qué sigue?"}</b><button class="btn primary" data-act="phase-start">${en ? `Start Phase ${n + 1}` : `Empezar Fase ${n + 1}`}</button><span class="small">${en ? "Same job, chat, photos and people. It gets its own estimate, contract, bills and report." : "Misma obra; su propio presupuesto, contrato y reporte."}</span>
+        <button class="btn ghost" data-act="job-close">${en ? "Close the whole job" : "Cerrar toda la obra"}</button><span class="small">${en ? "When everything is done. It moves to Closed and stays readable." : "Cuando todo esté terminado. Se puede seguir viendo."}</span>`}</section>`;
+    }
+    const past = saved.length ? `<section class="card"><h2>${en ? "Closed phases" : "Fases cerradas"}</h2>${saved.slice().reverse().map((p2) => `<details ${p2.n === n && closedNow ? "open" : ""}><summary><b>${esc(phaseName(p2.n))}</b> · ${en ? "closed" : "cerrada"} ${fDate(p2.closed_on)}${p2.report ? ` · ${p2.report.profit < 0 ? "−" + fMoney(-p2.report.profit) : fMoney(p2.report.profit)} ${en ? "profit" : "ganancia"}` : ""}</summary><div style="display:flex;flex-direction:column;gap:6px;margin-top:8px">${p2.report ? reportHtml(p2.report, en) : ""}<span class="small">${en ? "Saved" : "Guardado"} ${esc(fWhen(p2.closed_at))} · ${esc(nameOf(p2.closed_by))}</span></div></details>`).join("")}</section>` : "";
+    return head + body + past;
+  }
+  function modalFinalBill() {
+    const en = L() === "en", n = curPhaseN(), r = phaseReport(n), nm = phaseName(n);
+    const items = r.items.filter((it) => it.earned).map((it) => ({ title: it.title, detail: estCounts(it.unit) ? `${qtyTxt(it.used, it.unit)} × ${fMoney(it.price)}` : it.unit === "at_cost" ? "at cost, receipts in the app" : "flat price", amount_cents: it.earned }));
+    const total = r.earned, paid = r.received, bal = Math.max(0, total - paid);
+    const summary = [`${nm} is done. Final bill for the work done${r.range.from ? ` from ${fDate(r.range.from)}` : ""}:`, ...items.map((it) => `• ${it.title}: ${it.detail} = ${fMoney(it.amount_cents)}`),
+      `Total: ${fMoney(total)}. Paid so far: ${fMoney(paid)}. Balance due: ${fMoney(bal)}.`].join("\n");
+    openModal(en ? "Final bill" : "Factura final", `<span class="small">${en ? `${famName()} gets this to confirm. It's a record of what was done and billed at the contract prices; it doesn't change the contract.` : "La familia la confirma. Es un registro; no cambia el contrato."}</span>
+      <div class="list">${items.map((it) => `<div class="kvrow"><span>${esc(it.title)}<br><span class="small">${esc(it.detail)}</span></span><b class="num">${fMoney(it.amount_cents)}</b></div>`).join("") || `<span class="muted">${en ? "No billed work in this phase yet." : "Nada cobrado aún."}</span>`}</div>
+      <div class="kvrow"><b>${en ? "Total" : "Total"}</b><b class="num">${fMoney(total)}</b></div><div class="kvrow"><span>${en ? "Paid so far" : "Pagado"}</span><span class="num">${fMoney(paid)}</span></div><div class="kvrow"><b>${en ? "Balance due" : "Saldo"}</b><b class="num">${fMoney(bal)}</b></div>
+      ${r.unbilled ? `<div class="card warnc"><b>${fMoney(r.unbilled)} ${en ? "of work isn't billed yet." : "sin cobrar."}</b><span class="small" style="color:var(--ink)">${en ? "Bill it first so the balance on this bill has been requested in the app." : "Cóbralo primero."}</span></div>` : ""}
+      <button class="btn primary" id="fbS">${en ? "Send the final bill" : "Mandar la factura final"}</button>`, (m) => {
+      m.querySelector("#fbS").onclick = (e) => saving(e.target, async () => {
+        if (!items.length) throw new Error(en ? "Nothing to put on the bill yet." : "Nada que facturar.");
+        const num = ((S.D.agreements || []).reduce((mx, a) => Math.max(mx, a.number), 0) || 0) + 1;
+        const row = { project_id: S.project.id, number: num, level: 1, kind: "final_signoff", audience: "money", title: `${nm}: final bill`.slice(0, 120), summary, amount_cents: 0,
+          body: { final_bill: { phase: n, name: nm, items, total_cents: total, paid_cents: paid, balance_cents: bal, from: r.range.from, to: today() } }, rules: (S.project.settings || {}).agreement_rules || "california" };
+        const a = await sb.from("agreements").insert(row).select().single(); if (a.error) throw a.error;
+        const s2 = await sb.rpc("send_agreement", { p_id: a.data.id, p_name: S.myName || S.email, p_signature: null, p_device: navigator.userAgent.slice(0, 180) });
+        if (s2.error || !(s2.data || {}).ok) throw s2.error || new Error(t("not_saved"));
+        const th = await threadFor("general");
+        if (th) await sb.from("messages").insert({ project_id: S.project.id, thread_id: th.id, kind: "text", body: `${nm}: final bill to confirm (${fMoney(total)}, balance ${fMoney(bal)})`, lang: "en", meta: { agreement_id: a.data.id }, client_id: uid() });
+        notify("agreement_sent", a.data.id);
+      });
+    });
+  }
+  function modalPhaseClose() {
+    const en = L() === "en", n = curPhaseN(), r = phaseReport(n), fb = finalBillOf(n);
+    const open = [missingLaborDays().some((m) => inPhase(m.cur.visit_date, n)) && (en ? "some work days have no crew hours" : "días sin horas"), r.unbilled && (en ? `${fMoney(r.unbilled)} isn't billed` : "trabajo sin cobrar"),
+      r.owed && (en ? `${fMoney(r.owed)} isn't paid yet` : "falta pago"), !fb && (en ? "no final bill sent" : "sin factura final"), looseReceipts().length && (en ? "receipts not sorted" : "recibos sin ordenar")].filter(Boolean);
+    const cur = (phaseRow(n) || {}).name || "";
+    openModal(en ? `Close out Phase ${n}` : `Cerrar Fase ${n}`, `<label class="f">${en ? "Name this phase" : "Nombre de la fase"}<input class="in" id="pcN" value="${esc(cur)}" placeholder="${en ? "Demo" : "Demolición"}"></label>
+      <label class="f">${en ? "Last day of this phase" : "Último día"}<input class="in" type="date" id="pcD" value="${today()}"></label>
+      ${open.length ? `<div class="card warnc" style="gap:4px"><b>${en ? "Still open" : "Pendiente"}</b><span class="small" style="color:var(--ink)">${esc(open.join(" · "))}. ${en ? "You can close anyway; the report is saved as it stands now." : "Puedes cerrar igual."}</span></div>` : `<span class="small">✓ ${en ? "Everything is done." : "Todo listo."}</span>`}
+      <div class="kvrow"><span>${en ? "Profit" : "Ganancia"}</span><b class="num">${r.profit < 0 ? "−" + fMoney(-r.profit) : fMoney(r.profit)}${r.margin != null ? " · " + r.margin + "%" : ""}</b></div>
+      <button class="btn primary" id="pcS">${en ? "Close out and save the report" : "Cerrar y guardar"}</button>`, (m) => {
+      m.querySelector("#pcS").onclick = (e) => saving(e.target, async () => {
+        const name = (val(m, "pcN") || "").trim(), day = val(m, "pcD") || today();
+        const rep = Object.assign(phaseReport(n), { name, closed_on: day, open_items: open, scorecard: { estimate_total: r.estTotal, est_margin: r.estMargin } });
+        const x = await sb.rpc("close_phase", { p_project: S.project.id, p_n: n, p_name: name, p_closed_on: day, p_report: rep, p_final_bill: fb ? fb.id : null });
+        if (x.error) throw x.error; if (x.data !== "ok") throw new Error(x.data === "already" ? (en ? "Already closed." : "Ya está cerrada.") : t("not_saved"));
+        toast("✓ " + (en ? "Phase closed. The report is saved." : "Fase cerrada."));
+      });
+    });
+  }
+  function modalPhaseStart() {
+    const en = L() === "en", n = curPhaseN() + 1;
+    openModal(en ? `Start Phase ${n}` : `Empezar Fase ${n}`, `<label class="f">${en ? "What is this phase?" : "¿Qué es esta fase?"}<input class="in" id="psN" placeholder="${en ? "Landscaping" : "Jardinería"}"></label>
+      <label class="f">${en ? "First day" : "Primer día"}<input class="in" type="date" id="psD" value="${addDays(phaseRange(n - 1).to || today(), 1)}"></label>
+      <span class="small">${en ? "Next: Office > Estimate to write this phase's lines, then make its contract." : "Luego: Oficina > Presupuesto."}</span>
+      <button class="btn primary" id="psS">${en ? "Start it" : "Empezar"}</button>`, (m) => {
+      m.querySelector("#psS").onclick = (e) => saving(e.target, async () => {
+        const name = (val(m, "psN") || "").trim(); if (!name) throw new Error(en ? "Give the phase a name." : "Ponle nombre.");
+        const x = await sb.rpc("start_phase", { p_project: S.project.id, p_name: name, p_start: val(m, "psD") || today() }); if (x.error) throw x.error;
+      });
+    });
+  }
+  async function jobCloseOrReopen(reopen) {
+    const en = L() === "en";
+    if (!reopen && !confirm(en ? "Close the whole job? It moves to Closed and stays readable. You can reopen it." : "¿Cerrar toda la obra?")) return;
+    const x = await sb.rpc("close_job", { p_project: S.project.id, p_reopen: !!reopen });
+    if (x.error || x.data !== "ok") { toast(x.data === "phase_open" ? (en ? "Close the phase in progress first." : "Cierra la fase primero.") : t("not_saved")); return; }
+    S.project.closed_at = reopen ? null : new Date().toISOString(); S.project.status = reopen ? "active" : "done"; if (typeof refreshJobs === "function") refreshJobs(); toast("✓ " + (reopen ? (en ? "Reopened" : "Reabierta") : (en ? "Job closed" : "Obra cerrada"))); loadAll().then(render);
+  }
   function viewOffice() {
     const en = L() === "en", todo = officeTodo(), ready = moneyReady();
     const quotes = (S.D.roomItems || []).filter((x) => x.kind === "quote" && ["open", "measure"].includes(x.status || "open") && !x.change_id && !x.archived_at);
@@ -2420,8 +2578,9 @@
     const rem = (() => { const total = (S.D.contract && S.D.contract.total_cents) || 0; const r = revenueParts(); return total ? r.revenue - r.received : null; })();
     const eT = estReady() ? estTotals() : null, eSt = estStatus();
     const estArea = estReady() ? area(en ? "Estimate" : "Presupuesto", estBase().length ? `${estSeesPrices() ? fM(eT.total) + " · " : ""}${eT.days ? (en ? "about " : "aprox. ") + qtyTxt(eT.days, "day") + " · " : ""}${eSt === "accepted" ? (en ? "signed" : "firmado") : eSt === "sent" ? (en ? "waiting for signature" : "falta firma") : (en ? "draft" : "borrador")}` : (en ? "Read a proposal PDF or add lines" : "Lee una propuesta o agrega líneas"), 'data-go="estimate"', estAddons().filter((l) => addonState(l) === "requested").length || "") : "";
+    const phArea = seesProfit() && estReady() && estSeesPrices() ? area(en ? "Phases and close-out" : "Fases y cierre", `${phaseName(curPhaseN())} · ${jobClosed() ? (en ? "job closed" : "obra cerrada") : phaseClosed(curPhaseN()) ? (en ? "closed" : "cerrada") : (en ? "in progress" : "en curso")}`, 'data-go="closeout"') : "";
     const areas = `<section class="card"><h2>${en ? "Everything else" : "Todo lo demás"}</h2><div class="list">
-      ${estArea}
+      ${estArea}${phArea}
       ${area(en ? "Agreements & payments" : "Acuerdos y pagos", `${ags.filter((a) => a.status !== "draft").length} ${en ? "agreements" : "acuerdos"} · ${en ? "payment plan" : "plan de pagos"}${rem != null ? ` · ${en ? "balance" : "saldo"} ${fMoney(rem)}` : ""}`, 'data-go="agreements"', drafts + sentPays || "")}
       ${ready && seesProfit() ? area(en ? "Subcontractors" : "Subcontratistas", subsList.length ? `${subsList.length} ${en ? "agreements" : "acuerdos"}${owed ? ` · ${fM(owed)} ${en ? "still to pay" : "por pagar"}` : ""}` : (en ? "Sub agreements and payments" : "Acuerdos y pagos a subs"), 'data-go="subs"') : ""}
       ${ready ? area(canRates() ? (en ? "Crew & rates" : "Equipo y tarifas") : (en ? "Crew" : "Equipo"), `${(S.D.crew || []).filter((c) => c.active !== false).length} ${en ? "people" : "personas"}`, 'data-act="crew-rates"') : ""}
@@ -3378,7 +3537,8 @@
           <label class="f">${en ? "Change order (optional)" : "Cambio (opcional)"}<select class="in" id="cC"><option value="">—</option>${S.D.changes.map((c) => `<option value="${c.id}">#${c.number} ${esc(c.title)}</option>`).join("")}</select></label>
           ${estReady() && estBase().length ? `<label class="f">${en ? "Which estimate line is this for?" : "¿Para qué línea del presupuesto?"}<select class="in" id="cEL"><option value="">${en ? "Not on the estimate (overhead)" : "No está en el presupuesto"}</option>${estBase().map((l) => `<option value="${l.id}">${esc(l.title)}</option>`).join("")}</select><span class="small" id="cELs"></span></label>` : ""}
           ${moneyReady() ? `<label class="f">${en ? "For which work" : "Para qué trabajo"}<select class="in" id="cW">${workOptions(el.dataset.work || "")}</select></label>
-          <div class="grid2"><label class="f">${en ? "Kind" : "Tipo"}<select class="in" id="cK"><option value="materials">${catName("materials")}</option><option value="other">${catName("other")}</option></select></label><label class="check" style="border:0">${en ? "This is a return (money back)" : "Es devolución (reembolso)"}<input type="checkbox" id="cRet"></label></div>
+          <div class="grid2"><label class="f">${en ? "Kind" : "Tipo"}<select class="in" id="cK"><option value="materials">${catName("materials")}</option><option value="other">${catName("other")}</option><optgroup label="${en ? "Job expense (never billed to the family)" : "Gasto de la obra (no se cobra)"}">${expOptions("")}</optgroup></select></label><label class="check" style="border:0">${en ? "This is a return (money back)" : "Es devolución (reembolso)"}<input type="checkbox" id="cRet"></label></div>
+          <label class="f" id="cPctW" hidden>${en ? "How much of this tool counts against this job?" : "¿Cuánto de esta herramienta va a esta obra?"}<div class="chips" id="cPctC">${[100, 50, 25].map((v) => `<button type="button" class="pill" data-pc="${v}" aria-pressed="${v === 100}">${v}%</button>`).join("")}</div><input class="in" id="cPct" inputmode="numeric" value="100" aria-label="${en ? "Percent to this job" : "Porcentaje a esta obra"}"><span class="small">${en ? "The rest is company overhead, outside this job's profit." : "El resto es gasto general de la empresa."}</span></label>
           <div id="cMats"></div>` : ""}
           ${linesReady() ? `<div id="cLines"></div>` : ""}
           <label class="f">${linesReady() ? (en ? "Note (optional)" : "Nota (opcional)") : (en ? "Items / note" : "Artículos / nota")}<textarea class="in" id="cN" rows="${linesReady() ? 2 : 3}"></textarea></label>
@@ -3428,6 +3588,13 @@
           const cel = m.querySelector("#cEL"); let celPicked = false;
           const suggestEL = () => { if (!cel || celPicked) return; const sg = suggestLine(val(m, "cV")); cel.value = sg ? sg.id : ""; const h = m.querySelector("#cELs"); if (h) h.textContent = sg ? (en ? "Suggested from the store name" : "Sugerido por la tienda") : ""; };
           if (cel) { cel.onchange = () => { celPicked = true; const h = m.querySelector("#cELs"); if (h) h.textContent = ""; }; const cv = m.querySelector("#cV"); if (cv) cv.addEventListener("input", suggestEL); }
+          // Job expense: no estimate line; tools can count only partly against the job.
+          const ck = m.querySelector("#cK"); let ckPicked = false;
+          const showKind = () => { if (!ck) return; const ex = !!EXP[ck.value]; const elw = cel && cel.closest("label"); if (elw) elw.hidden = ex; if (ex && cel) cel.value = "";
+            const pw = m.querySelector("#cPctW"); if (pw) pw.hidden = ck.value !== "exp_tools"; };
+          if (ck) { ck.onchange = () => { ckPicked = true; showKind(); };
+            const cv2 = m.querySelector("#cV"); if (cv2) cv2.addEventListener("input", () => { if (ckPicked) return; const k = expSuggest(val(m, "cV")); if (k && !(cel && cel.value)) { ck.value = k; showKind(); } });
+            m.querySelectorAll("[data-pc]").forEach((b) => (b.onclick = () => { m.querySelector("#cPct").value = b.dataset.pc; m.querySelectorAll("[data-pc]").forEach((x) => x.setAttribute("aria-pressed", String(x === b))); })); }
           m.querySelector("#cF").onchange = () => {
             const f = m.querySelector("#cF").files[0]; if (!f) return;
             modalDirty = true; att = null;
@@ -3440,7 +3607,7 @@
               try {
                 const r = await api("receipt", { project_id: S.project.id, attachment_id: att.id });
                 const set = (id, v) => { const el = m.querySelector("#" + id); if (el && v != null && v !== "") el.value = v; };
-                set("cV", r.vendor); setTimeout(suggestEL, 0); set("cT", r.total != null ? r.total.toFixed(2) : null); set("cD", r.date); set("cTr", r.trade);
+                set("cV", r.vendor); setTimeout(suggestEL, 0); setTimeout(() => { const ck2 = m.querySelector("#cK"); if (ck2 && !ckPicked && !(cel && cel.value)) { const k = expSuggest(r.vendor); if (k) { ck2.value = k; showKind(); } } }, 0); set("cT", r.total != null ? r.total.toFixed(2) : null); set("cD", r.date); set("cTr", r.trade);
                 if (linesReady()) {
                   tax = r.tax != null ? Math.round(r.tax * 100) : null;
                   rows = (r.items || []).filter((i) => i.amount != null).map((i) => ({ name: `${i.qty && i.qty !== 1 ? i.qty + "× " : ""}${i.name}`, qty: i.qty, amount: Math.round(i.amount * 100), trade: "", work: "", material: (matchMat(i.name) || {}).id || "" }));
@@ -3458,8 +3625,10 @@
           m.querySelector("#save").onclick = (e) => saving(e.target, async () => {
             if (reading) await reading;
             if (!(toCents(val(m, "cT")) > 0)) throw new Error(en ? "Enter the total." : "Escribe el total.");
-            const r = await sb.from("costs").insert({ project_id: S.project.id, vendor: val(m, "cV") || null, total_cents: toCents(val(m, "cT")), spent_on: val(m, "cD") || null, trade: val(m, "cTr"), room_id: val(m, "cR") || null, change_id: val(m, "cC") || null, attachment_id: att ? att.id : null, note: val(m, "cN") || null, ...(val(m, "cEL") ? { estimate_line_id: val(m, "cEL") } : {}),
-              ...(moneyReady() ? { activity_id: val(m, "cW") || null, category: val(m, "cK") || "materials", is_return: !!(m.querySelector("#cRet") || {}).checked } : {}) }).select().single();
+            const kind = val(m, "cK") || "materials", ex = !!EXP[kind], pct = kind === "exp_tools" ? Number(val(m, "cPct")) : 100;
+            if (ex && !(pct >= 0 && pct <= 100)) throw new Error(en ? "The percent goes from 0 to 100." : "El porcentaje va de 0 a 100.");
+            const r = await sb.from("costs").insert({ project_id: S.project.id, vendor: val(m, "cV") || null, total_cents: toCents(val(m, "cT")), spent_on: val(m, "cD") || null, trade: val(m, "cTr"), room_id: val(m, "cR") || null, change_id: val(m, "cC") || null, attachment_id: att ? att.id : null, note: val(m, "cN") || null, ...(val(m, "cEL") && !ex ? { estimate_line_id: val(m, "cEL") } : {}),
+              ...(moneyReady() ? { activity_id: val(m, "cW") || null, category: kind, is_return: !!(m.querySelector("#cRet") || {}).checked } : {}), ...(ex && pct !== 100 ? { job_pct: pct } : {}) }).select().single();
             if (r.error) throw r.error;
             if (linesReady()) {
               const { all } = lineAmounts(); const recW = val(m, "cW") || null;
@@ -3502,6 +3671,11 @@
       case "hrs-week": S.hrsWeek = el.dataset.w; render(); window.scrollTo(0, 0); break;
       case "hrs-csv": payrollCsv(el.dataset.from, el.dataset.to); break;
       case "hrs-range": modalPayrollRange(); break;
+      case "final-bill": modalFinalBill(); break;
+      case "phase-close": modalPhaseClose(); break;
+      case "phase-start": modalPhaseStart(); break;
+      case "job-close": jobCloseOrReopen(false); break;
+      case "job-reopen": jobCloseOrReopen(true); break;
       case "link-costs": modalLinkCosts(); break;
       case "export-csv": exportCsv(); break;
       case "task": modalTask(S.D.tasks.find((x) => x.id === id)); break;
@@ -3626,6 +3800,26 @@
     }
   }
 
+  /* ------------------------------------------------------------------ Phases (a job can run in phases: demo, then landscaping …) */
+  // job_phase_list(): n, name, status (open | closed), started_on, closed_on. No rows = Phase 1 in progress.
+  // The phase in progress is the open one; between phases (all closed) it's the last closed one until the next is started.
+  const phaseList = () => (Array.isArray(S.D.phaseList) ? S.D.phaseList : []).slice().sort((a, b) => a.n - b.n);
+  const openPhase = () => phaseList().find((x) => x.status === "open") || null;
+  const curPhaseN = () => { const o = openPhase(); if (o) return o.n; const l = phaseList(); return l.length ? l[l.length - 1].n : 1; };
+  const phaseRow = (n) => phaseList().find((x) => x.n === n) || null;
+  const phaseClosed = (n) => (phaseRow(n) || {}).status === "closed";
+  const phaseName = (n) => { const r = phaseRow(n), en = L() === "en"; const base = `${en ? "Phase" : "Fase"} ${n}`; return r && r.name && !/^phase \d+$/i.test(r.name) ? `${base}: ${r.name}` : base; };
+  const hasPhases = () => phaseList().length > 0;
+  // Which days belong to phase n: from its start (or the day after the one before closed) to its close (or today).
+  function phaseRange(n) {
+    const r = phaseRow(n), prev = phaseRow(n - 1);
+    const from = (r && r.started_on) || (prev && prev.closed_on ? addDays(prev.closed_on, 1) : null);
+    return { from, to: (r && r.closed_on) || null };
+  }
+  const inPhase = (d, n = curPhaseN()) => { const { from, to } = phaseRange(n); if (!d) return !phaseClosed(n); return (!from || d >= from) && (!to || d <= to); };
+  const costDay = (c) => c.spent_on || (c.created_at || "").slice(0, 10) || null;
+  const jobClosed = () => !!(S.project && (S.project.closed_at || S.project.status === "done"));
+
   /* ------------------------------------------------------------------ Estimate: the proposal as line items */
   // Base lines are what the family signs for; add-ons are offered later ("I'm interested" -> a signed change order).
   // Usage (days worked, loads hauled) is logged by the team, shown to the family and billed with one tap.
@@ -3636,7 +3830,7 @@
     at_cost: ["at cost", "al costo", "", "", "", ""], included: ["included", "incluido", "", "", "", ""] };
   const estReady = () => Array.isArray(S.D.estLines) || Array.isArray(S.D.estScope);
   const estSeesPrices = () => Array.isArray(S.D.estLines);
-  const estLinesAll = () => (estSeesPrices() ? S.D.estLines : (S.D.estScope || [])).filter((l) => !l.archived_at).slice().sort((a, b) => (a.section === b.section ? a.n - b.n : a.section === "base" ? -1 : 1));
+  const estLinesAll = () => (estSeesPrices() ? S.D.estLines : (S.D.estScope || [])).filter((l) => !l.archived_at && (Number(l.phase) || 1) === curPhaseN()).slice().sort((a, b) => (a.section === b.section ? a.n - b.n : a.section === "base" ? -1 : 1));
   const estBase = () => estLinesAll().filter((l) => l.section === "base" && l.status !== "declined");
   const estAddons = () => estLinesAll().filter((l) => l.section === "addon" && l.status !== "declined");
   const estStatus = () => (S.D.estimate && S.D.estimate.status) || "draft";
@@ -3665,7 +3859,7 @@
     if (l.change_id) { const c = (S.D.changes || []).find((x) => x.id === l.change_id); if (c && c.status === "approved") return "approved"; if (c && ["declined", "withdrawn"].includes(c.status)) return "declined"; return "sent"; }
     return l.requested_at ? "requested" : "offered";
   }
-  const unbilled = () => (S.D.estUsage || []).filter((u) => !u.archived_at && !u.billed_schedule_id).map((u) => ({ u, l: (S.D.estLines || []).find((x) => x.id === u.line_id) })).filter((x) => x.l && estCounts(x.l.unit));
+  const unbilled = () => (S.D.estUsage || []).filter((u) => !u.archived_at && !u.billed_schedule_id).map((u) => ({ u, l: (estSeesPrices() ? estLinesAll() : []).find((x) => x.id === u.line_id) })).filter((x) => x.l && estCounts(x.l.unit));
   // ---- Estimate vs actual
   // Your real cost per line: receipts tagged to the line, plus crew-day cost on the line's scheduled work (per-day lines only).
   const lineReceipts = (l) => (S.D.costs || []).filter((c) => !c.archived_at && c.estimate_line_id === l.id);
@@ -3686,7 +3880,7 @@
   const overCents = () => estBase().filter(lineOver).reduce((s2, l) => s2 + Math.round(overQty(l) * Number(l.unit_price_cents || 0)), 0);
   const flatUnbilled = () => estBase().filter((l) => l.unit === "lump" && !(S.D.estUsage || []).some((u) => u.line_id === l.id && !u.archived_at));
   const atCostUnbilled = () => (S.D.costs || []).filter((c) => !c.archived_at && !c.billed_schedule_id && c.estimate_line_id && (estBase().find((l) => l.id === c.estimate_line_id) || {}).unit === "at_cost");
-  const looseReceipts = () => (S.D.costs || []).filter((c) => !c.archived_at && !c.estimate_line_id && !c.agreement_id);
+  const looseReceipts = () => (S.D.costs || []).filter((c) => !c.archived_at && !c.estimate_line_id && !c.agreement_id && !isExp(c) && c.category !== "subs" && inPhase(costDay(c)));
   const usageTime = (u) => { const d = u.logged_at ? new Date(u.logged_at) : null; return `${fDate(u.day)}${d ? " · " + d.toLocaleTimeString(locale(), { hour: "numeric", minute: "2-digit" }) : ""}`; };
   const openNotices = () => (S.D.estNotices || []).filter((n) => !n.archived_at && !n.acknowledged_at && !asNeeded(estLinesAll().find((l) => l.id === n.line_id) || { unit: "lump" }));
   // Guess the estimate line from the store name: dump/landfill -> the per-load line, restroom rental -> the restroom line, stores -> at cost.
@@ -3808,7 +4002,7 @@
         const u = val(m, "elU"), row = { title, details: val(m, "elD") || null, unit: u, unit_price_cents: estFree(u) ? 0 : toCents(val(m, "elP") || "0"), est_qty: estFree(u) || u === "lump" ? 1 : Math.max(0, Number(val(m, "elQ") || 0)), section: sec, updated_at: new Date().toISOString() };
         await ensureEstimate();
         let id = l.id;
-        if (isNew) { row.project_id = S.project.id; row.n = estLinesAll().filter((x) => x.section === sec).reduce((mx, x) => Math.max(mx, x.n), 0) + 1; const r = await sb.from("estimate_lines").insert(row).select().single(); if (r.error) throw r.error; id = r.data.id; }
+        if (isNew) { row.project_id = S.project.id; if (curPhaseN() > 1) row.phase = curPhaseN(); row.n = estLinesAll().filter((x) => x.section === sec).reduce((mx, x) => Math.max(mx, x.n), 0) + 1; const r = await sb.from("estimate_lines").insert(row).select().single(); if (r.error) throw r.error; id = r.data.id; }
         else { const r = await sb.from("estimate_lines").update(row).eq("id", id); if (r.error) throw r.error; }
         const cost = val(m, "elC");
         if (cost !== "" && seesProfit()) { const r = await sb.from("estimate_line_costs").upsert({ line_id: id, project_id: S.project.id, unit_cost_cents: toCents(cost), updated_at: new Date().toISOString() }); if (r.error) throw r.error; }
@@ -3852,7 +4046,7 @@
         let nB = estLinesAll().filter((x) => x.section === "base").reduce((mx, x) => Math.max(mx, x.n), 0), nA = estLinesAll().filter((x) => x.section === "addon").reduce((mx, x) => Math.max(mx, x.n), 0);
         const locked = estStatus() === "accepted";
         const rows = keep.map((l) => { const sec = locked ? "addon" : l.section; return { project_id: S.project.id, section: sec, n: sec === "base" ? ++nB : ++nA, title: l.title, details: l.details || null, unit: l.unit, unit_price_cents: Math.round((l.unit_price || 0) * 100), est_qty: l.est_qty || 1 }; });
-        if (rows.length) { const ins = await sb.from("estimate_lines").insert(rows); if (ins.error) throw ins.error; }
+        if (rows.length) { if (curPhaseN() > 1) rows.forEach((x) => (x.phase = curPhaseN())); const ins = await sb.from("estimate_lines").insert(rows); if (ins.error) throw ins.error; }
         if ((r.not_included || []).length && !((S.D.estimate || {}).notes || "").trim()) await sb.from("estimates").update({ notes: (en ? "Not included:\n" : "No incluye:\n") + r.not_included.map((x) => "• " + x).join("\n") }).eq("project_id", S.project.id);
         await loadAll();
       });
@@ -4161,12 +4355,25 @@
   // Receipts not on an estimate line: pick their line (or "overhead").
   function modalEstLinkCosts() {
     const en = L() === "en", list = looseReceipts(), base = estBase();
-    openModal(en ? "Receipts not on a line" : "Recibos sin línea", `<span class="small">${en ? "Pick the estimate line each receipt is for. It shows up in that line's real cost." : "Escoge la línea de cada recibo."}</span>
-      <div class="list">${list.map((c) => { const sg = suggestLine(c.vendor); return `<div class="item" style="cursor:default;flex-wrap:wrap"><div class="grow"><span class="ttl">${esc(c.vendor || "—")} · ${fMoney(costAmt(c))}</span><span class="small">${c.spent_on ? fDate(c.spent_on) : ""}</span></div>
-        <select class="in lk2" data-id="${c.id}" style="flex-basis:100%"><option value="">${en ? "Not on the estimate (overhead)" : "No está en el presupuesto"}</option>${base.map((l) => `<option value="${l.id}" ${sg && sg.id === l.id ? "selected" : ""}>${esc(l.title)}${sg && sg.id === l.id ? (en ? " (suggested)" : " (sugerido)") : ""}</option>`).join("")}</select></div>`; }).join("")}</div>
-      <button class="btn primary" id="save">${t("save")}</button>`, (m) => (m.querySelector("#save").onclick = (e) => saving(e.target, async () => {
-      for (const el of m.querySelectorAll(".lk2")) if (el.value) { const r = await sb.from("costs").update({ estimate_line_id: el.value }).eq("id", el.dataset.id); if (r.error) throw r.error; }
-    })));
+    openModal(en ? "Sort receipts" : "Ordenar recibos", `<span class="small">${en ? "Pick the estimate line each receipt is for, or mark it a job expense (gas, food, tools …). Job expenses count against profit and are never billed to the family." : "Escoge la línea de cada recibo, o márcalo como gasto de la obra."}</span>
+      <div class="list">${list.map((c) => { const sg = suggestLine(c.vendor), ex = !sg ? expSuggest(c.vendor) : ""; return `<div class="item" style="cursor:default;flex-wrap:wrap"><div class="grow"><span class="ttl">${esc(c.vendor || "—")} · ${fMoney(costAmt(c))}</span><span class="small">${c.spent_on ? fDate(c.spent_on) : ""}</span></div>
+        <select class="in lk2" data-id="${c.id}" style="flex-basis:100%"><option value="">${en ? "Leave as is" : "Dejar así"}</option>${base.length ? `<optgroup label="${en ? "Estimate line" : "Línea del presupuesto"}">${base.map((l) => `<option value="${l.id}" ${sg && sg.id === l.id ? "selected" : ""}>${esc(l.title)}${sg && sg.id === l.id ? (en ? " (suggested)" : " (sugerido)") : ""}</option>`).join("")}</optgroup>` : ""}<optgroup label="${en ? "Job expense" : "Gasto de la obra"}">${expOptions(ex)}</optgroup></select>
+        <label class="f lk2p" data-id="${c.id}" hidden style="flex-basis:100%">${en ? "Percent to this job" : "Porcentaje a esta obra"}<input class="in" inputmode="numeric" value="100"></label></div>`; }).join("")}</div>
+      <button class="btn primary" id="save">${t("save")}</button>`, (m) => {
+      const pctBox = (id) => m.querySelector(`.lk2p[data-id="${id}"]`);
+      m.querySelectorAll(".lk2").forEach((el) => { const upd = () => { pctBox(el.dataset.id).hidden = el.value !== "exp_tools"; }; el.onchange = upd; upd(); });
+      m.querySelector("#save").onclick = (e) => saving(e.target, async () => {
+        for (const el of m.querySelectorAll(".lk2")) {
+          if (!el.value) continue;
+          let row;
+          if (EXP[el.value]) { const pct = el.value === "exp_tools" ? Number(pctBox(el.dataset.id).querySelector("input").value) : 100;
+            if (!(pct >= 0 && pct <= 100)) throw new Error(en ? "The percent goes from 0 to 100." : "El porcentaje va de 0 a 100.");
+            row = { category: el.value, ...(pct !== 100 ? { job_pct: pct } : {}) }; }
+          else row = { estimate_line_id: el.value };
+          const r = await sb.from("costs").update(row).eq("id", el.dataset.id); if (r.error) throw r.error;
+        }
+      });
+    });
   }
   // The family's "OK, got it" on a heads-up.
   async function estAck(id) {
@@ -4427,7 +4634,7 @@
     const lead = j.lead_name ? (en ? "Lead: " : "Encargado: ") + j.lead_name : "";
     const line = pilot ? `${esc(j.lead_name ? String(j.lead_name).split(" ")[0] : "")}${en ? "'s own job · Excluded from totals" : ": obra propia · Fuera de los totales"}` : [j.address, lead].filter(Boolean).map(esc).join(" · ");
     return `<button class="jobcard${pilot ? " pilot" : ""}" data-job="${j.project_id}" aria-label="${esc(j.name)}${pilot ? " (pilot)" : ""}">
-      <span class="jrow">${logoTile(j)}<span class="jt"><span class="ttl">${esc(j.name)}</span><span class="small">${line || "&nbsp;"}</span></span>${pilot ? `<span class="chip c-mute pilottag">PILOT</span>` : healthChip(sm.health)}</span>
+      <span class="jrow">${logoTile(j)}<span class="jt"><span class="ttl">${esc(j.name)}</span><span class="small">${line || "&nbsp;"}</span></span>${pilot ? `<span class="chip c-mute pilottag">PILOT</span>` : j.status === "done" ? `<span class="chip c-ok">✓ ${en ? "Closed" : "Cerrada"}</span>` : healthChip(sm.health)}</span>
       ${opts && opts.ring ? "" : `<span class="jbar">${bar(sm.pct, en ? "Schedule completion" : "Avance")}<span class="small">${sm.pct == null ? (en ? "No work scheduled yet" : "Sin trabajo agendado") : `${sm.pct}% ${en ? "done" : "hecho"}`}${pilot && sm.health ? " · " + (L() === "en" ? HEALTH[sm.health][1] : HEALTH[sm.health][2]) : ""}</span></span>`}
     </button>`;
   }
