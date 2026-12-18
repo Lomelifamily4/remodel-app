@@ -35,3 +35,6 @@
 1. Pull, change, run the local test (`test/run.sh`).
 2. If SQL changed: append it to `supabase/schema.sql` (re-runnable) or add a dated file in `supabase/changes/`; tell Marc to back up first.
 3. Commit and push. Cloudflare deploys automatically. Roll back in Cloudflare → the remodel-app Worker → Deployments if needed; data is untouched by a rollback.
+
+- 2026-12-17 `2026-12-17-rename-phase.sql`: adds function `rename_phase(project, n, name)` (open phase only, full money only). Additive; no table changes. Change orders need no SQL (they are contract agreements with `body.change_order`).
+

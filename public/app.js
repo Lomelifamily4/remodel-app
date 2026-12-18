@@ -2447,6 +2447,84 @@
       ${row(en ? "Profit" : "Ganancia", sm(r.profit), true)}
       ${(r.items || []).length ? `<details><summary class="small">${en ? "By estimate line" : "Por línea"}</summary>${r.items.map((it) => `<div class="kvrow small"><span>${esc(it.title)}${estCounts(it.unit) ? " · " + esc(qtyTxt(it.used, it.unit)) : ""}</span><span class="num">${fMoney(it.earned)} · ${en ? "cost" : "costo"} ${fMoney(it.cost)}</span></div>`).join("")}</details>` : ""}`;
   }
+  /* --------------------------- Phase hub (2026-12-17): the open phase's steps in order on Phases and close-out:
+     1 prices (copy the last phase's in one tap), 2 the family signs (a 1-page change order to the signed contract, or a full contract),
+     3 log the work, 4 final bill and close (below). */
+  const prevPhaseLines = (n) => (S.D.estLines || []).filter((l) => !l.archived_at && (Number(l.phase) || 1) === n - 1 && l.section === "base" && l.status !== "declined").sort((a, b) => a.n - b.n);
+  const isCO = (a) => !!(a && (a.body || {}).change_order);
+  const phaseAgreement = (n) => (S.D.agreements || []).filter((a) => a.kind === "contract" && (a.body || {}).estimate && Number((a.body || {}).phase) === n && !["void", "declined"].includes(a.status)).sort((x, y) => y.number - x.number)[0] || null;
+  const baseContract = () => (S.D.agreements || []).filter((a) => a.kind === "contract" && a.status === "complete" && !a.cancelled_at && !isCO(a)).sort((x, y) => x.number - y.number)[0] || null;
+  function phaseHub(n) {
+    const en = L() === "en", lines = estBase(), prev = prevPhaseLines(n), ag = phaseAgreement(n), signed = estStatus() === "accepted" || (ag && ag.status === "complete");
+    const st = (state) => ({ done: `<span class="chip c-ok">✓ ${en ? "Done" : "Listo"}</span>`, now: `<span class="chip c-warn">${en ? "Next" : "Sigue"}</span>`, later: `<span class="chip">${en ? "Later" : "Después"}</span>`, wait: `<span class="chip">${en ? "Waiting" : "Esperando"}</span>` }[state]);
+    const card = (k, title, state, inner) => `<div class="card" style="gap:8px;${state === "now" ? "border:2px solid var(--primary)" : ""}"><div class="rowh"><b style="font-size:16px">${k}. ${title}</b>${st(state)}</div>${inner}</div>`;
+    const kv = (a, b) => `<div class="rowh small"><span>${a}</span><b style="color:var(--ink);text-align:right">${b}</b></div>`;
+    const p1 = card(1, en ? "Prices for this phase" : "Precios de esta fase", lines.length ? "done" : "now", lines.length
+      ? lines.map((l) => kv(esc(l.title), esc(priceTxt(l)))).join("") + `<button class="btn small ghost" data-go="estimate">${en ? "Edit prices" : "Editar precios"}</button>`
+      : `${prev.length ? `<button class="btn primary" data-act="phase-copy">${en ? `Copy Phase ${n - 1}'s prices` : `Copiar precios de la Fase ${n - 1}`}</button><span class="small">${prev.map((l) => `${esc(l.title)} ${esc(priceTxt(l))}`).join(" · ")}. ${en ? "Change or remove any after." : "Puedes cambiarlos después."}</span>` : ""}
+         <button class="btn ${prev.length ? "small ghost" : "primary"}" data-act="est-line" data-id="">+ ${en ? "Add a line" : "Agregar línea"}</button>`);
+    const p2 = card(2, en ? `${esc(famName())} signs` : `${esc(famName())} firma`, signed ? "done" : !lines.length ? "later" : ag && ag.status !== "draft" ? "wait" : "now",
+      signed ? `<span class="small">${ag ? `${isCO(ag) ? (en ? "Change order" : "Orden de cambio") : (en ? "Contract" : "Contrato")} A-${ag.number} ${en ? "signed" : "firmado"}.` : (en ? "Signed." : "Firmado.")}</span>${ag ? `<button class="btn small ghost" data-act="agreement" data-id="${ag.id}">${en ? "Open" : "Abrir"}</button>` : ""}`
+      : !lines.length ? `<span class="small">${en ? "After the prices: a 1-page change order to the contract they signed, or a new full contract." : "Después de los precios."}</span>`
+      : ag && ag.status !== "draft" ? `<span class="small">${en ? `Sent ${fAgo(ag.sent_at || ag.created_at)}. Waiting for ${esc(famName())} to sign.` : "Enviado. Esperando la firma."}</span><button class="btn small ghost" data-act="agreement" data-id="${ag.id}">${en ? "Open" : "Abrir"}</button>`
+      : `<button class="btn primary" data-act="phase-co">${en ? "Send as a change order" : "Mandar como orden de cambio"}</button><span class="small">${en ? `One page, added to ${baseContract() ? `contract A-${baseContract().number}` : "the contract"} ${esc(famName())} already signed: same terms, these prices. They sign on their phone.` : "Una página, agregada al contrato firmado."}</span>
+         <button class="btn small ghost" data-act="ct-make">${en ? "Use a new full contract instead" : "Usar un contrato nuevo"}</button><span class="small">${en ? "For bigger or different work with new terms." : "Para trabajo más grande o distinto."}</span>`);
+    const used = lines.filter((l) => estCounts(l.unit) && lineUsed(l) > 0);
+    const p3 = card(3, en ? "Log the work" : "Registrar el trabajo", !lines.length ? "later" : used.length ? "done" : "now",
+      !lines.length ? `<span class="small">${en ? "Days and loads, with photos. The family gets an update each time." : "Días y viajes, con fotos."}</span>`
+      : `${used.length ? used.map((l) => kv(esc(l.title), `${qtyTxt(lineUsed(l), l.unit)} · ${fMoney(lineEarned(l))}`)).join("") : kv(en ? "So far" : "Hasta ahora", en ? "nothing logged" : "nada registrado")}<button class="btn ${used.length ? "small ghost" : "primary"}" data-act="est-log">${en ? "Log today" : "Registrar hoy"}</button>`);
+    const p4 = card(4, en ? "Final bill and close" : "Factura final y cierre", "later", `<span class="small">${en ? "When this phase is done: the checklist and buttons below." : "Al terminar: abajo."}</span>`);
+    return `<section class="card" style="gap:10px"><div class="rowh"><h2>${en ? "This phase" : "Esta fase"}</h2><button class="btn small ghost" data-act="phase-rename">${en ? "Rename" : "Renombrar"}</button></div>${p1}${p2}${p3}${p4}</section>`;
+  }
+  async function phaseCopy() {
+    const en = L() === "en", n = curPhaseN(), prev = prevPhaseLines(n);
+    if (!prev.length || estBase().length) return;
+    await ensureEstimate();
+    const rows = prev.map((l, i) => ({ project_id: S.project.id, phase: n, n: i + 1, section: "base", title: l.title, details: l.details || null, unit: l.unit, unit_price_cents: Number(l.unit_price_cents || 0), est_qty: Number(l.est_qty == null ? 1 : l.est_qty), updated_at: new Date().toISOString() }));
+    const r = await sb.from("estimate_lines").insert(rows); if (r.error) { console.warn(r.error); toast(t("not_saved")); return; }
+    toast("✓ " + (en ? `Copied ${rows.length} prices` : `${rows.length} precios copiados`)); await loadAll();
+  }
+  function modalPhaseRename() {
+    const en = L() === "en", n = curPhaseN(), cur = (phaseRow(n) || {}).name || "";
+    openModal(en ? `Rename Phase ${n}` : `Renombrar Fase ${n}`, `<label class="f">${en ? "What is this phase?" : "¿Qué es esta fase?"}<input class="in" id="prN" value="${esc(/^phase \d+$/i.test(cur) ? "" : cur)}" placeholder="${en ? "Front yard demo" : "Demolición del frente"}"></label>
+      <button class="btn primary" id="prS">${t("save")}</button>`, (m) => {
+      m.querySelector("#prS").onclick = (e) => saving(e.target, async () => {
+        const x = await sb.rpc("rename_phase", { p_project: S.project.id, p_n: n, p_name: val(m, "prN") });
+        if (x.error) throw x.error.code === "PGRST202" ? new Error(en ? "Renaming needs a quick database update (2026-12-17-rename-phase.sql)." : "Falta una actualización.") : x.error;
+        if (x.data !== "ok") throw new Error(en ? "Give the phase a name." : "Ponle nombre.");
+      });
+    });
+  }
+  // A 1-page change order: this phase's prices added to the contract the family already signed. Signed like a contract, so it
+  // sets the phase's estimate as accepted and adds to the contract total.
+  function modalPhaseCO() {
+    const en = L() === "en", n = curPhaseN(), T = estTotals(), base = estBase(), co = coDetails(), bc = baseContract(), nm = phaseName(n);
+    if (!base.length) return;
+    const owners = (S.D.members || []).filter((m) => m.role === "decision" && m.status !== "removed" && m.sees_money !== false);
+    const needed = base.filter(asNeeded);
+    const estTxt = `${fMoney(T.total)}${needed.map((l) => ` + ${l.title.toLowerCase()} ${en ? "as needed" : "según se necesite"}`).join("")}${T.atCost ? (en ? " + materials" : " + materiales") : ""}`;
+    openModal(en ? `Change order · Phase ${n}` : `Orden de cambio · Fase ${n}`, `<span class="small">${en ? `Adds this work to ${esc(famName())}'s signed ${bc ? `contract A-${bc.number}` : "contract"}. Same terms; only the work and prices below are new.` : "Se agrega al contrato firmado. Mismos términos."}</span>
+      <div class="card" style="gap:4px">${base.map((l) => `<div class="rowh small"><span>${esc(l.title)}</span><b style="color:var(--ink);text-align:right">${esc(priceTxt(l))}${!estFree(l.unit) && !asNeeded(l) && l.unit !== "lump" ? ", " + (en ? "about " : "aprox. ") + qtyTxt(l.est_qty, l.unit) : ""}</b></div>`).join("")}<div class="rowh"><span>${en ? "Estimated" : "Estimado"}</span><b>${esc(estTxt)}</b></div></div>
+      <label class="f">${en ? "What's the work (one line)" : "Qué trabajo es (una línea)"}<input class="in" id="coW" value="${esc(((phaseRow(n) || {}).name && !/^phase \d+$/i.test(phaseRow(n).name) ? phaseRow(n).name : ""))}" placeholder="${en ? "Demolish and haul off the front yard hardscape" : "Demoler el frente"}"></label>
+      <button class="btn ghost" id="coP">${ic("file", 18, 2)} ${en ? "Preview the change order" : "Vista previa"}</button>
+      <button class="btn primary" id="coN">${en ? "Next: sign" : "Siguiente: firmar"}</button>`, (m) => {
+      const row = () => {
+        const work = val(m, "coW"); if (work.length < 4) throw new Error(en ? "Say what the work is." : "Escribe el trabajo.");
+        const lines = base.map((l) => ({ title: l.title, details: l.details || "", unit: l.unit, price_cents: Number(l.unit_price_cents || 0), est_qty: Number(l.est_qty == null ? 1 : l.est_qty), section: "base" }));
+        const num = ((S.D.agreements || []).reduce((mx, a) => Math.max(mx, a.number), 0) || 0) + 1;
+        return { project_id: S.project.id, number: num, status: "draft", level: 2, kind: "contract", audience: "money", rules: "california", title: `Change order: ${work}`.slice(0, 120),
+          summary: `Change order to ${bc ? "contract A-" + bc.number : "your contract"} for ${nm}: ${work}. Estimated ${estTxt}. Same terms.`, amount_cents: T.total, days_impact: 0,
+          owner_signers: Math.max(1, Math.min(owners.length, Math.abs(T.total) >= SIGN_LIMIT ? 2 : 1)),
+          body: { estimate: true, phase: n, change_order: { of_number: bc ? bc.number : null, of_signed: bc ? bc.signed_on || (bc.completed_at || "").slice(0, 10) : null, phase_name: nm },
+            contract: { title: work, company: { legal_name: co.legal_name, address: co.address, phone: co.phone, email: co.email, license: co.license }, owner_names: owners.map((x) => x.name || x.email).join(" and "), owner_email: owners[0] ? owners[0].email : "", project_address: S.project.address || "", proposal_date: today(), lines, est_total_cents: T.total, cancel_days: 3 },
+            includes: base.map((l) => `${l.title}: ${priceTxt(l)}`), new_total_cents: T.total } };
+      };
+      let draft = null;
+      const save = async () => { const rw = row(); if (draft) { const u = await sb.from("agreements").update(rw).eq("id", draft.id).select().single(); if (u.error) throw u.error; draft = u.data; } else { const r = await sb.from("agreements").insert(rw).select().single(); if (r.error) throw r.error; draft = r.data; } return draft; };
+      m.querySelector("#coP").onclick = async (e) => { const b = e.currentTarget; b.disabled = true; try { const a = await save(); await loadAll(); openAgreementPdf(a); } catch (er) { toast(er.message || t("not_saved")); } b.disabled = false; };
+      m.querySelector("#coN").onclick = async (e) => { const b = e.currentTarget; b.disabled = true; try { const a = await save(); closeModal(true); await sendContract(a); } catch (er) { b.disabled = false; toast(er.message || t("not_saved")); } };
+    });
+  }
   function pageCloseout() {
     const en = L() === "en";
     if (!seesProfit()) return `<section class="card"><b>${en ? "Only owners see this." : "Solo los dueños ven esto."}</b></section>`;
@@ -2468,7 +2546,7 @@
         step(!!fb && fb.status === "complete", en ? "Final bill confirmed by the family" : "Factura final confirmada", fb ? (fb.status === "complete" ? "" : (en ? `Sent ${fAgo(fb.sent_at || fb.created_at)} · waiting for ${famName()}` : "Enviada · esperando")) : (en ? "Not sent yet" : "No enviada"), fb ? `<button class="btn small" data-act="agreement" data-id="${fb.id}">${en ? "Open" : "Abrir"}</button>` : `<button class="btn small primary" data-act="final-bill">${en ? "Send" : "Enviar"}</button>`),
         step(!r.owed && !r.unbilled, en ? "Paid in full" : "Pagado completo", r.owed ? `${fMoney(r.owed)} ${en ? "still owed" : "por cobrar"}` : r.unbilled ? (en ? "Bill the work first" : "Cobra primero") : ""),
       ];
-      body = `<section class="card"><h2>${en ? "Before you close it" : "Antes de cerrar"}</h2><div class="list">${checks.join("")}</div></section>
+      body = `${phaseHub(n)}<section class="card"><h2>${en ? "Before you close it" : "Antes de cerrar"}</h2><div class="list">${checks.join("")}</div></section>
         <section class="card" style="gap:6px"><h2>${en ? "How it did" : "Cómo quedó"}</h2>${reportHtml(r, en)}<span class="small">🔒 ${en ? "Only you see this. Saved for good when you close the phase." : "Solo tú lo ves. Se guarda al cerrar."}</span></section>
         <section class="card" style="gap:8px">${fb ? "" : `<button class="btn ghost" data-act="final-bill">${en ? "Send the final bill to" : "Mandar la factura final a"} ${esc(famName())}</button>`}
           <button class="btn primary" data-act="phase-close">${en ? "Close out" : "Cerrar"} ${esc(nm)}</button>
@@ -3759,6 +3837,9 @@
       case "hrs-csv": payrollCsv(el.dataset.from, el.dataset.to); break;
       case "hrs-range": modalPayrollRange(); break;
       case "final-bill": modalFinalBill(Number(el.dataset.n) || undefined); break;
+      case "phase-copy": await phaseCopy(); break;
+      case "phase-co": modalPhaseCO(); break;
+      case "phase-rename": modalPhaseRename(); break;
       case "phase-close": modalPhaseClose(); break;
       case "phase-start": modalPhaseStart(); break;
       case "job-close": jobCloseOrReopen(false); break;
@@ -4194,7 +4275,7 @@
   const DETAIL_KEYS = [["legal_name", "Legal name", "Nombre legal"], ["address", "Business address", "Dirección"], ["phone", "Phone", "Teléfono"], ["email", "Email for cancellations", "Correo para cancelaciones"], ["license", "CSLB license #", "Licencia CSLB #"], ["cgl_carrier", "Liability insurer", "Aseguradora"], ["cgl_phone", "Insurer phone", "Teléfono de la aseguradora"], ["signer_title", "Your title when you sign", "Tu puesto al firmar"], ["zelle", "Zelle (email or phone for payments)", "Zelle (correo o teléfono para pagos)"], ["venmo", "Venmo handle (optional, like @MasonPacific)", "Usuario de Venmo (opcional)"]];
   const missingDetails = (c) => DETAIL_KEYS.filter(([k]) => !["signer_title", "cgl_phone", "zelle", "venmo"].includes(k) && !String(c[k] || "").trim()).map(([, en, es]) => (L() === "en" ? en : es));
   // The contract agreement for this job's estimate (newest that isn't void), its cancellation, and its window.
-  const jobContract = () => (S.D.agreements || []).filter((a) => a.kind === "contract" && (a.body || {}).contract && a.status !== "void").sort((x, y) => y.number - x.number)[0] || null;
+  const jobContract = () => (S.D.agreements || []).filter((a) => a.kind === "contract" && (a.body || {}).contract && !(a.body || {}).change_order && a.status !== "void").sort((x, y) => y.number - x.number)[0] || null;
   const contractCancel = (a) => a && (S.D.cancellations || []).find((x) => x.agreement_id === a.id);
   const signedContract = () => { const a = jobContract(); return a && a.status === "complete" && a.cancel_by ? a : null; };
 

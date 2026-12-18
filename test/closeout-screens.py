@@ -213,6 +213,36 @@ with sync_playwright() as p:
     if not fb2 or not sa: errors.append("final bill not sent in the same step")
     elif "qty_txt" not in fb2[-1]["body"]["final_bill"]["items"][0]: errors.append("final bill items lack done/price columns")
     ctx.close()
+    # Phase hub: Phase 2 just started with no prices. Copy Phase 1's, send a 1-page change order, rename the phase.
+    ctx, pg = ctx_for("owner", "owner", "marc@masonpacificconstruction.com", extra="window.__PHASE1_CLOSED=true;window.__PHASE2_OPEN=true;")
+    into_smith(pg); pg.goto(f"http://127.0.0.1:{PORT}/#closeout"); pg.wait_for_timeout(1200); t = pg.inner_text("main")
+    for want in ["This phase", "1. Prices for this phase", "Copy Phase 1's prices", "2. Kim signs", "3. Log the work", "4. Final bill and close", "Rename"]:
+        if want not in t: errors.append(f"phase hub missing {want!r}")
+    shot(pg, "12-hub-empty")
+    if pg.locator("main [data-act=phase-co]").count(): errors.append("change order offered before any prices")
+    pg.click("main [data-act=phase-copy]"); pg.wait_for_timeout(1200)
+    cp = [y for x in ins(pg, "estimate_lines") for y in (x if isinstance(x, list) else [x])]
+    if not cp or any(r.get("phase") != 2 for r in cp) or not any(r["title"] == "Debris haul-off" for r in cp): errors.append(f"prices not copied into Phase 2: {cp}")
+    t = pg.inner_text("main")
+    if "Send as a change order" not in t or "contract A-3" not in t: errors.append("change order step not ready after copying: " + t[t.find("2. "):t.find("2. ")+200])
+    shot(pg, "13-hub-priced")
+    pg.click("main [data-act=phase-co]"); pg.wait_for_timeout(300); mt = pg.inner_text("#modal")
+    if "Adds this work to Kim" not in mt or "contract A-3" not in mt: errors.append("change order sheet text: " + mt[:200])
+    pg.fill("#modal #coW", "Demolish and haul off the front yard hardscape"); shot(pg, "14-change-order", False)
+    pg.click("#modal #coN"); pg.wait_for_timeout(1500)
+    ag = [a for a in ins(pg, "agreements") if (a.get("body") or {}).get("change_order")]
+    if not ag: errors.append("change order not saved")
+    else:
+        b2 = ag[-1]["body"]
+        if not (ag[-1]["kind"] == "contract" and b2.get("estimate") and b2.get("phase") == 2 and b2["change_order"]["of_number"] == 3 and len(b2["contract"]["lines"]) >= 1): errors.append(f"change order shape wrong: {b2}")
+    if "Sign and send" not in (pg.inner_text("#modal") if pg.locator("#modal").count() else ""): errors.append("change order didn't go on to signing")
+    pg.click("#modal [data-x]"); pg.wait_for_timeout(200)
+    if pg.locator("#modal .discard").count(): pg.click("#modal [data-d=y]")
+    pg.click("main [data-act=phase-rename]"); pg.wait_for_timeout(300); pg.fill("#modal #prN", "Front yard demo"); pg.click("#modal #prS"); pg.wait_for_timeout(900)
+    rn = calls(pg, "rename_phase")
+    if not rn or rn[-1][2]["p_name"] != "Front yard demo": errors.append("rename not called")
+    if "Phase 2: Front yard demo" not in pg.inner_text("main"): errors.append("new name not shown")
+    ctx.close()
     # The family pays: one card for everything due, Zelle with Copy, Venmo with the amount filled in, one "I sent it".
     ctx, pg = ctx_for("family", "decision", "kim@x.com", extra="window.__PAYDUE=true;window.__PAYDUE_VENMO=true;")
     into_smith(pg); pg.goto(f"http://127.0.0.1:{PORT}/#files"); pg.wait_for_timeout(1000); t = pg.inner_text("main")

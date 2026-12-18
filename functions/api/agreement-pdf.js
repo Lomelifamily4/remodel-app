@@ -5,6 +5,7 @@ import { json, bearer, db, asUser, isUuid, configured, sendEmail, emailHtml, rpc
 import { PDFDocument, StandardFonts, rgb } from "../../lib/vendor/pdf-lib.esm.min.js";
 import { buildContractPdf } from "../../lib/contract-pdf.js";
 import { buildFinalBillPdf } from "../../lib/final-bill-pdf.js";
+import { buildChangeOrderPdf } from "../../lib/change-order-pdf.js";
 
 const INK = rgb(0.098, 0.169, 0.22), MUTED = rgb(0.30, 0.37, 0.42), LINE = rgb(0.87, 0.84, 0.78);
 // Standard PDF fonts only know Western characters: swap the few we use and drop anything else.
@@ -142,6 +143,7 @@ async function contractPdf(env, a, sigs) {
     try { const att = (await db(env, "GET", `attachments?id=eq.${ph.attachment_id}&project_id=eq.${a.project_id}&select=storage_key,mime`))[0]; const obj = att && (await env.FILES.get(att.storage_key));
       if (obj && /jpe?g|png/.test(att.mime || "")) photos.push({ bytes: new Uint8Array(await obj.arrayBuffer()), mime: att.mime, caption: ph.caption, concept: ph.concept }); } catch (e) {}
   }
+  if ((a.body || {}).change_order) return buildChangeOrderPdf(a, withImg, { logoPng });
   return buildContractPdf(a, withImg, { logoPng, consents: consents.filter((c) => signers.has(c.email)), cancellation, photos });
 }
 
@@ -177,7 +179,7 @@ export async function onRequestPost({ request, env }) {
   const owners = members.filter((m) => m.role === "decision").map((m) => m.name || m.email);
   const isFinal = !!((a.body || {}).final_bill) && !project.is_pilot;
   const pdf = isContract ? await contractPdf(env, a, sigs) : isFinal ? await finalBillPdf(env, a, sigs, project, members) : await buildPdf(env, a, sigs, project, owners);
-  const fname = (a.body || {}).final_bill ? `Final-bill-A-${a.number}.pdf` : isContract ? `Contract-A-${a.number}${a.cancelled_at ? "-cancelled" : ""}.pdf` : `Agreement-A-${a.number}.pdf`;
+  const fname = (a.body || {}).final_bill ? `Final-bill-A-${a.number}.pdf` : (a.body || {}).change_order ? `Change-order-A-${a.number}.pdf` : isContract ? `Contract-A-${a.number}${a.cancelled_at ? "-cancelled" : ""}.pdf` : `Agreement-A-${a.number}.pdf`;
   if (body.email === "final_bill") {
     // Right after the team sends a final bill: the family's email with the bill attached and how to pay (Zelle for now).
     const fb = (a.body || {}).final_bill;
@@ -226,9 +228,9 @@ export async function onRequestPost({ request, env }) {
     let sent = 0;
     for (const m of to) {
       const msg = isContract
-        ? [`Your contract (${a.body.contract.title || a.title}) is signed by everyone. Your signed copy is attached and saved in the app's Binder.`]
+        ? [`Your ${a.body.change_order ? "change order" : "contract"} (${a.body.contract.title || a.title}) is signed by everyone. Your signed copy is attached and saved in the app's Binder.`]
         : [`Agreement A-${a.number} (${a.title}) is complete.`, "The PDF is attached and saved in the app under Agreements."];
-      const r = await sendEmail(env, { to: m.email, subject: isContract ? `Signed contract: ${a.body.contract.title || a.title}` : `Agreement A-${a.number}: ${a.title}`, text: msg.join(" "), html: emailHtml(msg), attachments: att });
+      const r = await sendEmail(env, { to: m.email, subject: isContract ? `Signed ${a.body.change_order ? "change order" : "contract"}: ${a.body.contract.title || a.title}` : `Agreement A-${a.number}: ${a.title}`, text: msg.join(" "), html: emailHtml(msg), attachments: att });
       if (r.ok) sent++;
     }
     return json({ ok: true, emailed: sent });
