@@ -37,4 +37,4 @@
 3. Commit and push. Cloudflare deploys automatically. Roll back in Cloudflare → the remodel-app Worker → Deployments if needed; data is untouched by a rollback.
 
 - 2026-12-17 `2026-12-17-rename-phase.sql`: adds function `rename_phase(project, n, name)` (open phase only, full money only). Additive; no table changes. Change orders need no SQL (they are contract agreements with `body.change_order`).
-
+- 2026-12-17 `2026-12-17-phase-estimate.sql`: replaces `estimate_locked` and `accept_estimate`, adds `current_phase`, `agreement_phase`, `estimate_open_phase`. Functions only; no table or data changes.

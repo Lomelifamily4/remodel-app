@@ -243,6 +243,16 @@ with sync_playwright() as p:
     if not rn or rn[-1][2]["p_name"] != "Front yard demo": errors.append("rename not called")
     if "Phase 2: Front yard demo" not in pg.inner_text("main"): errors.append("new name not shown")
     ctx.close()
+    # Marc's case: the estimate still says signed from Phase 1. Phase 2 must open as a draft and take new lines.
+    ctx, pg = ctx_for("owner", "owner", "marc@masonpacificconstruction.com", extra="window.__PHASE1_CLOSED=true;window.__PHASE2_OPEN=true;window.__P2_STALE=true;")
+    into_smith(pg); pg.goto(f"http://127.0.0.1:{PORT}/#closeout"); pg.wait_for_timeout(1500)
+    if not calls(pg, "estimate_open_phase"): errors.append("stale Phase 1 estimate not reopened")
+    pg.goto(f"http://127.0.0.1:{PORT}/#estimate"); pg.wait_for_timeout(1200)
+    if "signed" in pg.inner_text("main").lower()[:400]: errors.append("Phase 2 estimate still shows signed: " + pg.inner_text("main")[:300])
+    pg.click("main [data-act=est-line]"); pg.wait_for_timeout(300)
+    pg.fill("#modal input[name=title], #modal #elT", "Front yard demolition") if pg.locator("#modal #elT").count() else None
+    shot(pg, "15-p2-new-line", False)
+    ctx.close()
     # The family pays: one card for everything due, Zelle with Copy, Venmo with the amount filled in, one "I sent it".
     ctx, pg = ctx_for("family", "decision", "kim@x.com", extra="window.__PAYDUE=true;window.__PAYDUE_VENMO=true;")
     into_smith(pg); pg.goto(f"http://127.0.0.1:{PORT}/#files"); pg.wait_for_timeout(1000); t = pg.inner_text("main")

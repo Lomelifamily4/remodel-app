@@ -2529,6 +2529,7 @@
     const en = L() === "en";
     if (!seesProfit()) return `<section class="card"><b>${en ? "Only owners see this." : "Solo los dueños ven esto."}</b></section>`;
     if (!Array.isArray(S.D.phaseList)) return `<section class="card"><b>${en ? "Phases need a quick database update first." : "Las fases necesitan una actualización."}</b><span class="small">${en ? "Run supabase/changes/2026-12-15-phases.sql (back up first)." : "Corre el SQL de fases."}</span></section>`;
+    estOpenPhase();
     const n = curPhaseN(), closedNow = phaseClosed(n), list = phaseList(), saved = (S.D.phaseRows || []).filter((r) => r.status === "closed");
     const nm = phaseName(n), rng = phaseRange(n);
     const head = `<section class="card" style="gap:6px"><span class="small">${esc(S.project.name)}${jobClosed() ? ` · <b>${en ? "Job closed" : "Obra cerrada"}</b>` : ""}</span><h2>${esc(nm)}</h2>
@@ -4004,7 +4005,14 @@
   const estLinesAll = () => (estSeesPrices() ? S.D.estLines : (S.D.estScope || [])).filter((l) => !l.archived_at && (Number(l.phase) || 1) === curPhaseN()).slice().sort((a, b) => (a.section === b.section ? a.n - b.n : a.section === "base" ? -1 : 1));
   const estBase = () => estLinesAll().filter((l) => l.section === "base" && l.status !== "declined");
   const estAddons = () => estLinesAll().filter((l) => l.section === "addon" && l.status !== "declined");
-  const estStatus = () => (S.D.estimate && S.D.estimate.status) || "draft";
+  // A signed or sent estimate counts only for the phase it was signed for. Phase 1's contract never locks Phase 2.
+  const estStale = () => { const e = S.D.estimate; if (!e || !["accepted", "sent"].includes(e.status) || !e.agreement_id) return false; const a = (S.D.agreements || []).find((x) => x.id === e.agreement_id); if (!a) return false; const ph = /^\d+$/.test(String((a.body || {}).phase || "")) ? Number(a.body.phase) : 1; return ph < curPhaseN(); };
+  const estStatus = () => (estStale() ? "draft" : (S.D.estimate && S.D.estimate.status) || "draft");
+  function estOpenPhase() {
+    if (!estStale() || S.estOpening || !seesProfit()) return;
+    S.estOpening = true;
+    sb.rpc("estimate_open_phase", { p_project: S.project.id }).then((r) => { S.estOpening = false; if (r && r.data === "reset") loadAll(); }, () => { S.estOpening = false; });
+  }
   const estCounts = (u) => ["day", "load", "each", "hour", "sqft"].includes(u); // units that are used up and billed by quantity
   const estFree = (u) => u === "at_cost" || u === "included";
   const lineTotal = (l) => (estFree(l.unit) ? 0 : l.unit === "lump" ? Number(l.unit_price_cents || 0) : Math.round(Number(l.unit_price_cents || 0) * Number(l.est_qty || 0)));
@@ -4068,7 +4076,8 @@
 
   // If the family signed but their phone lost signal before the estimate was marked signed, finish it here (safe to repeat).
   function estRepair() {
-    const e = S.D.estimate; if (!e || e.status !== "sent" || !e.agreement_id || S.estRepairing) return;
+    estOpenPhase();
+    const e = S.D.estimate; if (!e || e.status !== "sent" || !e.agreement_id || S.estRepairing || estStale()) return;
     const a = (S.D.agreements || []).find((x) => x.id === e.agreement_id);
     if (a && a.status === "complete") { S.estRepairing = true; sb.rpc("accept_estimate", { p_agreement: a.id }).then(() => { S.estRepairing = false; loadAll(); }, () => { S.estRepairing = false; }); }
   }
