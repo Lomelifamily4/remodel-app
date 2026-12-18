@@ -2654,7 +2654,7 @@
     const stores = [...new Set(toBuy.map((m) => m.store).filter(Boolean))];
     const hrs = hoursTarget();
     const tiles = `<div class="otiles">
-      ${officeTile("cam", "+ " + (en ? "Receipt" : "Recibo"), en ? "AI reads every line" : "La IA lee cada línea", 'data-act="add-cost"', true)}
+      ${officeTile("cam", "+ " + (en ? "Cost" : "Gasto"), en ? "Receipt photo or just type it" : "Foto del recibo o escríbelo", 'data-act="add-cost"', true)}
       ${ready ? officeTile("clock", en ? "Crew hours" : "Horas del equipo", hrs.label, 'data-go="crewhours"') : ""}
       ${ready ? officeTile("cart", en ? "Shopping list" : "Lista de compras", toBuy.length ? `${toBuy.length} ${en ? "to buy" : "por comprar"}${stores.length ? " · " + stores.slice(0, 2).join(", ") : ""}` : (en ? "Nothing to buy" : "Nada por comprar"), 'data-go="compras"') : ""}
       ${officeTile("tag", en ? "Price or change" : "Precio o cambio", quotes.length ? (en ? nOf(quotes.length, "request waiting", "requests waiting") : nOf(quotes.length, "pedido esperando", "pedidos esperando")) : (en ? "New change order" : "Nuevo cambio"), 'data-act="office-price"')}</div>`;
@@ -3694,8 +3694,8 @@
       case "punch": modalPunch(S.D.punch.find((x) => x.id === id)); break;
       case "add-cost": {
         const en = L() === "en";
-        openModal(en ? "Add receipt" : "Agregar recibo", `<label class="btn primary" style="position:relative">${ic("cam", 20, 2)} ${en ? "Take or choose receipt photo" : "Tomar o elegir foto del recibo"}<input type="file" id="cF" accept="image/*,application/pdf" style="position:absolute;inset:0;opacity:0;cursor:pointer"></label>
-          <div class="small" id="cMsg">${en ? "The app reads the store, date and total for you. Check them before saving." : "La app lee la tienda, la fecha y el total. Revisa antes de guardar."}</div>
+        openModal(en ? "Add a cost" : "Agregar un gasto", `<label class="btn ghost" style="position:relative">${ic("cam", 20, 2)} ${en ? "Receipt photo (optional)" : "Foto del recibo (opcional)"}<input type="file" id="cF" accept="image/*,application/pdf" style="position:absolute;inset:0;opacity:0;cursor:pointer"></label>
+          <div class="small" id="cMsg">${en ? "No receipt? Just type who it was paid to and the total. With a photo, the app reads them for you." : "¿Sin recibo? Escribe a quién y el total. Con foto, la app los lee."}</div>
           <div id="cPrev"></div>
           <div class="grid2"><label class="f">${en ? "Store / vendor" : "Tienda"}<input class="in" id="cV" placeholder="Home Depot"></label><label class="f">${en ? "Total ($)" : "Total ($)"}<input class="in" id="cT" inputmode="decimal"></label></div>
           <div class="grid2"><label class="f">${t("date")}<input class="in" type="date" id="cD" value="${today()}"></label><label class="f">${t("trade")}<select class="in" id="cTr">${TRADES.map((x) => `<option value="${x}">${esc(workLabel(x))}</option>`).join("")}</select></label></div>

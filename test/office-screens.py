@@ -48,7 +48,7 @@ with sync_playwright() as p:
             tab.click(); pg.wait_for_timeout(300)
             assert pg.locator(".otile[data-act=add-cost]").count() == 0, "family sees the Office"
             body = pg.locator("main").inner_text()
-            for w in ["Job money", "Waiting on you", "Projected", "+ Receipt", "Job costs", "Crew hours"]:
+            for w in ["Job money", "Waiting on you", "Projected", "+ Cost", "Job costs", "Crew hours"]:
                 assert w not in body, f"family sees {w}"
             assert "Agreements" in body and "Documents" in body, "family's agreements/docs missing"
             shot("agreements-tab"); ctx.close(); continue
