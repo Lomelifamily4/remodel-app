@@ -4061,7 +4061,7 @@
   const atCostUnbilled = () => (S.D.costs || []).filter((c) => !c.archived_at && !c.billed_schedule_id && c.estimate_line_id && (estBase().find((l) => l.id === c.estimate_line_id) || {}).unit === "at_cost");
   const looseReceipts = () => (S.D.costs || []).filter((c) => !c.archived_at && !c.estimate_line_id && !c.agreement_id && !isExp(c) && c.category !== "subs" && inPhase(costDay(c)));
   const usageTime = (u) => { const d = u.logged_at ? new Date(u.logged_at) : null; return `${fDate(u.day)}${d ? " · " + d.toLocaleTimeString(locale(), { hour: "numeric", minute: "2-digit" }) : ""}`; };
-  const openNotices = () => (S.D.estNotices || []).filter((n) => !n.archived_at && !n.acknowledged_at && !asNeeded(estLinesAll().find((l) => l.id === n.line_id) || { unit: "lump" }));
+  const openNotices = () => (S.D.estNotices || []).filter((n) => { if (n.archived_at || n.acknowledged_at) return false; const l = estLinesAll().find((x) => x.id === n.line_id); return !!l && !asNeeded(l); }); // only this phase's lines
   // Guess the estimate line from the store name: dump/landfill -> the per-load line, restroom rental -> the restroom line, stores -> at cost.
   function suggestLine(vendor) {
     const v = String(vendor || "").toLowerCase(), base = estBase();

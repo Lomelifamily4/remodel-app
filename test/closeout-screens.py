@@ -249,6 +249,7 @@ with sync_playwright() as p:
     if not calls(pg, "estimate_open_phase"): errors.append("stale Phase 1 estimate not reopened")
     pg.goto(f"http://127.0.0.1:{PORT}/#estimate"); pg.wait_for_timeout(1200)
     if "signed" in pg.inner_text("main").lower()[:400]: errors.append("Phase 2 estimate still shows signed: " + pg.inner_text("main")[:300])
+    if "going past the estimate" in pg.inner_text("main"): errors.append("Phase 1 heads-up still showing in Phase 2")
     pg.click("main [data-act=est-line]"); pg.wait_for_timeout(300)
     pg.fill("#modal input[name=title], #modal #elT", "Front yard demolition") if pg.locator("#modal #elT").count() else None
     shot(pg, "15-p2-new-line", False)
