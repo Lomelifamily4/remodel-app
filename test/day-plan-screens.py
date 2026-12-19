@@ -110,6 +110,15 @@ with sync_playwright() as p:
     if MONEY.search(pg.inner_text("main .dayplan")): errors.append("no-money lead sees a price in the plan")
     shot(pg, "lead-today")
     ctx.close()
+    # Job card: work inside a closed phase counts as done (no "Behind" for finished phases)
+    cardtxt = {}
+    for nm, flag in [("open", ""), ("closed", "window.__PHASE1_CLOSED=true;window.__PHASE_ALL_CLOSED=true;")]:
+        ctx, pg = ctx_for("owner", "owner", "marc@masonpacificconstruction.com", extra=flag); pg.goto(f"http://127.0.0.1:{PORT}/"); pg.wait_for_timeout(2500)
+        cardtxt[nm] = " | ".join(pg.locator(".jobcard").all_inner_texts()).replace("\n", " ")
+        ctx.close()
+    sm_open = cardtxt["open"].split(" | ")[0]; sm_closed = cardtxt["closed"].split(" | ")[0]
+    if "100% done" not in sm_closed or "Behind" in sm_closed or "Watch" in sm_closed: errors.append("closed-phase work not counted as done: " + sm_closed)
+    if "100% done" in sm_open: errors.append("open work counted as done: " + sm_open)
     b.close()
 print("\n".join(errors) if errors else f"DAY PLAN SCREENS OK ({len(shots)} shots)")
 sys.exit(1 if errors else 0)

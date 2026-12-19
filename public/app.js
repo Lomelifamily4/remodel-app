@@ -4858,14 +4858,17 @@
   function jobProgress(target) {
     const acts = S.D.activities || [];
     if (!acts.length) return { pct: null, health: null, finish: null, expected: null };
-    const pct = Math.round(acts.reduce((s, a) => s + (a.status === "complete" ? 100 : Math.max(0, Math.min(100, Number(a.progress || 0)))), 0) / acts.length);
+    // Work inside a closed phase counts as done even if nobody marked it complete on the schedule.
+    const closedTo = (S.D.phaseRows || []).filter((r) => r.status === "closed" && r.closed_on).map((r) => String(r.closed_on).slice(0, 10)).sort().pop() || null;
+    const isDone = (a) => a.status === "complete" || (closedTo && a.end_date && a.end_date <= closedTo);
+    const pct = Math.round(acts.reduce((s, a) => s + (isDone(a) ? 100 : Math.max(0, Math.min(100, Number(a.progress || 0)))), 0) / acts.length);
     const starts = acts.map((a) => a.start_date).sort(), ends = acts.map((a) => a.end_date).sort();
     const st = starts[0], fin = ends[ends.length - 1], td = today();
     const span = Math.max(1, dayDiff(st, fin)), el = Math.max(0, Math.min(span, dayDiff(st, td)));
     const expected = Math.round((el / span) * 100), gap = pct - expected;
-    let health = gap < -20 ? "behind" : gap < -8 ? "watch" : "on";
+    let health = pct >= 100 ? "on" : gap < -20 ? "behind" : gap < -8 ? "watch" : "on";
     let late = null;
-    if (target) { late = dayDiff(target, fin); if (late > 3) health = "behind"; else if (late > 0 && health === "on") health = "watch"; }
+    if (target && pct < 100) { late = dayDiff(target, fin); if (late > 3) health = "behind"; else if (late > 0 && health === "on") health = "watch"; }
     return { pct, health, finish: fin, expected, late };
   }
   // Team reply time and unanswered messages from the family (last 30 days).
