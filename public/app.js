@@ -3674,6 +3674,7 @@
       case "est-send": try { await estSend(); } catch (e) { console.warn(e); toast(e.message || t("not_saved")); } break;
       case "est-notes": modalEstNotes(); break;
       case "est-log": modalEstLog(); break;
+      case "est-logged": modalEstLogged(); break;
       case "est-bill": modalEstBill(); break;
       case "est-link": modalEstLinkCosts(); break;
       case "est-ack": await estAck(id); break;
@@ -4115,6 +4116,7 @@
         ${locked ? `<span class="small">${en ? "Signed: base lines are part of the contract. A change to them is a change order." : "Firmado: las líneas base son parte del contrato. Un cambio es una orden de cambio."}</span>` : ""}</section>
       ${isTeam() && base.some((l) => estCounts(l.unit)) ? `<section class="card"><div class="rowh"><div style="display:flex;flex-direction:column;gap:2px"><b>${en ? "Log the work done" : "Registrar lo trabajado"}</b><span class="small">${en ? "Days worked, loads hauled. The family sees it; you bill from it." : "Días trabajados, viajes. La familia lo ve; con eso cobras."}</span></div><button class="btn primary small" data-act="est-log" style="white-space:nowrap">${en ? "Log today" : "Registrar hoy"}</button></div>
         ${prices && seesProfit() && (ub.length || flatUnbilled().length || atCostUnbilled().length) ? `<div class="rowh"><span>${en ? "Ready to bill" : "Listo para cobrar"}: <b>${fMoney(ubCents + flatUnbilled().reduce((s2, l) => s2 + Number(l.unit_price_cents || 0), 0) + atCostUnbilled().reduce((s2, c) => s2 + costAmt(c), 0))}</b></span><button class="btn small ghost" data-act="est-bill">${en ? "Bill it" : "Cobrar"}</button></div>` : ""}
+        ${loggedRows().length ? `<div class="rowh"><span class="small">${en ? `${loggedRows().length} logged ${loggedRows().length === 1 ? "entry" : "entries"} this phase` : `${loggedRows().length} registros en esta fase`}</span><button class="btn small ghost" data-act="est-logged">${en ? "See and fix" : "Ver y corregir"}</button></div>` : ""}
         ${openNotices().length ? `<span class="small">⏳ ${en ? `Waiting for ${famName()}'s OK on going past the estimate` : `Esperando el OK de ${famName()}`}: ${openNotices().map((n) => esc((estLinesAll().find((l) => l.id === n.line_id) || {}).title || "")).join(", ")}</span>` : ""}</section>` : ""}
       ${prices && seesProfit() && looseReceipts().length && base.length ? `<section class="card"><div class="rowh"><div style="display:flex;flex-direction:column;gap:2px"><b>${en ? "Receipts not on a line" : "Recibos sin línea"}</b><span class="small">${looseReceipts().length} · ${fMoney(looseReceipts().reduce((s2, c) => s2 + costAmt(c), 0))}</span></div><button class="btn small ghost" data-act="est-link">${en ? "Pick lines" : "Escoger"}</button></div></section>` : ""}
       ${edit && dayLinesOff.length ? `<section class="card"><div class="rowh"><div style="display:flex;flex-direction:column;gap:2px"><b>${en ? "Put it on the schedule" : "Ponerlo en la agenda"}</b><span class="small">${dayLinesOff.map((l) => `${esc(l.title)} · ${qtyTxt(l.est_qty, "day")}`).join(" · ")}</span></div><button class="btn small ghost" data-act="est-sched">${en ? "Schedule" : "Agendar"}</button></div></section>` : ""}
@@ -4156,6 +4158,36 @@
   }
 
   // ---- Line editor (team with money)
+  // What's logged (2026-12-18): every Log today entry for this phase's lines, newest first. Fix = the old entry is archived and
+  // a corrected one takes its place (history kept). Billed entries are locked.
+  const loggedRows = () => { const ids = new Set(estLinesAll().map((l) => l.id)); return (S.D.estUsage || []).filter((u) => !u.archived_at && ids.has(u.line_id)).sort((a, b) => (String(b.day) + (b.logged_at || b.created_at || "")).localeCompare(String(a.day) + (a.logged_at || a.created_at || ""))); };
+  function modalEstLogged() {
+    const en = L() === "en", rows = loggedRows();
+    const lineOf = (u) => estLinesAll().find((l) => l.id === u.line_id) || { title: "", unit: "each" };
+    openModal(en ? "What's logged" : "Lo registrado", `<div class="list">${rows.map((u) => { const l = lineOf(u), billed = !!u.billed_schedule_id; return `<div class="item"><span class="grow"><span class="ttl">${fDate(u.day)} · ${esc(l.title)}</span><span class="small">${esc(qtyTxt(u.qty, l.unit))}${u.note ? " · " + esc(u.note) : ""} · ${billed ? "✓ " + (en ? "Billed" : "Cobrado") : (en ? "Not billed yet" : "Sin cobrar")}</span></span>${billed ? "" : `<button class="btn small ghost" data-fix="${u.id}">${en ? "Fix" : "Corregir"}</button>`}</div>`; }).join("") || `<span class="muted">${en ? "Nothing logged yet." : "Nada registrado."}</span>`}</div>
+      <div class="small">${en ? "Billed entries are locked. Fix those on the next bill." : "Lo cobrado no se cambia. Corrígelo en el próximo cobro."}</div>`);
+    document.querySelectorAll("#modal [data-fix]").forEach((b) => (b.onclick = () => modalEstUseFix(rows.find((u) => u.id === b.dataset.fix))));
+  }
+  function modalEstUseFix(u) {
+    const en = L() === "en", l = estLinesAll().find((x) => x.id === u.line_id) || { title: "", unit: "each" };
+    const m = openModal(en ? "Fix this entry" : "Corregir", `<div class="small">${fDate(u.day)} · ${esc(l.title)} · ${en ? "logged" : "registrado"} ${esc(qtyTxt(u.qty, l.unit))}</div>
+      <label class="f">${en ? "How many" : "Cuántos"}<input class="in" id="ufQ" type="number" inputmode="decimal" step="${l.unit === "day" ? 0.5 : 1}" min="0" value="${Number(u.qty)}"></label>
+      <div class="small">${en ? "Set 0 to take it off. The old entry stays in the history." : "Pon 0 para quitarlo. Lo anterior queda en el historial."}</div>
+      <button class="btn primary" id="ufS">${en ? "Save" : "Guardar"}</button>`) || document.getElementById("modal");
+    const mm = document.getElementById("modal");
+    mm.querySelector("#ufQ").oninput = () => (modalDirty = true);
+    mm.querySelector("#ufS").onclick = (e) => saving(e.target, async () => {
+      const q = Math.round(Number(val(mm, "ufQ")) * 100) / 100;
+      if (!(q >= 0 && q <= 1000)) throw new Error(en ? "Enter a number." : "Escribe un número.");
+      if (q === Number(u.qty)) { closeModal(true); return; }
+      if (u.billed_schedule_id) throw new Error(en ? "Already billed. Fix it on the next bill." : "Ya cobrado.");
+      let nid = null;
+      if (q > 0) { const r = await sb.from("estimate_usage").insert({ project_id: S.project.id, line_id: u.line_id, day: u.day, qty: q, note: u.note || null, logged_at: u.logged_at || null, attachment_id: u.attachment_id || null }).select("id").single(); if (r.error) throw r.error; nid = r.data && r.data.id; }
+      const a = await sb.from("estimate_usage").update({ archived_at: new Date().toISOString() }).eq("id", u.id);
+      if (a.error) { if (nid) await sb.from("estimate_usage").update({ archived_at: new Date().toISOString() }).eq("id", nid); throw a.error; }
+      closeModal(true); toast("✓ " + (q > 0 ? (en ? `Now ${qtyTxt(q, l.unit)}` : `Ahora ${qtyTxt(q, l.unit)}`) : (en ? "Taken off" : "Quitado"))); loadAll();
+    });
+  }
   function modalEstLine(l, addon) {
     const en = L() === "en", isNew = !l; l = l || { section: addon ? "addon" : "base", unit: "day", unit_price_cents: 0, est_qty: 1 };
     const c = l.id && (S.D.estCosts || []).find((x) => x.line_id === l.id);

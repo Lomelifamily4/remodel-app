@@ -40,6 +40,19 @@ with sync_playwright() as p:
         if pg.locator(".jobcard").count(): pg.click(".jobcard >> text=Smith Kitchen"); pg.wait_for_timeout(1200)
 
     OVER = "window.__EST_OVER=true;"
+    # See and fix what's logged: change a half-day mistake into a full day (old entry archived, corrected one added)
+    ctx2, pg = ctx_for("owner", "owner", "marc@masonpacificconstruction.com", extra=OVER); into_smith(pg)
+    pg.goto(f"http://127.0.0.1:{PORT}/#estimate"); pg.wait_for_timeout(800)
+    assert "logged entries this phase" in pg.inner_text("main"), "no See and fix row"
+    pg.click("main [data-act=est-logged]"); pg.wait_for_timeout(300); tl = pg.inner_text("#modal")
+    assert "What's logged" in tl and "Not billed yet" in tl, tl
+    shot(pg, "owner-whats-logged", False)
+    pg.click("#modal [data-fix=eu1]"); pg.wait_for_timeout(250); pg.fill("#modal #ufQ", "1.5"); pg.click("#modal #ufS"); pg.wait_for_timeout(800)
+    ins_ = pg.evaluate("window.__CALLS.filter(c => c[0]==='estimate_usage' && c[1]==='insert').map(c => c[2])")
+    upd_ = pg.evaluate("window.__CALLS.filter(c => c[0]==='estimate_usage' && c[1]==='update').map(c => c[2])")
+    assert any((x if isinstance(x, dict) else x[0]).get("qty") == 1.5 for x in ins_), f"corrected entry not added: {ins_}"
+    assert any(x.get("archived_at") for x in upd_), f"old entry not archived: {upd_}"
+    ctx2.close()
     # ---------- Owner: scorecard Estimate vs actual
     ctx, pg = ctx_for("owner", "owner", "marc@masonpacificconstruction.com", extra=OVER)
     into_smith(pg); pg.goto(f"http://127.0.0.1:{PORT}/#scorecard"); pg.wait_for_timeout(900); t = pg.inner_text("main")
