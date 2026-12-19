@@ -332,6 +332,7 @@
     if (S.D.projClosed && S.project) S.project.closed_at = S.D.projClosed.closed_at || null;
     S.D.messages = S.D.messages || [];
     setTimeout(retryMissingTranslations, 1500);
+    setTimeout(actTranslateSweep, 2500);
     const ids = S.D.messages.map((m) => m.id);
     if (ids.length) { const r = await sb.from("message_reads").select("message_id,email,read_at").in("message_id", ids.slice(-200)); if (!r.error) S.D.reads = r.data; }
     if (!isSub()) { const r = await sb.from("store_finds").select("*").eq("project_id", S.project.id).is("archived_at", null).order("created_at", { ascending: false }); S.findsOk = !r.error; S.D.finds = r.error ? [] : r.data; if (S.findsOk && isTeam()) syncBoughtFinds(); }
@@ -394,7 +395,20 @@
     rows.sort((a, b) => (a.cur.visit_date + (a.cur.arrive_from || "")).localeCompare(b.cur.visit_date + (b.cur.arrive_from || "")));
     return rows[0] || null;
   }
-  const actLabel = (a) => (a ? a.title : t("visit"));
+  // Scheduled work titles are shown in the reader's language once translated (tr.of = the title that was translated).
+  const actLabel = (a) => { if (!a) return t("visit"); const tr = a.tr || {}; return (tr.of === a.title && (L() === "en" ? tr.en : tr.es)) || a.title; };
+  const actTrTried = new Set();
+  function actTranslateSweep() {
+    if (!isTeam() || !S.project) return;
+    (S.D.activities || []).filter((a) => !a.archived_at && a.title && !((a.tr || {}).of === a.title) && !actTrTried.has(a.id + a.title)).slice(0, 4).forEach((a) => {
+      actTrTried.add(a.id + a.title);
+      api("translate", { project_id: S.project.id, fields: { title: a.title } }).then((r) => {
+        if (!r || !r.en || !r.es || !r.en.title) return;
+        const tr = { en: r.en.title, es: r.es.title || a.title, of: a.title };
+        sb.from("activities").update({ tr }).eq("id", a.id).then((u) => { if (!u.error) { a.tr = tr; render(); } });
+      }).catch(() => {});
+    });
+  }
   const statusChip = (s) => ({ tentative: "c-mute", confirmed: "c-info", in_progress: "c-info", waiting: "c-warn", complete: "c-ok" }[s] || "c-mute");
   function overallProgress() {
     const acts = S.D.activities; if (!acts.length) return 0;
@@ -597,7 +611,7 @@
   // Subcontractor home: their work, with a button to chat with the team about it.
   function subWorkCard() {
     const en = L() === "en";
-    return `<section class="card"><h2>${en ? "Your work on this job" : "Tu trabajo en esta obra"}</h2><div class="list">${S.D.activities.map((a) => `<div class="item" style="flex-wrap:wrap;gap:8px"><div class="grow"><span class="ttl">${esc(a.title)}</span><span class="small">${esc(fDate(a.start_date))} – ${esc(fDate(a.end_date))} · ${esc(roomsText(a.room_ids))}</span>${scopeText(a) ? `<span class="small" style="color:var(--ink)">${esc(scopeText(a))}</span>` : ""}</div>
+    return `<section class="card"><h2>${en ? "Your work on this job" : "Tu trabajo en esta obra"}</h2><div class="list">${S.D.activities.map((a) => `<div class="item" style="flex-wrap:wrap;gap:8px"><div class="grow"><span class="ttl">${esc(actLabel(a))}</span><span class="small">${esc(fDate(a.start_date))} – ${esc(fDate(a.end_date))} · ${esc(roomsText(a.room_ids))}</span>${scopeText(a) ? `<span class="small" style="color:var(--ink)">${esc(scopeText(a))}</span>` : ""}</div>
       <button class="btn small ghost" data-act="open-thread" data-kind="crew" data-ref="${a.id}">${en ? "Chat with the team" : "Chat con el equipo"}</button></div>`).join("") || `<div class="empty">${en ? "Nothing assigned to you yet." : "Todavía no tienes trabajo asignado."}</div>`}</div>
       <div class="small">${en ? "Tap On the way, Arrived and Done for today so the family knows. Questions go to the team chat." : "Toca En camino, Llegamos y Terminamos hoy para que la familia sepa. Las preguntas van al chat con el equipo."}</div></section>`;
   }
@@ -694,12 +708,12 @@
     for (const a of acts) {
       const s = Math.max(0, days.indexOf(a.start_date) >= 0 ? days.indexOf(a.start_date) : (a.start_date < days[0] ? 0 : 7));
       let e = days.indexOf(a.end_date); if (e < 0) e = a.end_date > days[6] ? 6 : -1;
-      h += `<div class="lab">${esc(a.title)}<span>${esc(roomsText(a.room_ids) || a.done_by || "")}</span></div>`;
+      h += `<div class="lab">${esc(actLabel(a))}<span>${esc(roomsText(a.room_ids) || a.done_by || "")}</span></div>`;
       if (s > 6 || e < 0) { h += `<span style="grid-column:span 7"></span>`; continue; }
       for (let i = 0; i < s; i++) h += "<span></span>";
       const span = e - s + 1;
       const lab = { tentative: span > 1 ? t("tentative") : "?", waiting: "!", complete: "✓" }[a.status] || (span > 2 ? t(a.status) : "");
-      h += `<button class="bar ${esc(a.status)}" style="grid-column:span ${span}" data-act="activity" data-id="${a.id}" aria-label="${esc(a.title)}: ${esc(t(a.status))}">${esc(lab)}</button>`;
+      h += `<button class="bar ${esc(a.status)}" style="grid-column:span ${span}" data-act="activity" data-id="${a.id}" aria-label="${esc(actLabel(a))}: ${esc(t(a.status))}">${esc(lab)}</button>`;
       for (let i = e + 1; i < 7; i++) h += "<span></span>";
     }
     if (!compact) {
@@ -1122,7 +1136,7 @@
       ${x.notes ? `<div class="card" style="white-space:pre-wrap">${esc(itemText(x, "notes"))}</div>` : ""}
       ${x.response ? `<div class="small"><b>${en ? "Answer:" : "Respuesta:"}</b> ${esc(itemText(x, "response"))}</div>` : ""}
       ${trNote ? `<details class="small"><summary>${en ? "Translated · see original" : "Traducido · ver original"}</summary><div style="white-space:pre-wrap;margin-top:6px">${esc([x.title, x.notes, x.response].filter(Boolean).join("\n\n"))}</div></details>` : ""}
-      ${act ? `<button class="btn ghost small" data-act="activity" data-id="${act.id}" style="align-self:flex-start">${en ? "Scheduled as" : "Agendado como"}: ${esc(act.title)}</button>` : ""}
+      ${act ? `<button class="btn ghost small" data-act="activity" data-id="${act.id}" style="align-self:flex-start">${en ? "Scheduled as" : "Agendado como"}: ${esc(actLabel(act))}</button>` : ""}
       ${thumbs(photosOf("room_item", x.id))}
       ${S.role !== "viewer" ? `<button class="btn small ghost" data-act="add-photo" data-pk="room_item" data-id="${x.id}" style="align-self:flex-start">+ ${t("photo")}</button>` : ""}
       ${isTeam() && x.status !== "done" ? `<div class="f" style="font-size:13px;font-weight:600">${en ? "Answer" : "Responder"}</div>
@@ -1156,7 +1170,7 @@
       ${needPick ? selectionsCard(r.id) : ""}
       ${isSub() ? "" : updatesCard(r)}
       ${isSub() ? "" : roomItemsCard(r)}
-      <section class="card"><h2>${L() === "en" ? "Scheduled work" : "Trabajo agendado"}</h2><div class="list">${acts.map((a) => `<button class="item" data-act="activity" data-id="${a.id}"><div class="grow"><span class="ttl">${esc(a.title)}</span><span class="small">${esc(fDate(a.start_date))} – ${esc(fDate(a.end_date))}</span>${scopeText(a) ? `<span class="small" style="color:var(--ink)">${esc(scopeText(a))}</span>` : ""}</div><span class="chip ${statusChip(a.status)}">${esc(t(a.status))}</span></button>`).join("") || `<div class="empty">—</div>`}</div></section>
+      <section class="card"><h2>${L() === "en" ? "Scheduled work" : "Trabajo agendado"}</h2><div class="list">${acts.map((a) => `<button class="item" data-act="activity" data-id="${a.id}"><div class="grow"><span class="ttl">${esc(actLabel(a))}</span><span class="small">${esc(fDate(a.start_date))} – ${esc(fDate(a.end_date))}</span>${scopeText(a) ? `<span class="small" style="color:var(--ink)">${esc(scopeText(a))}</span>` : ""}</div><span class="chip ${statusChip(a.status)}">${esc(t(a.status))}</span></button>`).join("") || `<div class="empty">—</div>`}</div></section>
       ${needPick ? "" : selectionsCard(r.id)}
       <section class="card"><div class="rowh"><h2>${L() === "en" ? "Photos" : "Fotos"}</h2><button class="btn small ghost" data-act="room-photo" data-id="${r.id}">+ ${t("photo")}</button></div>
         ${thumbs(photos, r.name)}
@@ -1684,11 +1698,11 @@
       ${Object.keys(byStore).sort().map((s) => `<section class="card"><h2>${esc(s)}</h2><div class="list">${byStore[s].map(row).join("")}</div></section>`).join("") || `<section class="card"><b>✓ ${en ? "Nothing to buy." : "Nada por comprar."}</b></section>`}
       ${done.length ? `<details class="card"><summary><b>${en ? "Recently bought" : "Comprado recientemente"}</b></summary><div class="list">${done.map(row).join("")}</div></details>` : ""}`;
   }
-  const workOptions = (sel) => `<option value="">—</option>${S.D.activities.map((a) => `<option value="${a.id}" ${a.id === sel ? "selected" : ""}>${esc(a.title)}</option>`).join("")}`;
+  const workOptions = (sel) => `<option value="">—</option>${S.D.activities.map((a) => `<option value="${a.id}" ${a.id === sel ? "selected" : ""}>${esc(actLabel(a))}</option>`).join("")}`;
   async function upsert(table, row, conflict) { const r = await sb.from(table).upsert(row, { onConflict: conflict }); if (r.error) throw r.error; return r; }
   function modalWorkMoney(a) {
     const en = L() === "en"; const w = workMoney(a); const cents = (v) => (v ? (v / 100).toFixed(0) : "");
-    openModal(a.title, `<div class="small">🔒 ${en ? "Team only. The family never sees this." : "Solo el equipo."}</div>
+    openModal(actLabel(a), `<div class="small">🔒 ${en ? "Team only. The family never sees this." : "Solo el equipo."}</div>
       <section class="card"><h2>${en ? "Budget" : "Presupuesto"}</h2>
         <div class="grid2" style="grid-template-columns:repeat(3,minmax(0,1fr))"><label class="f">${catName("materials")} $<input class="in" id="bM" inputmode="decimal" value="${cents(w.budget.materials)}"></label><label class="f">${catName("labor")} $<input class="in" id="bL" inputmode="decimal" value="${cents(w.budget.labor)}"></label><label class="f">${en ? "Subs" : "Subs"} $<input class="in" id="bS" inputmode="decimal" value="${cents(w.budget.subs)}"></label></div>
         ${["materials", "labor", "subs"].map((k) => `<div class="rowh small"><span>${catName(k)}</span><span>${en ? "spent" : "gastado"} <b>${fMoney(w.actual[k])}</b>${w.committed[k] ? ` · ${en ? "to pay" : "por pagar"} ${fMoney(w.committed[k])}` : ""}</span></div>`).join("")}

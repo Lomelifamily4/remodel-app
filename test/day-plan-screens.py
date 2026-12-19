@@ -20,6 +20,7 @@ def api(route):
     u = route.request.url
     if "/api/upload" in u: return route.fulfill(status=200, content_type="application/json", body='{"ok":true,"attachment":{"id":"att-prop"}}')
     if "/api/estimate-read" in u: return route.fulfill(status=200, content_type="application/json", body=READ)
+    if "/api/translate" in u: return route.fulfill(status=200, content_type="application/json", body='{"ok":true,"en":{"title":"Exterior paint"},"es":{"title":"Pintura exterior"}}')
     return route.fulfill(status=200, content_type="application/json", body='{"ok":true}')
 with sync_playwright() as p:
     b = p.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--no-sandbox"])
@@ -75,6 +76,13 @@ with sync_playwright() as p:
         if sum(1 for x in it if x.get("day") == tm and x.get("kind") == "work") != 2: errors.append("work items not saved")
         if sum(1 for x in it if x.get("day") == tm and x.get("kind") == "need") != 2: errors.append("needs not saved")
         if not any(x.get("line_id") == "el1" and x.get("qty") == 1 for x in it): errors.append("estimate link not saved")
+    ctx.close()
+    # ---------- Scheduled work titles get translated in the background and shown in the reader's language
+    ctx, pg = ctx_for("owner", "owner", "marc@masonpacificconstruction.com"); into_smith(pg); pg.wait_for_timeout(3500)
+    au = [x for x in upd(pg, "activities") if x.get("tr")]
+    if not au or au[0]["tr"].get("en") != "Exterior paint" or not au[0]["tr"].get("of"): errors.append(f"work title not translated: {au[:1]}")
+    pg.click("nav.tabs [data-tab=schedule]"); pg.wait_for_timeout(500); pg.click("main [data-v=timeline]") if pg.locator("main [data-v=timeline]").count() else None; pg.wait_for_timeout(400)
+    if "Exterior paint" not in pg.inner_text("main"): errors.append("translated work title not shown")
     ctx.close()
     # ---------- Family: sees the plan (no prices, no checkboxes to tap), asks for things
     ctx, pg = ctx_for("family", "decision", "kim@x.com", extra=DP); into_smith(pg)
