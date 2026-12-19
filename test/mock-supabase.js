@@ -102,6 +102,16 @@
   }
   // Estimate on the Smith job (window.__EST = "draft" | "sent" | "accepted").
   const EST = window.__EST === undefined ? (MULTI ? "accepted" : null) : window.__EST;
+  // Day plan: window.__DAYPLAN seeds today's plan (one carried item from yesterday, a need, a family request).
+  DB.day_plans = []; DB.day_items = [];
+  if (window.__DAYPLAN) {
+    const dAt = (dd, h, mi) => { const x = new Date(); x.setDate(x.getDate() + dd); x.setHours(h, mi, 0, 0); return x.toISOString(); };
+    DB.day_plans.push({ id: "dp1", project_id: P2, day: d(0), start_time: "07:00", crew_count: 2 });
+    DB.day_items.push({ id: "di0", project_id: P2, day: d(-1), kind: "work", title: "Rake and light leveling", status: "open", created_at: dAt(-1, 8, 0) },
+      { id: "di1", project_id: P2, day: d(0), kind: "work", title: "Haul off 2 loads", status: "open", line_id: "el4", qty: 2, created_at: dAt(0, 7, 0) },
+      { id: "di2", project_id: P2, day: d(0), kind: "need", title: "Side gate open by 7", status: "open", created_at: dAt(0, 7, 0) },
+      { id: "di3", project_id: P2, day: d(0), kind: "request", title: "Can you also prime the closet?", status: "asked", created_by: "kim@x.com", created_at: dAt(0, 7, 5) });
+  }
   DB.estimates = []; DB.estimate_lines = []; DB.estimate_line_costs = []; DB.estimate_usage = []; DB.estimate_notices = [];
   if (MULTI && EST) {
     DB.estimates.push({ project_id: P2, status: EST, notes: "Not included:\n• Electrical, plumbing and gas work\n• Landscaping and the water fountain", sent_at: EST !== "draft" ? new Date().toISOString() : null });

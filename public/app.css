@@ -198,3 +198,25 @@ table.pt td{border-bottom:1px solid var(--line2);padding:7px 6px 7px 0;vertical-
 .otile:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
 .otile.small{min-height:84px;padding:12px;gap:4px}
 .otile.small b{font-size:15px}
+/* Day plan (2026-12-18) */
+.daystrip{display:flex;gap:6px;overflow-x:auto;padding-bottom:2px}
+.daystrip .dsd{flex:1 0 64px;min-height:64px;background:var(--card,#fff);border:1px solid var(--line,#D9DFE5);border-radius:12px;padding:6px 4px;display:flex;flex-direction:column;align-items:center;gap:1px;font:inherit;font-size:12px;color:var(--ink2,#46586B);cursor:pointer}
+.daystrip .dsd b{font-size:18px;color:var(--ink,#0B1F3A)}
+.daystrip .dsd .small{font-size:11px;white-space:nowrap}
+.daystrip .dsd.on{border:2px solid var(--ink,#0B1F3A)}
+.card.dayplan{border-top:4px solid #C9A24B}
+.dplist{display:flex;flex-direction:column}
+.dpi{display:flex;gap:12px;align-items:flex-start;padding:10px 0;border-top:1px solid #EEF1F4}
+.dpi:first-child{border-top:0}
+.dpi .grow{display:flex;flex-direction:column;gap:2px;min-width:0}
+.dpbox{width:28px;height:28px;min-width:28px;border:2px solid var(--ink,#0B1F3A);border-radius:8px;background:#fff;color:#fff;font:700 16px/1 inherit;display:flex;align-items:center;justify-content:center;padding:0;position:relative}
+button.dpbox::after{content:"";position:absolute;inset:-8px}
+.dpbox.d{background:#1E6B3A;border-color:#1E6B3A}
+.dpdone{color:var(--ink2,#46586B);text-decoration:line-through}
+.dpneed{background:#FBF6EA;border:1px solid #EAD9AE;border-radius:12px;padding:10px 12px;font-size:14px}
+.dpneed .linkbtn{background:none;border:0;padding:0;font:inherit;color:inherit;text-decoration:underline;cursor:pointer;min-height:32px}
+.dayplan .lab,#modal .lab{font-weight:600;font-size:14px;margin-top:6px}
+.dprow{display:flex;flex-direction:column;gap:6px;margin-bottom:8px}
+.dprow .row select{flex:1;min-width:0}
+.linkbtn{background:none;border:0;padding:6px 0;font:inherit;font-weight:600;color:var(--ink,#0B1F3A);text-decoration:underline;cursor:pointer;min-height:44px;text-align:left}
+.dpacts{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.dpacts .btn{flex:1 1 auto;width:auto;white-space:nowrap}

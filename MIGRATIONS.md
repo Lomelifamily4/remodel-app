@@ -38,3 +38,4 @@
 
 - 2026-12-17 `2026-12-17-rename-phase.sql`: adds function `rename_phase(project, n, name)` (open phase only, full money only). Additive; no table changes. Change orders need no SQL (they are contract agreements with `body.change_order`).
 - 2026-12-17 `2026-12-17-phase-estimate.sql`: replaces `estimate_locked` and `accept_estimate`, adds `current_phase`, `agreement_phase`, `estimate_open_phase`. Functions only; no table or data changes.
+- 2026-12-18 `2026-12-18-day-plan.sql`: new tables `day_plans` and `day_items` (audit + no-delete triggers, RLS). Additive only.

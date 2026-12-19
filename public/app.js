@@ -290,6 +290,7 @@
       changeVersions: q("change_versions", "*", (x) => x.order("version")),
     });
     const optional = {};
+    if (role !== "sub") Object.assign(optional, { dayItems: q("day_items", "*", (x) => x.is("archived_at", null).order("created_at")), dayPlans: q("day_plans", "*", (x) => x.is("archived_at", null)) });
     if (["owner", "admin", "lead"].includes(role)) Object.assign(optional, {
       workBudgets: q("work_budgets"), materials: q("materials", "*", (x) => x.is("archived_at", null).order("created_at")),
       changeCosts: q("change_costs"), optionCosts: q("option_costs"), subAgreements: q("sub_agreements", "*", (x) => x.is("archived_at", null)),
@@ -710,6 +711,131 @@
     }
     return h + "</div>";
   }
+  /* --------------------------- Day plan (2026-12-18): a game plan under each day on the Schedule.
+     The team writes the checklist and needs and checks things off; the family asks for things on a day or for a new
+     work day, and the team answers. Unfinished work from earlier days shows on today's plan. No prices here. */
+  const dpOn = () => Array.isArray(S.D.dayItems);
+  const dpTitle = (it) => { const tr = it.tr || {}; return (L() === "en" ? tr.en : tr.es) || it.title; };
+  const dpItems = (d) => (S.D.dayItems || []).filter((x) => !x.archived_at && x.day === d);
+  const dpPlan = (d) => (S.D.dayPlans || []).find((x) => x.day === d && !x.archived_at) || null;
+  const dpCarried = (d) => (d === today() ? (S.D.dayItems || []).filter((x) => !x.archived_at && x.kind === "work" && x.day < d && (x.status === "open" || (x.done_at && ymd(new Date(x.done_at)) === d))) : []);
+  const dpWork = (d) => dpCarried(d).concat(dpItems(d).filter((x) => x.kind === "work"));
+  function dpState(d) {
+    const w = dpWork(d), asked = dpItems(d).some((x) => x.kind === "request" && x.status === "asked"), en = L() === "en";
+    if (w.length && w.every((x) => x.status === "done")) return "✓ " + (en ? "done" : "listo");
+    if (w.length || dpPlan(d)) return d < today() ? (en ? `${w.filter((x) => x.status === "done").length}/${w.length} done` : `${w.filter((x) => x.status === "done").length}/${w.length}`) : (en ? "Plan in" : "Con plan");
+    if (asked || dpItems(d).some((x) => x.kind === "request")) return en ? "Asked" : "Pedido";
+    return "—";
+  }
+  function dpTranslate(id, title) {
+    if (!(isTeam() || canDecide())) return;
+    api("translate", { project_id: S.project.id, fields: { title } }).then((tr) => {
+      if (tr && tr.en && tr.es && (tr.en.title || tr.es.title)) sb.from("day_items").update({ tr: { en: tr.en.title, es: tr.es.title } }).eq("id", id).then(() => {});
+    }).catch(() => {});
+  }
+  function dayStrip(days) {
+    const sel = S.planDay || today();
+    return `<div class="daystrip" role="group" aria-label="${L() === "en" ? "Days" : "Días"}">${days.map((d) => `<button class="dsd${d === sel ? " on" : ""}" data-act="day-sel" data-d="${d}" aria-pressed="${d === sel}"><span>${esc(fDate(d, { weekday: "short" }))}</span><b>${esc(fDate(d, { day: "numeric" }))}</b><span class="small">${esc(dpState(d))}</span></button>`).join("")}</div>`;
+  }
+  function dayPlanCard(d) {
+    const en = L() === "en", team = isTeam(), p = dpPlan(d), work = dpWork(d), needs = dpItems(d).filter((x) => x.kind === "need"), reqs = dpItems(d).filter((x) => x.kind === "request");
+    const done = work.filter((x) => x.status === "done").length;
+    const chip = work.length ? `<span class="chip ${done === work.length ? "c-ok" : "c-warn"}">${done === work.length ? "✓ " : ""}${en ? `${done} of ${work.length} done` : `${done} de ${work.length}`}</span>` : `<span class="chip c-mute">${en ? "No plan yet" : "Sin plan"}</span>`;
+    const meta = [p && p.start_time ? (en ? "Crew " : "Equipo ") + fTime(p.start_time) : "", p && p.crew_count ? (en ? `${p.crew_count} on the crew` : `${p.crew_count} personas`) : ""].filter(Boolean).join(" · ");
+    const lineOf = (x) => (x.line_id && team ? (S.D.estLines || []).find((l) => l.id === x.line_id) : null);
+    const row = (x) => { const isDone = x.status === "done", l = lineOf(x), from = x.day < d ? (en ? "From " : "De ") + fDate(x.day, { weekday: "short", month: "short", day: "numeric" }) : "";
+      const sub = [from, l ? l.title + (x.qty ? " · " + qtyTxt(x.qty, l.unit) : "") : "", isDone && x.done_at ? "✓ " + new Date(x.done_at).toLocaleTimeString(locale(), { hour: "numeric", minute: "2-digit" }) : ""].filter(Boolean).join(" · ");
+      return `<div class="dpi">${team ? `<button class="dpbox${isDone ? " d" : ""}" data-act="day-tog" data-id="${x.id}" aria-pressed="${isDone}" aria-label="${isDone ? (en ? "Done. Tap to undo" : "Listo") : (en ? "Mark done" : "Marcar listo")}">${isDone ? "✓" : ""}</button>` : `<span class="dpbox${isDone ? " d" : ""}" aria-label="${isDone ? (en ? "Done" : "Listo") : (en ? "Not done yet" : "Pendiente")}">${isDone ? "✓" : ""}</span>`}
+        <div class="grow"><span class="${isDone ? "dpdone" : ""}">${esc(dpTitle(x))}</span>${sub ? `<span class="small">${esc(sub)}</span>` : ""}</div></div>`; };
+    const RS = { asked: en ? "⏳ Waiting for the project lead" : "⏳ Esperando al encargado", seen: en ? "👁 Seen by the project lead" : "👁 Visto", added: en ? "✓ Added to the plan" : "✓ Agregado al plan", other_day: en ? "↻ Another day" : "↻ Otro día" };
+    const reqRow = (x) => `<div class="dpi"><div class="grow"><span>${x.want_day ? (en ? "Asked for a work day: " : "Pidió un día: ") : ""}${esc(dpTitle(x))}</span><span class="small">${team ? esc(first(x.created_by)) + " · " : ""}${RS[x.status] || ""}${x.reply ? " · " + esc(x.reply) : ""}</span>
+        ${team && ["asked", "seen"].includes(x.status) ? `<div class="dpacts"><button class="btn small primary" data-act="day-req" data-id="${x.id}" data-to="added">${en ? "Add to the plan" : "Agregar al plan"}</button>${x.status === "asked" ? `<button class="btn small ghost" data-act="day-req" data-id="${x.id}" data-to="seen">${en ? "Seen" : "Visto"}</button>` : ""}<button class="btn small ghost" data-act="day-req" data-id="${x.id}" data-to="other_day">${en ? "Another day" : "Otro día"}</button></div>` : ""}
+        ${!team && x.status === "asked" && x.created_by === S.email ? `<button class="linkbtn small" data-act="day-unask" data-id="${x.id}">${en ? "Take it back" : "Retirar"}</button>` : ""}</div></div>`;
+    const title = d === today() ? (en ? "Today" : "Hoy") : d === addDays(today(), 1) ? (en ? "Tomorrow" : "Mañana") : (en ? "Game plan" : "Plan");
+    return `<section class="card gold dayplan"><div class="rowh"><h2>${title} · ${esc(fDate(d, { weekday: "short", month: "short", day: "numeric" }))}</h2>${chip}</div>
+      ${meta ? `<span class="small">${esc(meta)}</span>` : ""}
+      ${work.length ? `<div class="dplist">${work.map(row).join("")}</div>` : `<span class="muted">${team ? (en ? "Nothing planned yet. Add what the crew will do." : "Nada planeado. Agrega lo que hará el equipo.") : (en ? "Nothing planned for this day yet." : "Nada planeado todavía.")}</span>`}
+      ${needs.length ? `<div class="dpneed"><b>${en ? "Needs:" : "Se necesita:"}</b> ${needs.map((x) => team ? `<button class="linkbtn" data-act="day-tog" data-id="${x.id}">${x.status === "done" ? "✓" : "⏳"} ${esc(dpTitle(x))}</button>` : `${x.status === "done" ? "✓" : "⏳"} ${esc(dpTitle(x))}`).join(" · ")}</div>` : ""}
+      ${reqs.length ? `<div class="small" style="font-weight:600;color:var(--ink);margin-top:4px">${team ? (en ? "Requests from the family" : "Pedidos de la familia") : (en ? "Your requests for this day" : "Tus pedidos para este día")}</div><div class="dplist">${reqs.map(reqRow).join("")}</div>` : ""}
+      ${team ? `<button class="btn ghost" data-act="day-plan" data-d="${d}">${work.length || p ? (en ? "+ Add to the plan" : "+ Agregar al plan") : (en ? "Write the plan" : "Escribir el plan")}</button>` : canDecide() ? `<button class="btn ghost" data-act="day-ask" data-d="${d}">${en ? "+ Ask for something this day" : "+ Pedir algo para este día"}</button>` : ""}</section>
+      ${!team && canDecide() ? `<section class="card"><div class="rowh"><div style="display:flex;flex-direction:column;gap:2px"><b>${en ? "Need a day added?" : "¿Necesitas un día más?"}</b><span class="small">${en ? "Pick a date and say what you'd like done. The project lead says yes or suggests another day." : "Escoge una fecha y di qué quieres. El encargado contesta."}</span></div></div><button class="btn ghost" data-act="day-askday">${en ? "Ask for a work day" : "Pedir un día de trabajo"}</button></section>` : ""}`;
+  }
+  function modalDayPlan(d) {
+    const en = L() === "en", p = dpPlan(d), lines = (S.D.estLines || []).filter((l) => !l.archived_at && estCounts(l.unit) && (l.phase == null || Number(l.phase) === curPhaseN()));
+    const lineSel = (i) => lines.length ? `<select class="in" id="dpL${i}" aria-label="${en ? "Estimate line" : "Línea"}"><option value="">${en ? "No estimate line" : "Sin línea"}</option>${lines.map((l) => `<option value="${l.id}">${esc(l.title)}</option>`).join("")}</select><input class="in" id="dpQ${i}" inputmode="decimal" placeholder="${en ? "How many" : "Cuántos"}" style="width:96px">` : "";
+    const workRow = (i) => `<div class="dprow"><input class="in" id="dpW${i}" placeholder="${en ? "e.g. Baseboard in the hallway" : "p. ej. Zoclo en el pasillo"}" aria-label="${en ? "Work item" : "Trabajo"} ${i + 1}">${team2 ? `<div class="row" style="gap:6px">${lineSel(i)}</div>` : ""}</div>`;
+    const team2 = seesProfit() || isTeam();
+    openModal(`${en ? "Plan" : "Plan"} · ${fDate(d, { weekday: "short", month: "short", day: "numeric" })}`, `<span class="small">${en ? "The family sees the work and the needs, never prices. Write in English or Spanish; it's translated." : "La familia ve el trabajo y lo que se necesita, nunca precios. Escribe en español o inglés; se traduce."}</span>
+      <div class="grid2"><label class="f">${en ? "Crew starts" : "Empieza"}<input class="in" type="time" id="dpT" value="${esc((p && p.start_time) || "07:00")}"></label><label class="f">${en ? "On the crew" : "Personas"}<input class="in" id="dpC" inputmode="numeric" value="${esc(p && p.crew_count != null ? String(p.crew_count) : "")}"></label></div>
+      <div class="lab">${en ? "What's the crew doing?" : "¿Qué van a hacer?"}</div><div id="dpWs">${[0, 1, 2].map(workRow).join("")}</div>
+      <button class="linkbtn" id="dpMore">+ ${en ? "another item" : "otra cosa"}</button>
+      <label class="f">${en ? "Needs (optional), one per line" : "Lo que se necesita (opcional), uno por línea"}<textarea class="in" id="dpN" rows="2" placeholder="${en ? "Side gate open by 7\nJackhammer bits" : "Puerta lateral abierta a las 7"}"></textarea></label>
+      <button class="btn primary" id="dpS">${t("save")}</button>`, (m) => {
+      let n = 3;
+      m.querySelector("#dpMore").onclick = (e) => { e.preventDefault(); m.querySelector("#dpWs").insertAdjacentHTML("beforeend", workRow(n)); n++; };
+      m.querySelectorAll("input,textarea,select").forEach((i) => (i.oninput = () => (modalDirty = true)));
+      m.querySelector("#dpS").onclick = (e) => saving(e.target, async () => {
+        const st = val(m, "dpT") || null, cc = val(m, "dpC") === "" ? null : Math.round(Number(val(m, "dpC")));
+        if (cc != null && !(cc >= 0 && cc <= 50)) throw new Error(en ? "Crew is 0 to 50." : "De 0 a 50 personas.");
+        const items = [];
+        for (let i = 0; i < n; i++) { const w = (val(m, "dpW" + i) || "").trim(); if (!w) continue; const lid = (m.querySelector("#dpL" + i) || {}).value || null, q = Number(val(m, "dpQ" + i) || 0);
+          items.push({ project_id: S.project.id, day: d, kind: "work", title: w.slice(0, 500), status: "open", line_id: lid, qty: lid && q > 0 ? q : null }); }
+        (val(m, "dpN") || "").split(/\n+/).map((x) => x.trim()).filter(Boolean).forEach((x) => items.push({ project_id: S.project.id, day: d, kind: "need", title: x.slice(0, 500), status: "open" }));
+        if (!items.length && !st && cc == null) throw new Error(en ? "Add at least one thing." : "Agrega al menos una cosa.");
+        const pr = p ? await sb.from("day_plans").update({ start_time: st, crew_count: cc, updated_at: new Date().toISOString() }).eq("id", p.id)
+          : await sb.from("day_plans").insert({ project_id: S.project.id, day: d, start_time: st, crew_count: cc });
+        if (pr.error) throw pr.error;
+        if (items.length) { const r = await sb.from("day_items").insert(items).select("id,title"); if (r.error) throw r.error; (r.data || []).forEach((x) => dpTranslate(x.id, x.title)); }
+        closeModal(true); toast("✓ " + (en ? "Plan saved" : "Plan guardado")); loadAll();
+      });
+    });
+  }
+  function modalDayAsk(d, wantDay) {
+    const en = L() === "en";
+    openModal(wantDay ? (en ? "Ask for a work day" : "Pedir un día") : (en ? "Ask for something" : "Pedir algo"), `${wantDay ? `<label class="f">${en ? "Which day?" : "¿Qué día?"}<input class="in" type="date" id="daD" min="${today()}" value="${addDays(today(), 1)}"></label>` : `<span class="small">${esc(fDate(d, { weekday: "long", month: "short", day: "numeric" }))}</span>`}
+      <label class="f">${wantDay ? (en ? "What would you like done?" : "¿Qué quieres que hagan?") : (en ? "What would you like? (or anything the crew should know)" : "¿Qué necesitas? (o algo que el equipo deba saber)")}<textarea class="in" id="daT" rows="3" placeholder="${wantDay ? (en ? "e.g. Prime and paint the hallway" : "p. ej. Pintar el pasillo") : (en ? "e.g. Can you also prime the closet? We're out 9–12." : "p. ej. ¿Pueden pintar el clóset?")}"></textarea></label>
+      <span class="small">${en ? "The project lead adds it to the plan or suggests another day." : "El encargado lo agrega al plan o sugiere otro día."}</span>
+      <button class="btn primary" id="daS">${en ? "Send" : "Mandar"}</button>`, (m) => {
+      m.querySelector("#daT").oninput = () => (modalDirty = true);
+      m.querySelector("#daS").onclick = (e) => saving(e.target, async () => {
+        const txt = (val(m, "daT") || "").trim(), day = wantDay ? val(m, "daD") : d;
+        if (!txt) throw new Error(en ? "Write what you'd like." : "Escribe qué quieres.");
+        if (!day) throw new Error(en ? "Pick a day." : "Escoge un día.");
+        const r = await sb.from("day_items").insert({ project_id: S.project.id, day, kind: "request", title: txt.slice(0, 500), status: "asked", want_day: !!wantDay, created_by: S.email }).select("id").single();
+        if (r.error) throw r.error;
+        if (r.data) dpTranslate(r.data.id, txt);
+        closeModal(true); toast("✓ " + (en ? "Sent to the project lead" : "Enviado al encargado")); S.planDay = day; loadAll();
+      });
+    });
+  }
+  async function dayReq(id, to) {
+    const en = L() === "en", x = (S.D.dayItems || []).find((y) => y.id === id); if (!x) return;
+    if (to === "other_day") {
+      openModal(en ? "Another day" : "Otro día", `<span class="small">${esc(dpTitle(x))}</span><label class="f">${en ? "Your answer (the family sees it)" : "Tu respuesta (la familia la ve)"}<input class="in" id="drR" placeholder="${en ? "e.g. Tuesday works better" : "p. ej. El martes es mejor"}"></label><button class="btn primary" id="drS">${t("save")}</button>`, (m) => {
+        m.querySelector("#drR").oninput = () => (modalDirty = true);
+        m.querySelector("#drS").onclick = (e) => saving(e.target, async () => { const r = await sb.from("day_items").update({ status: "other_day", reply: (val(m, "drR") || "").slice(0, 300) || null, updated_at: new Date().toISOString() }).eq("id", id); if (r.error) throw r.error; closeModal(true); toast("✓ " + t("saved")); loadAll(); });
+      });
+      return;
+    }
+    if (to === "added") {
+      const w = await sb.from("day_items").insert({ project_id: S.project.id, day: x.day, kind: "work", title: x.title, tr: x.tr || null, status: "open" }).select("id").single();
+      if (w.error) { toast(t("not_saved"), true); return; }
+      const r = await sb.from("day_items").update({ status: "added", added_item_id: w.data && w.data.id, updated_at: new Date().toISOString() }).eq("id", id);
+      if (r.error) { toast(t("not_saved"), true); return; }
+      if (x.want_day && !dpPlan(x.day)) await sb.from("day_plans").insert({ project_id: S.project.id, day: x.day });
+    } else { const r = await sb.from("day_items").update({ status: to, updated_at: new Date().toISOString() }).eq("id", id); if (r.error) { toast(t("not_saved"), true); return; } }
+    toast("✓ " + t("saved")); loadAll();
+  }
+  async function dayToggle(id) {
+    const x = (S.D.dayItems || []).find((y) => y.id === id); if (!x || !isTeam()) return;
+    const done = x.status !== "done";
+    Object.assign(x, { status: done ? "done" : "open", done_at: done ? new Date().toISOString() : null, done_by: done ? S.email : null }); render();
+    const r = await sb.from("day_items").update({ status: x.status, done_at: x.done_at, done_by: x.done_by, updated_at: new Date().toISOString() }).eq("id", id);
+    if (r.error) { toast(t("not_saved"), true); loadAll(); }
+  }
+  // Log today: what was checked off today on lines tied to the estimate.
+  const dayPrefill = (d) => { const out = {}; dpWork(d).filter((x) => x.status === "done" && x.line_id && x.qty).forEach((x) => (out[x.line_id] = (out[x.line_id] || 0) + Number(x.qty))); return out; };
+
   function viewSchedule() {
     const days = weekDays();
     const nav = `<div class="rowh" style="align-items:center"><button class="iconbtn" data-act="wk" data-d="-7" aria-label="Previous week">${ic("back", 20, 2)}</button>
@@ -732,7 +858,8 @@
           ${r.v.crew_status === "canceled" ? `<span class="chip c-err">✕</span>` : acc.state === "needed" ? `<span class="chip c-warn">! ${t("access")}</span>` : acc.state === "confirmed" ? `<span class="chip c-ok">✓</span>` : acc.state === "suggested" ? `<span class="chip c-warn">↻</span>` : ""}</button>`;
       }).join("")}</div></section>`).join("") : `<section class="card"><div class="empty">${t("none_scheduled")}</div></section>`;
     }
-    return toggle + nav + (isFamily() ? "" : flagsCard(3)) + content + (canDecide() ? `<button class="btn ghost" data-act="block">${t("add_unavailable")}</button>` : "") +
+    const plan = dpOn() && !isSub() ? dayStrip(days) + dayPlanCard(days.includes(S.planDay) ? S.planDay : (days.includes(today()) ? today() : days[0])) : "";
+    return toggle + nav + plan + (isFamily() ? "" : flagsCard(3)) + content + (canDecide() ? `<button class="btn ghost" data-act="block">${t("add_unavailable")}</button>` : "") +
       `<button class="btn ghost" data-go="print/schedule">${L() === "en" ? "Export PDF (2-week schedule)" : "Exportar PDF (2 semanas)"}</button>`;
   }
 
@@ -3675,6 +3802,13 @@
       case "est-notes": modalEstNotes(); break;
       case "est-log": modalEstLog(); break;
       case "est-logged": modalEstLogged(); break;
+      case "day-sel": S.planDay = el.dataset.d; render(); break;
+      case "day-tog": dayToggle(el.dataset.id); break;
+      case "day-plan": modalDayPlan(el.dataset.d); break;
+      case "day-ask": modalDayAsk(el.dataset.d, false); break;
+      case "day-askday": modalDayAsk(null, true); break;
+      case "day-req": dayReq(el.dataset.id, el.dataset.to); break;
+      case "day-unask": { const r = await sb.from("day_items").update({ archived_at: new Date().toISOString() }).eq("id", el.dataset.id); toast(r.error ? t("not_saved") : "✓ " + t("saved"), !!r.error); loadAll(); break; }
       case "est-bill": modalEstBill(); break;
       case "est-link": modalEstLinkCosts(); break;
       case "est-ack": await estAck(id); break;
@@ -4493,7 +4627,7 @@
       <label class="btn ghost" style="position:relative">${ic("cam", 18, 2)} <span id="eLwl">${en ? `Photos of the work (${famName()} sees them)` : `Fotos del trabajo (${famName()} las ve)`}</span><input type="file" id="eLw" accept="image/*" multiple style="position:absolute;inset:0;opacity:0"></label>
       <label class="btn ghost" style="position:relative">${ic("cam", 18, 2)} <span id="eLpl">${en ? "Add the dump ticket or receipt photo (optional, team only)" : "Agregar foto del ticket (opcional, solo equipo)"}</span><input type="file" id="eLp" accept="image/*,application/pdf" style="position:absolute;inset:0;opacity:0"></label>
       <label class="f">${en ? "Note (optional)" : "Nota (opcional)"}<input class="in" id="eLn"></label>
-      <button class="btn primary" id="eLs">${t("save")}</button><span class="small">${en ? "These are permanent records. If one is wrong, archive it and add the right one." : "Son registros permanentes."}</span>`, (m) => {
+      <button class="btn primary" id="eLs">${t("save")}</button><span class="small">${en ? "If one is wrong later, use See and fix." : "Son registros permanentes."}</span>`, (m) => {
       let photo = null, workPh = [];
       const fam = famName();
       m.querySelector("#eLw").onchange = (e) => { workPh = [...(e.target.files || [])].slice(0, 10); m.querySelector("#eLwl").textContent = workPh.length ? `✓ ${workPh.length} ${en ? (workPh.length === 1 ? "photo" : "photos") : "fotos"}` : (en ? "Photos of the work" : "Fotos del trabajo"); modalDirty = true; };
@@ -4505,6 +4639,9 @@
       m.querySelectorAll("[data-inc]").forEach((b) => (b.onclick = (e) => { e.preventDefault(); const l = lines.find((x) => x.id === b.dataset.inc); step(b.dataset.inc, l.unit === "day" ? 0.5 : 1); }));
       m.querySelectorAll("[data-dec]").forEach((b) => (b.onclick = (e) => { e.preventDefault(); const l = lines.find((x) => x.id === b.dataset.dec); step(b.dataset.dec, l.unit === "day" ? -0.5 : -1); }));
       lines.forEach((l) => { const i = m.querySelector("#q_" + l.id); i.oninput = () => check(l.id); });
+      const pre = dpOn() ? dayPrefill(today()) : {}; let preN = 0;
+      lines.forEach((l) => { if (pre[l.id] > 0) { m.querySelector("#q_" + l.id).value = String(Math.max(0, Math.round((pre[l.id] - (S.D.estUsage || []).filter((u) => !u.archived_at && u.line_id === l.id && u.day === today()).reduce((a, u) => a + Number(u.qty || 0), 0)) * 100) / 100)); check(l.id); preN++; } });
+      if (preN) { const h = document.createElement("div"); h.className = "small"; h.textContent = en ? "Filled in from today's checked-off plan. Check the numbers before saving." : "Lleno con lo marcado hoy en el plan. Revisa antes de guardar."; m.querySelector(".list").before(h); }
       m.querySelector("#eLp").onchange = (e) => { photo = e.target.files[0] || null; if (photo) { m.querySelector("#eLpl").textContent = "✓ " + (photo.name || (en ? "Photo added" : "Foto agregada")); modalDirty = true; } };
       m.querySelector("#eLs").onclick = (e) => saving(e.target, async () => {
         const day = val(m, "eLd") || today(), tm = val(m, "eLt") || hm, note = val(m, "eLn") || null;
