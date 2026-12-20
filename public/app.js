@@ -2677,6 +2677,7 @@
       <label class="f">${en ? "What's the work (one line)" : "Qué trabajo es (una línea)"}<textarea class="in grow oneline" id="coW" rows="1" placeholder="${en ? "Demolish and haul off the front yard hardscape" : "Demoler el frente"}">${esc(((phaseRow(n) || {}).name && !/^phase \d+$/i.test(phaseRow(n).name) ? phaseRow(n).name : ""))}</textarea></label>
       <label class="f">${en ? "Scope of work (optional, shows on the change order)" : "Alcance (opcional)"}<textarea class="in grow" id="coS" rows="4" placeholder="${en ? "What the crew will do. Exclusions stay in Not included on the estimate." : "Qué hará el equipo."}">${esc((((S.D.agreements || []).filter((a) => (a.body || {}).change_order && (a.body || {}).phase === n && a.status === "draft").slice(-1)[0] || {}).body || { contract: {} }).contract.scope || "")}</textarea></label>
       ${photoPickerHtml("co", en ? "change order" : "orden de cambio")}
+      ${docNoField("coNo")}
       <button class="btn ghost" id="coP">${ic("file", 18, 2)} ${en ? "Preview the change order" : "Vista previa"}</button>
       <button class="btn primary" id="coN">${en ? "Next: sign" : "Siguiente: firmar"}</button>`, (m) => {
       const prevCo = (S.D.agreements || []).filter((a) => (a.body || {}).change_order && (a.body || {}).phase === n && a.status === "draft").slice(-1)[0];
@@ -2696,7 +2697,7 @@
       const save = async () => { const rw = row(); if (draft) { delete rw.number; }
         if (draft) { const u = await sb.from("agreements").update(rw).eq("id", draft.id).select().single(); if (u.error) throw u.error; draft = u.data; } else { const r = await sb.from("agreements").insert(rw).select().single(); if (r.error) throw r.error; draft = r.data; } return draft; };
       m.querySelector("#coP").onclick = async (e) => { const b = e.currentTarget; b.disabled = true; try { const a = await save(); await loadAll(); openAgreementPdf(a); } catch (er) { toast(er.message || t("not_saved")); } b.disabled = false; };
-      m.querySelector("#coN").onclick = async (e) => { const b = e.currentTarget; b.disabled = true; try { const a = await save(); closeModal(true); await sendContract(a); } catch (er) { b.disabled = false; toast(er.message || t("not_saved")); } };
+      m.querySelector("#coN").onclick = async (e) => { const b = e.currentTarget; b.disabled = true; try { const no = readDocNo(m, "coNo"); const a = await save(); closeModal(true); await sendContract(a, no); } catch (er) { b.disabled = false; toast(er.message || t("not_saved")); } };
     });
   }
   function pageCloseout() {
@@ -4562,6 +4563,7 @@
     const miss = missingDetails(det);
     openModal(en ? "Make the contract" : "Hacer el contrato", `
       ${miss.length ? `<div class="overnote"><b>${en ? "Contract details missing" : "Faltan datos del contrato"}:</b> ${esc(miss.join(", "))}. ${coOwner() ? `<button class="btn small ghost" id="ctDet" style="margin-top:6px">${en ? "Fill in contract details" : "Llenar datos"}</button>` : (en ? "Ask a company owner to fill them in." : "Pídele a un dueño que los llene.")}</div>` : ""}
+      ${docNoField("ctNo")}
       <label class="f">${en ? "What the job is (contract title)" : "Título del contrato"}<textarea class="in grow oneline" id="ctTitle" rows="1">${esc(prev.title || S.project.name)}</textarea></label>
       <label class="f">${en ? "Owner name(s) on the contract" : "Nombre(s) del dueño"}<input class="in" id="ctOwn" value="${esc(prev.owner_names || owners.map((m) => m.name || m.email).join(" and "))}"></label>
       <label class="f">${en ? "Project address" : "Dirección de la obra"}<input class="in" id="ctAddr" value="${esc(prev.project_address || S.project.address || "")}"></label>
@@ -4619,7 +4621,7 @@
         return contractRow({ photos: photos.map((p2) => ({ attachment_id: p2.attachment_id, caption: p2.caption || "", concept: !!p2.concept })), title: val(m, "ctTitle") || S.project.name, owner_names: val(m, "ctOwn"), project_address: val(m, "ctAddr"), cancel_days: age, approx_start: val(m, "ctStart") || null, approx_finish: val(m, "ctFin"), downpayment_cents: dp || null, subcontractors: val(m, "ctSubs") === "yes", scope: val(m, "ctScope") });
       };
       const go2 = async (btn, next) => { const old = btn.textContent; btn.disabled = true; btn.textContent = "…";
-        try { const a = await saveContractDraft(build()); if (next) { closeModal(true); await sendContract(a); } else { await loadAll(); openAgreementPdf(a); btn.disabled = false; btn.textContent = old; } }
+        try { const no = readDocNo(m, "ctNo"); const a = await saveContractDraft(build()); if (next) { closeModal(true); await sendContract(a, no); } else { await loadAll(); openAgreementPdf(a); btn.disabled = false; btn.textContent = old; } }
         catch (e) { console.warn(e); btn.disabled = false; btn.textContent = old; toast(e.message && e.message.length < 140 ? e.message : t("not_saved")); } };
       m.querySelector("#ctPrev").onclick = (e) => go2(e.currentTarget, false);
       m.querySelector("#ctNext").onclick = (e) => go2(e.currentTarget, true);
@@ -4662,19 +4664,26 @@
   }
   // Numbers count only what was actually sent: a document going out takes the next number after the last one sent
   // (previews that were never sent don't use numbers up). A never-sent draft holding that number is moved out of the way.
-  async function numberForSend(a) {
-    const all = S.D.agreements || [], next = all.filter((x) => x.sent_at && x.id !== a.id).reduce((mx, x) => Math.max(mx, x.number), 0) + 1;
+  const nextSentNo = (exceptId) => (S.D.agreements || []).filter((x) => x.sent_at && x.id !== exceptId).reduce((mx, x) => Math.max(mx, x.number), 0) + 1;
+  // The document number box: filled in automatically (next after the last one sent), can be changed by hand.
+  const docNoField = (id) => { const en = L() === "en"; return `<label class="f">${en ? "Document number (fills in by itself; change it if you need to)" : "Número del documento (se llena solo; puedes cambiarlo)"}<div class="row" style="gap:6px;align-items:center"><b style="font-size:18px">A-</b><input class="in" id="${id}" inputmode="numeric" style="max-width:110px" value="${nextSentNo()}"></div></label>`; };
+  function readDocNo(m, id) { const en = L() === "en", v = String(val(m, id) || "").replace(/^a-?/i, "").trim(); if (!v) return null; const n = Number(v);
+    if (!Number.isInteger(n) || n < 1 || n > 999) throw new Error(en ? "The document number is a whole number, like 3." : "El número es entero, como 3.");
+    const used = (S.D.agreements || []).find((x) => x.number === n && x.sent_at); if (used) throw new Error(en ? `A-${n} is already used by "${used.title}". Pick another number.` : `A-${n} ya se usó. Escoge otro.`);
+    return n; }
+  async function numberForSend(a, wanted) {
+    const all = S.D.agreements || [], next = wanted || nextSentNo(a.id);
     if (a.sent_at || a.number === next) return a;
     let top = all.reduce((mx, x) => Math.max(mx, x.number), 0);
     for (const o of all.filter((x) => x.id !== a.id && x.number === next && !x.sent_at)) { top += 1; const r = await sb.from("agreements").update({ number: top + 1000 }).eq("id", o.id); if (r.error) return a; }
     const u = await sb.from("agreements").update({ number: next }).eq("id", a.id).select().single();
     return u.error ? a : u.data;
   }
-  async function sendContract(a) {
+  async function sendContract(a, wantedNo) {
     // An older contract that was sent but not signed can't be signed any more once this one goes out.
     const olds = (S.D.agreements || []).filter((x) => x.id !== a.id && x.kind === "contract" && ["draft", "sent", "partly_signed"].includes(x.status));
     if (olds.length) { const sup = olds.find((x) => x.status !== "draft") || olds[0]; await sb.from("agreements").update({ supersedes: sup.id }).eq("id", a.id); for (const o of olds) await sb.from("agreements").update({ status: "void" }).eq("id", o.id); }
-    a = await numberForSend(a);
+    a = await numberForSend(a, wantedNo);
     await sb.from("estimates").update({ status: "sent", sent_at: new Date().toISOString(), agreement_id: a.id, updated_at: new Date().toISOString() }).eq("project_id", S.project.id);
     await loadAll(); modalSendAgreement((S.D.agreements || []).find((x) => x.id === a.id) || a);
   }
