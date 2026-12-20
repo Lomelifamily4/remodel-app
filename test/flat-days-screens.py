@@ -40,11 +40,13 @@ with sync_playwright() as p:
     FD = "window.__EST='accepted';window.__FLAT_DAYS=true;"
     ctx, pg = ctx_for("owner", "owner", "marc@masonpacificconstruction.com", extra=FD); into_smith(pg)
     pg.goto(f"http://127.0.0.1:{PORT}/#estimate"); pg.wait_for_timeout(900); t = pg.inner_text("main")
-    for w in ["$10,000 flat · about 4 days", "2 of 4 days worked", "About 6 days"]:
+    for w in ["$10,000 flat · about 4 days", "2 of 4 days worked", "About 6 days", "Ready to bill: $6,950"]:
         if w not in t: errors.append(f"estimate missing {w!r}")
     shot(pg, "estimate")
     pg.click("main [data-act=est-log]"); pg.wait_for_timeout(400); mt = pg.inner_text("#modal")
     if "Deck build labor" not in mt or "2 of 4 days so far · flat price" not in mt: errors.append("Log today flat line: " + mt[:300])
+    pg.fill("#modal #q_el6", "1"); pg.dispatch_event("#modal #q_el6", "input"); pg.wait_for_timeout(200)
+    if "Adds $2,500 to Ready to bill (1 day of 4 days at the flat price)" not in pg.inner_text("#modal"): errors.append("no per-day share note: " + pg.inner_text("#modal")[:400])
     pg.fill("#modal #q_el6", "3"); pg.dispatch_event("#modal #q_el6", "input"); pg.wait_for_timeout(200)
     if "Flat price stays $10,000" not in pg.inner_text("#modal"): errors.append("no flat-price-stays note")
     shot(pg, "log-flat", False)
