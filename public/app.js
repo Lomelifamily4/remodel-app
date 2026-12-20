@@ -2638,6 +2638,34 @@
   }
   // A 1-page change order: this phase's prices added to the contract the family already signed. Signed like a contract, so it
   // sets the phase's estimate as accepted and adds to the contract total.
+  // Pictures for a document (change order): up to 6, uploaded or picked from job photos, each with a caption and a
+  // "Concept (AI)" switch. Same look as the contract's picture picker. Returns () => the chosen pictures.
+  function mountPhotoPicker(m, initial, pre, what) {
+    const en = L() === "en"; let photos = (initial || []).map((p2) => Object.assign({}, p2));
+    const keep = () => photos.forEach((p2, i) => { const c = m.querySelector(`#${pre}c_${i}`); if (c) p2.caption = c.value.trim(); });
+    const draw = () => { const box = m.querySelector(`#${pre}Ph`), cnt = m.querySelector(`#${pre}PhN`);
+      cnt.textContent = photos.length ? (en ? `${photos.length} of 6 in the ${what}.` : `${photos.length} de 6.`) : (en ? `No pictures in the ${what}.` : "Sin fotos.");
+      const g0 = m.querySelector(`#${pre}Grid`); if (g0) g0.querySelectorAll("[data-pk]").forEach((b) => b.setAttribute("aria-pressed", String(photos.some((p2) => p2.attachment_id === b.dataset.pk))));
+      box.innerHTML = photos.map((p2, i) => `<div class="ctphrow"><img src="${fileUrl(p2.attachment_id)}" alt="" width="96" height="72"><div class="grow" style="display:flex;flex-direction:column;gap:6px;min-width:0">
+        <textarea class="in grow oneline" rows="1" id="${pre}c_${i}" placeholder="${en ? "Caption, e.g. Deck layout" : "Descripción"}" aria-label="${en ? "Caption" : "Descripción"}">${esc(p2.caption || "")}</textarea>
+        <div class="row" style="gap:6px"><button type="button" class="pill" data-pc="${i}" aria-pressed="${!!p2.concept}">${en ? "Concept (AI)" : "Concepto (IA)"}</button><button type="button" class="btn small ghost ctphx" data-px="${i}" aria-label="${en ? `Remove picture ${i + 1}` : `Quitar la foto ${i + 1}`}">✕ ${en ? "Remove" : "Quitar"}</button></div></div></div>`).join("");
+      box.querySelectorAll("[data-pc]").forEach((b) => (b.onclick = () => { keep(); const p2 = photos[+b.dataset.pc]; p2.concept = !p2.concept; draw(); modalDirty = true; }));
+      box.querySelectorAll("[data-px]").forEach((b) => (b.onclick = () => { keep(); photos.splice(+b.dataset.px, 1); draw(); modalDirty = true; })); };
+    const add = (ids) => { keep(); ids.forEach((id2) => { if (photos.length < 6 && !photos.some((p2) => p2.attachment_id === id2)) photos.push({ attachment_id: id2, caption: "", concept: false }); }); draw(); modalDirty = true; };
+    draw();
+    m.querySelector(`#${pre}Up`).onclick = async (e) => { const b2 = e.currentTarget; const files = await pickFiles("image/*", true); if (!files.length) return; const old = b2.innerHTML; b2.disabled = true; b2.textContent = "…";
+      try { add(await uploadPhotos(files.slice(0, 6 - photos.length))); } catch (err) { console.warn(err); toast(t("not_saved")); } b2.disabled = false; b2.innerHTML = old; };
+    m.querySelector(`#${pre}Pick`).onclick = () => { const g = m.querySelector(`#${pre}Grid`); if (!g.hidden) { g.hidden = true; return; }
+      const ph = (S.D.attachments || []).filter((x) => x.kind === "photo" && !x.private_to_team).slice().sort((x, y) => String(y.created_at).localeCompare(String(x.created_at))).slice(0, 18);
+      g.innerHTML = ph.length ? `<span class="small" style="grid-column:1/-1">${en ? "Tap to add. Tap again to take it out." : "Toca para agregar."}</span>` + ph.map((x) => `<button type="button" data-pk="${x.id}" aria-label="${en ? "Add or remove this picture" : "Agregar o quitar"}"><img src="${fileUrl(x.id)}" alt="" loading="lazy"><span class="ctpk" aria-hidden="true">✓</span></button>`).join("") : `<span class="small">${en ? "No job photos yet." : "Aún no hay fotos."}</span>`;
+      g.hidden = false; g.querySelectorAll("[data-pk]").forEach((b) => (b.onclick = () => { const i2 = photos.findIndex((p2) => p2.attachment_id === b.dataset.pk);
+        if (i2 >= 0) { keep(); photos.splice(i2, 1); draw(); modalDirty = true; } else if (photos.length >= 6) toast(en ? "6 pictures max. Remove one first." : "Máximo 6."); else add([b.dataset.pk]); })); draw(); };
+    return () => { keep(); return photos.map((p2) => ({ attachment_id: p2.attachment_id, caption: p2.caption || "", concept: !!p2.concept })); };
+  }
+  const photoPickerHtml = (pre, what) => { const en = L() === "en"; return `<div class="lab">${en ? "Pictures (optional)" : "Fotos (opcional)"}</div><span class="small" id="${pre}PhN" style="margin-top:-6px"></span><div id="${pre}Ph" class="ctph"></div>
+      <div class="grid2"><button type="button" class="btn ghost" id="${pre}Up">${ic("cam", 18, 2)} ${en ? "Upload pictures" : "Subir fotos"}</button><button type="button" class="btn ghost" id="${pre}Pick">${en ? "From job photos" : "De la obra"}</button></div>
+      <div id="${pre}Grid" class="ctgrid" hidden></div>
+      <span class="small" style="margin-top:-6px">${en ? `Up to 6. Mark AI pictures as "Concept" and the ${what} adds: for illustration only; actual conditions may vary.` : `Hasta 6. Marca las fotos de IA como "Concepto".`}</span>`; };
   function modalPhaseCO() {
     const en = L() === "en", n = curPhaseN(), T = estTotals(), base = estBase(), co = coDetails(), bc = baseContract(), nm = phaseName(n);
     if (!base.length) return;
@@ -2647,8 +2675,12 @@
     openModal(en ? `Change order · Phase ${n}` : `Orden de cambio · Fase ${n}`, `<span class="small">${en ? `Adds this work to ${esc(famName())}'s signed ${bc ? `contract A-${bc.number}` : "contract"}. Same terms; only the work and prices below are new.` : "Se agrega al contrato firmado. Mismos términos."}</span>
       <div class="card" style="gap:4px">${base.map((l) => `<div class="rowh small"><span>${esc(l.title)}</span><b style="color:var(--ink);text-align:right">${esc(priceTxt(l))}${!estFree(l.unit) && !asNeeded(l) && l.unit !== "lump" ? ", " + (en ? "about " : "aprox. ") + qtyTxt(l.est_qty, l.unit) : ""}</b></div>`).join("")}<div class="rowh"><span>${en ? "Estimated" : "Estimado"}</span><b>${esc(estTxt)}</b></div></div>
       <label class="f">${en ? "What's the work (one line)" : "Qué trabajo es (una línea)"}<textarea class="in grow oneline" id="coW" rows="1" placeholder="${en ? "Demolish and haul off the front yard hardscape" : "Demoler el frente"}">${esc(((phaseRow(n) || {}).name && !/^phase \d+$/i.test(phaseRow(n).name) ? phaseRow(n).name : ""))}</textarea></label>
+      <label class="f">${en ? "Scope of work (optional, shows on the change order)" : "Alcance (opcional)"}<textarea class="in grow" id="coS" rows="4" placeholder="${en ? "What the crew will do. Exclusions stay in Not included on the estimate." : "Qué hará el equipo."}">${esc((((S.D.agreements || []).filter((a) => (a.body || {}).change_order && (a.body || {}).phase === n && a.status === "draft").slice(-1)[0] || {}).body || { contract: {} }).contract.scope || "")}</textarea></label>
+      ${photoPickerHtml("co", en ? "change order" : "orden de cambio")}
       <button class="btn ghost" id="coP">${ic("file", 18, 2)} ${en ? "Preview the change order" : "Vista previa"}</button>
       <button class="btn primary" id="coN">${en ? "Next: sign" : "Siguiente: firmar"}</button>`, (m) => {
+      const prevCo = (S.D.agreements || []).filter((a) => (a.body || {}).change_order && (a.body || {}).phase === n && a.status === "draft").slice(-1)[0];
+      const getPhotos = mountPhotoPicker(m, prevCo ? ((prevCo.body || {}).contract || {}).photos : [], "co", en ? "change order" : "orden de cambio");
       const row = () => {
         const work = val(m, "coW"); if (work.length < 4) throw new Error(en ? "Say what the work is." : "Escribe el trabajo.");
         const lines = base.map((l) => ({ title: l.title, details: l.details || "", unit: l.unit, price_cents: Number(l.unit_price_cents || 0), est_qty: Number(l.est_qty == null ? 1 : l.est_qty), est_days: flatDays(l) || null, section: "base" }));
@@ -2657,7 +2689,7 @@
           summary: `Change order to ${bc ? "contract A-" + bc.number : "your contract"} for ${nm}: ${work}. Estimated ${estTxt}. Same terms.`, amount_cents: T.total, days_impact: 0,
           owner_signers: Math.max(1, Math.min(owners.length, Math.abs(T.total) >= SIGN_LIMIT ? 2 : 1)),
           body: { estimate: true, phase: n, change_order: { of_number: bc ? bc.number : null, of_signed: bc ? bc.signed_on || (bc.completed_at || "").slice(0, 10) : null, phase_name: nm },
-            contract: { title: work, company: { legal_name: co.legal_name, address: co.address, phone: co.phone, email: co.email, license: co.license }, owner_names: owners.map((x) => x.name || x.email).join(" and "), owner_email: owners[0] ? owners[0].email : "", project_address: S.project.address || "", proposal_date: today(), lines, est_total_cents: T.total, cancel_days: 3 },
+            contract: { title: work, company: { legal_name: co.legal_name, address: co.address, phone: co.phone, email: co.email, license: co.license }, owner_names: owners.map((x) => x.name || x.email).join(" and "), owner_email: owners[0] ? owners[0].email : "", project_address: S.project.address || "", proposal_date: today(), lines, est_total_cents: T.total, cancel_days: 3, scope: val(m, "coS") || "", photos: getPhotos() },
             includes: base.map((l) => `${l.title}: ${priceTxt(l)}`), new_total_cents: T.total } };
       };
       let draft = null;

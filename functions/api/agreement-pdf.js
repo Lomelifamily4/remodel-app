@@ -143,7 +143,7 @@ async function contractPdf(env, a, sigs) {
     try { const att = (await db(env, "GET", `attachments?id=eq.${ph.attachment_id}&project_id=eq.${a.project_id}&select=storage_key,mime`))[0]; const obj = att && (await env.FILES.get(att.storage_key));
       if (obj && /jpe?g|png/.test(att.mime || "")) photos.push({ bytes: new Uint8Array(await obj.arrayBuffer()), mime: att.mime, caption: ph.caption, concept: ph.concept }); } catch (e) {}
   }
-  if ((a.body || {}).change_order) return buildChangeOrderPdf(a, withImg, { logoPng });
+  if ((a.body || {}).change_order) return buildChangeOrderPdf(a, withImg, { logoPng, photos });
   return buildContractPdf(a, withImg, { logoPng, consents: consents.filter((c) => signers.has(c.email)), cancellation, photos });
 }
 

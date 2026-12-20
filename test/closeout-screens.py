@@ -214,7 +214,7 @@ with sync_playwright() as p:
     elif "qty_txt" not in fb2[-1]["body"]["final_bill"]["items"][0]: errors.append("final bill items lack done/price columns")
     ctx.close()
     # Phase hub: Phase 2 just started with no prices. Copy Phase 1's, send a 1-page change order, rename the phase.
-    ctx, pg = ctx_for("owner", "owner", "marc@masonpacificconstruction.com", extra="window.__PHASE1_CLOSED=true;window.__PHASE2_OPEN=true;")
+    ctx, pg = ctx_for("owner", "owner", "marc@masonpacificconstruction.com", extra="window.__PHASE1_CLOSED=true;window.__PHASE2_OPEN=true;window.__CT_PHOTOS=true;")
     into_smith(pg); pg.goto(f"http://127.0.0.1:{PORT}/#closeout"); pg.wait_for_timeout(1200); t = pg.inner_text("main")
     for want in ["This phase", "1. Prices for this phase", "Copy Phase 1's prices", "2. Kim signs", "3. Log the work", "4. Final bill and close", "Rename"]:
         if want not in t: errors.append(f"phase hub missing {want!r}")
@@ -228,13 +228,19 @@ with sync_playwright() as p:
     shot(pg, "13-hub-priced")
     pg.click("main [data-act=phase-co]"); pg.wait_for_timeout(300); mt = pg.inner_text("#modal")
     if "Adds this work to Kim" not in mt or "contract A-3" not in mt: errors.append("change order sheet text: " + mt[:200])
-    pg.fill("#modal #coW", "Demolish and haul off the front yard hardscape"); shot(pg, "14-change-order", False)
+    pg.fill("#modal #coW", "Demolish and haul off the front yard hardscape")
+    pg.fill("#modal #coS", "Break out the front walkway and haul it off.\nLight grading after.")
+    pg.click("#modal #coPick"); pg.wait_for_timeout(200)
+    if pg.locator("#modal [data-pk]").count(): pg.click("#modal [data-pk] >> nth=0"); pg.wait_for_timeout(150); pg.fill("#modal #coc_0", "Front walkway today")
+    else: errors.append("no job photos to pick in the change order")
+    shot(pg, "14-change-order", False)
     pg.click("#modal #coN"); pg.wait_for_timeout(1500)
     ag = [a for a in ins(pg, "agreements") if (a.get("body") or {}).get("change_order")]
     if not ag: errors.append("change order not saved")
     else:
         b2 = ag[-1]["body"]
         if not (ag[-1]["kind"] == "contract" and b2.get("estimate") and b2.get("phase") == 2 and b2["change_order"]["of_number"] == 3 and len(b2["contract"]["lines"]) >= 1): errors.append(f"change order shape wrong: {b2}")
+        if "Light grading" not in b2["contract"].get("scope", "") or len(b2["contract"].get("photos") or []) != 1 or b2["contract"]["photos"][0].get("caption") != "Front walkway today": errors.append(f"change order scope/photos not saved: {b2['contract'].get('scope')!r} {b2['contract'].get('photos')}")
     if "Sign and send" not in (pg.inner_text("#modal") if pg.locator("#modal").count() else ""): errors.append("change order didn't go on to signing")
     pg.click("#modal [data-x]"); pg.wait_for_timeout(200)
     if pg.locator("#modal .discard").count(): pg.click("#modal [data-d=y]")

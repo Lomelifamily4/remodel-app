@@ -18,4 +18,11 @@ const must = ["MASON PACIFIC CONSTRUCTION, LLC", "CHANGE ORDER", "A-12", "Home i
   "Effect on payments and schedule", "All other terms of contract A-3 stay the same", "Marc Lomeli", "Signing record", "abc123def456"];
 const miss = must.filter((m) => !T.includes(m));
 if (miss.length || pages > 2 || /cancel/i.test(T)) { console.log("CHANGE ORDER PDF FAIL:", miss.join(" | "), pages, /cancel/i.test(T) ? "mentions cancel" : ""); process.exit(1); }
+// With a scope and pictures (one an AI concept)
+{ const b = JSON.parse(JSON.stringify(a)); b.body.contract.scope = "Front yard. Complete the decking and build the 10 x 12 pergola.\nBackyard. Grade and compact road base for the hot tub pad.";
+  const pdf2 = await buildChangeOrderPdf(b, sigs, { logoPng: png, photos: [{ bytes: png, mime: "image/png", caption: "Deck layout" }, { bytes: png, mime: "image/png", caption: "Pergola", concept: true }] });
+  writeFileSync("/tmp/change-order-photos.pdf", pdf2);
+  const T2 = execSync("pdftotext -raw /tmp/change-order-photos.pdf -").toString().replace(/\s+/g, " ");
+  const miss2 = ["Scope of work", "Complete the decking and build the 10 x 12 pergola.", "Grade and compact road base", "Site photos", "Deck layout", "Pergola · AI-generated concept for illustration only", "Signing record"].filter((m2) => !T2.includes(m2));
+  if (miss2.length || /cancel/i.test(T2)) { console.log("CHANGE ORDER PHOTOS FAIL:", miss2.join(" | ")); process.exit(1); } }
 console.log(`CHANGE ORDER PDF OK (${pages} page${pages > 1 ? "s" : ""})`);
