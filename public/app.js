@@ -777,7 +777,7 @@
   function modalDayPlan(d) {
     const en = L() === "en", p = dpPlan(d), lines = (S.D.estLines || []).filter((l) => !l.archived_at && (estCounts(l.unit) || flatDays(l) > 0) && (l.phase == null || Number(l.phase) === curPhaseN()));
     const lineSel = (i) => lines.length ? `<select class="in" id="dpL${i}" aria-label="${en ? "Estimate line" : "Línea"}"><option value="">${en ? "No estimate line" : "Sin línea"}</option>${lines.map((l) => `<option value="${l.id}">${esc(l.title)}</option>`).join("")}</select><input class="in" id="dpQ${i}" inputmode="decimal" placeholder="${en ? "How many" : "Cuántos"}" style="width:96px">` : "";
-    const workRow = (i) => `<div class="dprow"><input class="in" id="dpW${i}" placeholder="${en ? "e.g. Baseboard in the hallway" : "p. ej. Zoclo en el pasillo"}" aria-label="${en ? "Work item" : "Trabajo"} ${i + 1}">${team2 ? `<div class="row" style="gap:6px">${lineSel(i)}</div>` : ""}</div>`;
+    const workRow = (i) => `<div class="dprow"><textarea class="in grow oneline" id="dpW${i}" rows="1" placeholder="${en ? "e.g. Baseboard in the hallway" : "p. ej. Zoclo en el pasillo"}" aria-label="${en ? "Work item" : "Trabajo"} ${i + 1}"></textarea>${team2 ? `<div class="row" style="gap:6px">${lineSel(i)}</div>` : ""}</div>`;
     const team2 = seesProfit() || isTeam();
     openModal(`${en ? "Plan" : "Plan"} · ${fDate(d, { weekday: "short", month: "short", day: "numeric" })}`, `<span class="small">${en ? "The family sees the work and the needs, never prices. Write in English or Spanish; it's translated." : "La familia ve el trabajo y lo que se necesita, nunca precios. Escribe en español o inglés; se traduce."}</span>
       <div class="grid2"><label class="f">${en ? "Crew starts" : "Empieza"}<input class="in" type="time" id="dpT" value="${esc((p && p.start_time) || "07:00")}"></label><label class="f">${en ? "On the crew" : "Personas"}<input class="in" id="dpC" inputmode="numeric" value="${esc(p && p.crew_count != null ? String(p.crew_count) : "")}"></label></div>
@@ -825,7 +825,7 @@
   async function dayReq(id, to) {
     const en = L() === "en", x = (S.D.dayItems || []).find((y) => y.id === id); if (!x) return;
     if (to === "other_day") {
-      openModal(en ? "Another day" : "Otro día", `<span class="small">${esc(dpTitle(x))}</span><label class="f">${en ? "Your answer (the family sees it)" : "Tu respuesta (la familia la ve)"}<input class="in" id="drR" placeholder="${en ? "e.g. Tuesday works better" : "p. ej. El martes es mejor"}"></label><button class="btn primary" id="drS">${t("save")}</button>`, (m) => {
+      openModal(en ? "Another day" : "Otro día", `<span class="small">${esc(dpTitle(x))}</span><label class="f">${en ? "Your answer (the family sees it)" : "Tu respuesta (la familia la ve)"}<textarea class="in grow" id="drR" rows="3" placeholder="${en ? "e.g. Tuesday works better" : "p. ej. El martes es mejor"}"></textarea></label><button class="btn primary" id="drS">${t("save")}</button>`, (m) => {
         m.querySelector("#drR").oninput = () => (modalDirty = true);
         m.querySelector("#drS").onclick = (e) => saving(e.target, async () => { const r = await sb.from("day_items").update({ status: "other_day", reply: (val(m, "drR") || "").slice(0, 300) || null, updated_at: new Date().toISOString() }).eq("id", id); if (r.error) throw r.error; closeModal(true); toast("✓ " + t("saved")); loadAll(); });
       });
@@ -985,12 +985,12 @@
       <div class="grid2"><input class="in op" inputmode="decimal" placeholder="${en ? "+ $ (blank = no extra)" : "+ $"}" value="${o.price_delta_cents ? (o.price_delta_cents / 100).toFixed(2) : ""}"><input class="in od" type="number" placeholder="${en ? "+ days" : "+ días"}" value="${o.days_delta || ""}"></div>
       <input class="in ol" placeholder="${en ? "Product link (optional)" : "Enlace (opcional)"}" value="${esc(o.link || "")}">
       <label class="f" style="font-size:13px">${o.attachment_id ? (en ? "Photo saved. Pick a new one to replace it." : "Foto guardada. Elige otra para cambiarla.") : (en ? "Photo (optional)" : "Foto (opcional)")}<input class="in oph" type="file" accept="image/*" data-att="${esc(o.attachment_id || "")}"></label></div>`;
-    const html = (sel ? "" : `<label class="f">${t("title")}<input class="in" id="sTitle" placeholder="${en ? "Guest bath tile" : "Azulejo del baño"}"></label>
+    const html = (sel ? "" : `<label class="f">${t("title")}<textarea class="in grow oneline" id="sTitle" rows="1" placeholder="${en ? "Guest bath tile" : "Azulejo del baño"}"></textarea></label>
       <div class="grid2"><label class="f">${en ? "Needed by" : "Se necesita el"}<input class="in" type="date" id="sNeed"></label><label class="f">${en ? "Days to arrive" : "Días de entrega"}<input class="in" type="number" id="sLead" min="0"></label></div>
       <label class="f">${en ? "Who buys it" : "Quién compra"}<select class="in" id="sBuyer"><option value="lead">${en ? "The project lead" : "El encargado"}</option><option value="family">${en ? "The family" : "La familia"}</option></select></label>`) +
       `<div id="oRows" style="display:flex;flex-direction:column;gap:8px">${(prev.length ? prev : [{}, {}]).map(optRow).join("")}</div>
       <button class="btn small ghost" id="addOpt">+ ${en ? "Add option" : "Agregar opción"}</button>
-      ${sel ? `<label class="f">${t("change_note")}<input class="in" id="sNote"></label><div class="small">${en ? "Publishing new options clears the earlier choice. It stays in the approval record." : "Las nuevas opciones borran la elección anterior (queda en el registro)."}</div>` : ""}
+      ${sel ? `<label class="f">${t("change_note")}<textarea class="in grow" id="sNote" rows="3"></textarea></label><div class="small">${en ? "Publishing new options clears the earlier choice. It stays in the approval record." : "Las nuevas opciones borran la elección anterior (queda en el registro)."}</div>` : ""}
       <button class="btn primary" id="save">${t("publish")}</button>`;
     openModal(sel ? sel.title : (en ? "New finish decision" : "Nueva decisión"), html, (m) => {
       m.querySelector("#addOpt").onclick = () => { const n = m.querySelectorAll(".orow").length; if (n >= 6) return; const d = document.createElement("div"); d.innerHTML = optRow({}, n); m.querySelector("#oRows").appendChild(d.firstElementChild); };
@@ -1026,7 +1026,7 @@
       return;
     }
     const people = S.D.members.filter((p) => p.role !== "viewer");
-    openModal(en ? "Add punch item" : "Agregar pendiente", `<label class="f">${t("title")}<input class="in" id="pT" placeholder="${en ? "Touch up paint by the window" : "Retocar pintura junto a la ventana"}"></label>
+    openModal(en ? "Add punch item" : "Agregar pendiente", `<label class="f">${t("title")}<textarea class="in grow oneline" id="pT" rows="1" placeholder="${en ? "Touch up paint by the window" : "Retocar pintura junto a la ventana"}"></textarea></label>
       <label class="f">${t("room")}<select class="in" id="pR"><option value="">—</option>${S.D.rooms.map((r) => `<option value="${r.id}">${esc(r.name)}</option>`).join("")}</select></label>
       <div class="grid2"><label class="f">${t("assign_to")}<select class="in" id="pO">${people.map((p) => `<option value="${esc(p.email)}" ${p.role === "lead" ? "selected" : ""}>${esc(p.name || p.email)}</option>`).join("")}</select></label><label class="f">${t("due")}<input class="in" type="date" id="pD"></label></div>
       <label class="f">${en ? "Photo (optional)" : "Foto (opcional)"}<input class="in" type="file" id="pPh" accept="image/*" multiple></label>
@@ -1113,7 +1113,7 @@
     if (x && x.kind === "quote") return modalQuoteView(x);
     const en = L() === "en";
     if (!x) {
-      openModal(en ? "What needs to be done" : "Qué hay que hacer", `<label class="f">${en ? "What" : "Qué"}<input class="in" id="iT" placeholder="${en ? "Patch the hole by the window" : "Resanar el hoyo junto a la ventana"}"></label>
+      openModal(en ? "What needs to be done" : "Qué hay que hacer", `<label class="f">${en ? "What" : "Qué"}<textarea class="in grow oneline" id="iT" rows="1" placeholder="${en ? "Patch the hole by the window" : "Resanar el hoyo junto a la ventana"}"></textarea></label>
         <label class="f">${en ? "Details (optional)" : "Detalles (opcional)"}<textarea class="in" id="iN" rows="3"></textarea></label>
         <label class="f">${en ? "Photos (optional)" : "Fotos (opcional)"}<input class="in" type="file" id="iPh" accept="image/*" multiple></label>
         <div class="small">${en ? "The project lead gets an alert and will add it to the schedule, or explain if it needs a price change." : "El encargado recibe un aviso y lo agrega a la agenda, o explica si cambia el precio."}</div>
@@ -1141,7 +1141,7 @@
       ${S.role !== "viewer" ? `<button class="btn small ghost" data-act="add-photo" data-pk="room_item" data-id="${x.id}" style="align-self:flex-start">+ ${t("photo")}</button>` : ""}
       ${isTeam() && x.status !== "done" ? `<div class="f" style="font-size:13px;font-weight:600">${en ? "Answer" : "Responder"}</div>
         <div class="row" style="flex-wrap:wrap">${x.status !== "scheduled" ? `<button class="btn primary small" id="iSched">${en ? "Add to schedule" : "Agregar a la agenda"}</button>` : ""}<button class="btn ghost small" id="iDone">${en ? "Mark done" : "Marcar hecho"}</button>${x.status !== "not_doing" ? `<button class="btn ghost small" id="iNo">${en ? "Not doing" : "No se hará"}</button>` : ""}</div>
-        <label class="f">${en ? "Note to the family (needed for Not doing)" : "Nota para la familia (necesaria para No se hará)"}<input class="in" id="iResp" value="${esc(x.response || "")}" placeholder="${en ? "Needs a price change. I'll send one." : "Cambia el precio. Te mando el cambio."}"></label>` : ""}
+        <label class="f">${en ? "Note to the family (needed for Not doing)" : "Nota para la familia (necesaria para No se hará)"}<textarea class="in grow" id="iResp" rows="3" placeholder="${en ? "Needs a price change. I'll send one." : "Cambia el precio. Te mando el cambio."}">${esc(x.response || "")}</textarea></label>` : ""}
       ${mine ? `<button class="btn ghost small" id="iEdit" style="align-self:flex-start">${en ? "Edit" : "Editar"}</button>` : ""}`, (m) => {
       const answer = (status, btn, extra) => saving(btn, async () => {
         const resp = (m.querySelector("#iResp") || {}).value || "";
@@ -1154,7 +1154,7 @@
       const dn = m.querySelector("#iDone"); if (dn) dn.onclick = (e) => answer("done", e.target);
       const no = m.querySelector("#iNo"); if (no) no.onclick = (e) => answer("not_doing", e.target);
       const ed = m.querySelector("#iEdit");
-      if (ed) ed.onclick = () => openModal(en ? "Edit" : "Editar", `<label class="f">${en ? "What" : "Qué"}<input class="in" id="eT" value="${esc(x.title)}"></label><label class="f">${en ? "Details" : "Detalles"}<textarea class="in" id="eN" rows="3">${esc(x.notes || "")}</textarea></label><button class="btn primary" id="save">${t("save")}</button>`, (m2) => {
+      if (ed) ed.onclick = () => openModal(en ? "Edit" : "Editar", `<label class="f">${en ? "What" : "Qué"}<textarea class="in grow oneline" id="eT" rows="1">${esc(x.title)}</textarea></label><label class="f">${en ? "Details" : "Detalles"}<textarea class="in" id="eN" rows="3">${esc(x.notes || "")}</textarea></label><button class="btn primary" id="save">${t("save")}</button>`, (m2) => {
         m2.querySelector("#save").onclick = (e) => saving(e.target, async () => { const r = await sb.from("room_items").update({ title: val(m2, "eT"), notes: val(m2, "eN") || null }).eq("id", x.id); if (r.error) throw r.error; trItem(x.id); });
       });
     });
@@ -1591,7 +1591,7 @@
             <div class="grid2"><label class="f">Store SKU<input class="in" id="sfSku" inputmode="numeric" value="${esc(f.sku || "")}"></label><label class="f">${en ? "Color / finish" : "Color / acabado"}<input class="in" id="sfColor" value="${esc(f.color || "")}"></label></div></details>
           <div class="f">${en ? "Which list?" : "¿En qué lista?"}<div class="chips" style="flex-wrap:wrap;margin-top:6px">${chips.map(([k, lb]) => `<button class="chip ${k === listKey ? "" : "c-mute"}" ${k === listKey ? 'style="background:var(--primary);color:#fff"' : ""} data-list="${esc(k)}" aria-pressed="${k === listKey}">${esc(lb)}</button>`).join("")}<button class="chip c-mute" data-list="new">+ ${en ? "New list" : "Nueva lista"}</button></div></div>
           ${st.newList ? `<label class="f">${en ? "New list name" : "Nombre de la lista"}<input class="in" id="sfNewList" placeholder="${en ? "e.g. Lighting ideas" : "ej. Ideas de luces"}" value="${esc(st.newListName || "")}"></label>` : ""}
-          <div class="grid2" style="grid-template-columns:110px 1fr"><label class="f">${en ? "How many" : "Cuántos"}<input class="in" id="sfQty" inputmode="decimal" value="${esc(String(f.qty || 1))}"></label><label class="f">${en ? "Note for the project lead" : "Nota para el encargado"}<input class="in" id="sfNote" value="${esc(f.note || "")}"></label></div>
+          <div class="grid2" style="grid-template-columns:110px 1fr"><label class="f">${en ? "How many" : "Cuántos"}<input class="in" id="sfQty" inputmode="decimal" value="${esc(String(f.qty || 1))}"></label><label class="f">${en ? "Note for the project lead" : "Nota para el encargado"}<textarea class="in grow" id="sfNote" rows="3">${esc(f.note || "")}</textarea></label></div>
           <button class="btn primary" id="sfAsk">${en ? "Project lead, please get this" : "Encargado, consíguelo por favor"}</button>
           ${!existing || existing.status === "saved" ? `<button class="btn ghost" id="sfSave">${en ? "Just save it to my wishlist" : "Solo guardarlo en mi lista"}</button>` : ""}
           ${existing ? `<button class="btn ghost" id="sfRemove" style="color:var(--err)">${en ? "Remove from wishlist" : "Quitar de la lista"}</button>` : ""}
@@ -1743,7 +1743,7 @@
         <label class="f">${en ? "Status" : "Estado"}<select class="in" id="mSt">${Object.keys(MAT_ST).map((k) => `<option value="${k}" ${k === (x.status || "to_buy") ? "selected" : ""}>${MAT_ST[k][en ? 0 : 1]}</option>`).join("")}</select></label></div>
       <div class="grid2"><label class="f">${en ? "Order / quote #" : "Pedido / cotización #"}<input class="in" id="mR" value="${esc(x.order_ref || "")}"></label><label class="f">${en ? "Arrives" : "Llega"}<input class="in" type="date" id="mE" value="${esc(x.eta || "")}"></label></div>
       <label class="f">${en ? "For which work" : "Para qué trabajo"}<select class="in" id="mW">${workOptions(x.activity_id || actId)}</select></label>
-      <label class="f">${en ? "Notes" : "Notas"}<input class="in" id="mNo" value="${esc(x.notes || "")}"></label>
+      <label class="f">${en ? "Notes" : "Notas"}<textarea class="in grow" id="mNo" rows="3">${esc(x.notes || "")}</textarea></label>
       <button class="btn primary" id="save">${t("save")}</button>${x.id ? `<button class="btn ghost" id="arch">${en ? "Remove from list" : "Quitar de la lista"}</button>` : ""}`, (m) => {
       let parsed = x.link ? { url: x.link, item_no: x.item_no || null } : null;
       const readLink = () => {
@@ -2112,7 +2112,7 @@
     const defOn = (i) => !/Moving furniture|Leveling|Wallpaper|Plumbing changes|New wiring|Dimmer|Mover muebles|Nivelar|papel|plomería|Cableado/i.test(inc[i][0]);
     const scope = [p0.name ? `${p0.name}${p0.store ? " (" + p0.store + ")" : ""}` : itemText(x, "title"), qRows(Object.assign({}, x)).map(([k, v]) => `${k}: ${v}`).join(". ")].filter(Boolean).join(". ");
     const good = addDays(today(), 14);
-    openModal(en ? "Give a price" : "Dar precio", `<label class="f">${en ? "Title the family sees" : "Título (la familia lo ve)"}<input class="in" id="kT" value="${esc((p0.name || qLabel(x.category)) + (en ? "" : ""))}"></label>
+    openModal(en ? "Give a price" : "Dar precio", `<label class="f">${en ? "Title the family sees" : "Título (la familia lo ve)"}<textarea class="in grow oneline" id="kT" rows="1">${esc((p0.name || qLabel(x.category)) + (en ? "" : ""))}</textarea></label>
       <label class="f">${en ? "What you'll do" : "Qué se va a hacer"}<textarea class="in" id="kS" rows="3">${esc(scope)}</textarea></label>
       <div class="grid2"><label class="f">${en ? "Price installed ($)" : "Precio instalado ($)"}<input class="in" id="kP" inputmode="decimal"></label><label class="f">${en ? "Extra days" : "Días extra"}<input class="in" id="kD" type="number" value="0"></label></div>
       <div class="f" style="font-size:13px;font-weight:600">${en ? "What's included? Anything unchecked shows as Not included." : "¿Qué incluye? Lo que no marques sale como No incluye."}</div>
@@ -2324,7 +2324,7 @@
     const qs = [["price", "The price", "El precio"], ["days", "The number of days", "Los días"], ["scope", "The work in the contract (even at $0)", "El trabajo del contrato (aunque sea $0)"]];
     openModal((AGR_TEMPLATES[kind] || AGR_TEMPLATES.other)[en ? 0 : 1], `${m0 ? `<section class="card" style="gap:4px"><span class="small">${esc(nameOf(m0.author_email))} · ${esc(fAgo(m0.created_at))}</span><span>“${esc(msgText(m0))}”</span></section>` : ""}
       ${kind === "plan_approval" ? `<label class="f">${en ? "Which plan" : "Qué plano"}<select class="in" id="gDoc">${(S.D.documents || []).map((d) => `<option value="${d.id}">${esc(d.title || d.name || "")}</option>`).join("")}</select></label>` : ""}
-      <label class="f">${en ? "Short title" : "Título corto"}<input class="in" id="gT" value="${esc(pre[0])}"></label>
+      <label class="f">${en ? "Short title" : "Título corto"}<textarea class="in grow oneline" id="gT" rows="1">${esc(pre[0])}</textarea></label>
       <label class="f">${en ? "What was agreed" : "Lo que acordaron"} <span class="small">(${en ? "the family sees it in English" : "la familia lo ve en inglés"})</span><textarea class="in" id="gS" rows="3">${esc(pre[1])}</textarea></label>
       ${kind === "final_signoff" || kind === "plan_approval" ? "" : `<div class="f" style="font-size:13px;font-weight:600">${en ? "Does it change any of these?" : "¿Cambia algo de esto?"}</div>
       <div class="chips">${qs.map(([k, e2, s2]) => `<button type="button" class="pill" data-q="${k}" aria-pressed="false">${en ? e2 : s2}</button>`).join("")}</div>`}
@@ -2627,7 +2627,7 @@
   }
   function modalPhaseRename() {
     const en = L() === "en", n = curPhaseN(), cur = (phaseRow(n) || {}).name || "";
-    openModal(en ? `Rename Phase ${n}` : `Renombrar Fase ${n}`, `<label class="f">${en ? "What is this phase?" : "¿Qué es esta fase?"}<input class="in" id="prN" value="${esc(/^phase \d+$/i.test(cur) ? "" : cur)}" placeholder="${en ? "Front yard demo" : "Demolición del frente"}"></label>
+    openModal(en ? `Rename Phase ${n}` : `Renombrar Fase ${n}`, `<label class="f">${en ? "What is this phase?" : "¿Qué es esta fase?"}<textarea class="in grow oneline" id="prN" rows="1" placeholder="${en ? "Front yard demo" : "Demolición del frente"}">${esc(/^phase \d+$/i.test(cur) ? "" : cur)}</textarea></label>
       <button class="btn primary" id="prS">${t("save")}</button>`, (m) => {
       m.querySelector("#prS").onclick = (e) => saving(e.target, async () => {
         const x = await sb.rpc("rename_phase", { p_project: S.project.id, p_n: n, p_name: val(m, "prN") });
@@ -2646,7 +2646,7 @@
     const estTxt = `${fMoney(T.total)}${needed.map((l) => ` + ${l.title.toLowerCase()} ${en ? "as needed" : "según se necesite"}`).join("")}${T.atCost ? (en ? " + materials" : " + materiales") : ""}`;
     openModal(en ? `Change order · Phase ${n}` : `Orden de cambio · Fase ${n}`, `<span class="small">${en ? `Adds this work to ${esc(famName())}'s signed ${bc ? `contract A-${bc.number}` : "contract"}. Same terms; only the work and prices below are new.` : "Se agrega al contrato firmado. Mismos términos."}</span>
       <div class="card" style="gap:4px">${base.map((l) => `<div class="rowh small"><span>${esc(l.title)}</span><b style="color:var(--ink);text-align:right">${esc(priceTxt(l))}${!estFree(l.unit) && !asNeeded(l) && l.unit !== "lump" ? ", " + (en ? "about " : "aprox. ") + qtyTxt(l.est_qty, l.unit) : ""}</b></div>`).join("")}<div class="rowh"><span>${en ? "Estimated" : "Estimado"}</span><b>${esc(estTxt)}</b></div></div>
-      <label class="f">${en ? "What's the work (one line)" : "Qué trabajo es (una línea)"}<input class="in" id="coW" value="${esc(((phaseRow(n) || {}).name && !/^phase \d+$/i.test(phaseRow(n).name) ? phaseRow(n).name : ""))}" placeholder="${en ? "Demolish and haul off the front yard hardscape" : "Demoler el frente"}"></label>
+      <label class="f">${en ? "What's the work (one line)" : "Qué trabajo es (una línea)"}<textarea class="in grow oneline" id="coW" rows="1" placeholder="${en ? "Demolish and haul off the front yard hardscape" : "Demoler el frente"}">${esc(((phaseRow(n) || {}).name && !/^phase \d+$/i.test(phaseRow(n).name) ? phaseRow(n).name : ""))}</textarea></label>
       <button class="btn ghost" id="coP">${ic("file", 18, 2)} ${en ? "Preview the change order" : "Vista previa"}</button>
       <button class="btn primary" id="coN">${en ? "Next: sign" : "Siguiente: firmar"}</button>`, (m) => {
       const row = () => {
@@ -2755,7 +2755,7 @@
     const open = [missingLaborDays().some((m) => inPhase(m.cur.visit_date, n)) && (en ? "some work days have no crew hours" : "días sin horas"), r.unbilled && (en ? `${fMoney(r.unbilled)} isn't billed` : "trabajo sin cobrar"),
       r.owed && (en ? `${fMoney(r.owed)} isn't paid yet` : "falta pago"), !fb && (en ? "no final bill sent" : "sin factura final"), looseReceipts().length && (en ? "receipts not sorted" : "recibos sin ordenar")].filter(Boolean);
     const cur = (phaseRow(n) || {}).name || "";
-    openModal(en ? `Close out Phase ${n}` : `Cerrar Fase ${n}`, `<label class="f">${en ? "Name this phase" : "Nombre de la fase"}<input class="in" id="pcN" value="${esc(cur)}" placeholder="${en ? "Demo" : "Demolición"}"></label>
+    openModal(en ? `Close out Phase ${n}` : `Cerrar Fase ${n}`, `<label class="f">${en ? "Name this phase" : "Nombre de la fase"}<textarea class="in grow oneline" id="pcN" rows="1" placeholder="${en ? "Demo" : "Demolición"}">${esc(cur)}</textarea></label>
       <label class="f">${en ? "Last day of this phase" : "Último día"}<input class="in" type="date" id="pcD" value="${today()}"></label>
       ${open.length ? `<div class="card warnc" style="gap:4px"><b>${en ? "Still open" : "Pendiente"}</b><span class="small" style="color:var(--ink)">${esc(open.join(" · "))}. ${en ? "You can close anyway; the report is saved as it stands now." : "Puedes cerrar igual."}</span></div>` : `<span class="small">✓ ${en ? "Everything is done." : "Todo listo."}</span>`}
       <div class="kvrow"><span>${en ? "Profit" : "Ganancia"}</span><b class="num">${r.profit < 0 ? "−" + fMoney(-r.profit) : fMoney(r.profit)}${r.margin != null ? " · " + r.margin + "%" : ""}</b></div>
@@ -2771,7 +2771,7 @@
   }
   function modalPhaseStart() {
     const en = L() === "en", n = curPhaseN() + 1;
-    openModal(en ? `Start Phase ${n}` : `Empezar Fase ${n}`, `<label class="f">${en ? "What is this phase?" : "¿Qué es esta fase?"}<input class="in" id="psN" placeholder="${en ? "Landscaping" : "Jardinería"}"></label>
+    openModal(en ? `Start Phase ${n}` : `Empezar Fase ${n}`, `<label class="f">${en ? "What is this phase?" : "¿Qué es esta fase?"}<textarea class="in grow oneline" id="psN" rows="1" placeholder="${en ? "Landscaping" : "Jardinería"}"></textarea></label>
       <label class="f">${en ? "First day" : "Primer día"}<input class="in" type="date" id="psD" value="${addDays(phaseRange(n - 1).to || today(), 1)}"></label>
       <span class="small">${en ? "Next: Office > Estimate to write this phase's lines, then make its contract." : "Luego: Oficina > Presupuesto."}</span>
       <button class="btn primary" id="psS">${en ? "Start it" : "Empezar"}</button>`, (m) => {
@@ -3203,6 +3203,11 @@
     m.querySelector("[data-x]").onclick = () => closeModal();
     document.body.style.overflow = "hidden";
     if (onReady) onReady(m);
+    // Text boxes wrap and grow as you type (2026-12-19, Marc): see everything you're writing. One-line boxes skip Enter.
+    const growTa = (ta) => { ta.style.height = "auto"; ta.style.height = Math.min(ta.scrollHeight + 2, Math.round(window.innerHeight * 0.5)) + "px"; };
+    m.querySelectorAll("textarea").forEach((ta) => requestAnimationFrame(() => growTa(ta)));
+    m.addEventListener("input", (e) => { if (e.target.tagName === "TEXTAREA") growTa(e.target); });
+    m.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing && e.target.classList && e.target.classList.contains("oneline")) e.preventDefault(); });
     m.querySelectorAll("[data-act]").forEach((b) => { if (!b.onclick) b.onclick = (e) => { e.preventDefault(); act(b.dataset.act, b); }; }); // photo buttons inside pop-ups
     const f = m.querySelector("input,select,textarea,button:not([data-x])"); if (f) setTimeout(() => f.focus(), 30);
     return m;
@@ -3298,7 +3303,7 @@
     const editing = !!a.id;
     if (editing && !isTeam()) return modalActivityView(a);
     const v = editing ? S.D.visits.find((x) => x.activity_id === a.id) : null;
-    const html = `<label class="f">${t("title")}<input class="in" id="aTitle" value="${esc(a.title || "")}" placeholder="${L() === "en" ? "Downstairs painting" : "Pintura de abajo"}"></label>
+    const html = `<label class="f">${t("title")}<textarea class="in grow oneline" id="aTitle" rows="1" placeholder="${L() === "en" ? "Downstairs painting" : "Pintura de abajo"}">${esc(a.title || "")}</textarea></label>
       <div class="grid2"><label class="f">${t("trade")}<select class="in" id="aTrade">${TRADES.map((x) => `<option value="${x}" ${a.trade === x ? "selected" : ""}>${esc(workLabel(x))}</option>`).join("")}</select></label>
       <label class="f">${t("done_by")}<input class="in" id="aBy" value="${esc(a.done_by && a.done_by !== "crew" ? a.done_by : "")}" placeholder="${L() === "en" ? "Project lead's crew" : "Equipo del encargado"}"></label></div>
       <div class="f" style="font-size:13px;font-weight:600">${t("rooms")}</div>${roomPicker(a.room_ids)}
@@ -3310,7 +3315,7 @@
       ${editing ? `<label class="f">${L() === "en" ? "Progress" : "Avance"} (%)<input class="in" type="number" min="0" max="100" step="10" id="aProg" value="${a.progress || 0}"></label>` : ""}
       <section class="card" id="aScope" style="gap:8px"><h2>${L() === "en" ? "What's included" : "Qué incluye"}</h2>
         <div class="grid2">${(SCOPE.electrical).map(([k, e, sp]) => `<label class="f">${L() === "en" ? e : sp}<input class="in sc" type="number" min="0" inputmode="numeric" data-k="${k}" value="${esc(String(((a.scope_items || {})[k]) || ""))}" placeholder="0"></label>`).join("")}</div>
-        <label class="f">${L() === "en" ? "Other (optional)" : "Otro (opcional)"}<input class="in" id="aScOther" value="${esc((a.scope_items || {}).other || "")}" placeholder="${L() === "en" ? "1 dimmer, new breaker" : "1 dimmer, breaker nuevo"}"></label>
+        <label class="f">${L() === "en" ? "Other (optional)" : "Otro (opcional)"}<textarea class="in grow" id="aScOther" rows="3" placeholder="${L() === "en" ? "1 dimmer, new breaker" : "1 dimmer, breaker nuevo"}">${esc((a.scope_items || {}).other || "")}</textarea></label>
         <div class="small">${L() === "en" ? "The family sees this list so they know exactly what's being done." : "La familia ve esta lista para que sepan exactamente qué se hace."}</div></section>
       <section class="card" style="padding:4px 14px;gap:0" id="aImpact">
         <label class="check" data-imp="dust">${L() === "en" ? "Dusty (sanding, drywall, tile cutting)" : "Hace polvo"}<input type="checkbox" id="aDust" ${a.dust ? "checked" : ""}></label>
@@ -3322,7 +3327,7 @@
       ${!editing ? `<section class="card"><h2>${L() === "en" ? "First crew visit" : "Primera visita"}</h2>
         <div class="grid2"><label class="f">${t("date")}<input class="in" type="date" id="vDate" value="${today()}"></label><label class="f">${L() === "en" ? "Work ends at" : "Terminan a las"}<input class="in" type="time" id="vUntil" value="18:00"></label></div>
         <div class="grid2"><label class="f">${L() === "en" ? "Arrival window starts" : "Llegan desde"}<input class="in" type="time" id="vFrom" value="07:00"></label><label class="f">${L() === "en" ? "Arrival window ends" : "Llegan a más tardar"}<input class="in" type="time" id="vTo" value="08:00"></label></div>
-        <label class="f">${t("prep")}<input class="in" id="vPrep" placeholder="${L() === "en" ? "Clear furniture from the walls" : "Retirar muebles de las paredes"}"></label>
+        <label class="f">${t("prep")}<textarea class="in grow" id="vPrep" rows="3" placeholder="${L() === "en" ? "Clear furniture from the walls" : "Retirar muebles de las paredes"}"></textarea></label>
         <div class="grid2"><label class="f">${t("shutoff")}<select class="in" id="vShut"><option value="">${t("none")}</option><option value="water">${t("water")}</option><option value="power">${t("power")}</option></select></label>
         <label class="check" style="border:0">${t("needs_access")}<input type="checkbox" id="vAccess" checked></label></div>
         <label class="check" style="border:0">${L() === "en" ? "Repeat every day through the end date" : "Repetir cada día hasta la fecha final"}<input type="checkbox" id="vRepeat"></label></section>` : v ? `<button class="btn ghost" data-go-visit="${v.id}">${L() === "en" ? "Open crew visit" : "Abrir visita"}</button>` : ""}
@@ -3389,10 +3394,10 @@
     const html = `<div class="grid2"><label class="f">${t("date")}<input class="in" type="date" id="vDate" value="${esc(cur.visit_date)}"></label><label class="f">${L() === "en" ? "Work ends at" : "Terminan a las"}<input class="in" type="time" id="vUntil" value="${esc((cur.work_until || "").slice(0, 5))}"></label></div>
       <div class="grid2"><label class="f">${L() === "en" ? "Arrival window starts" : "Llegan desde"}<input class="in" type="time" id="vFrom" value="${esc((cur.arrive_from || "").slice(0, 5))}"></label><label class="f">${L() === "en" ? "Arrival window ends" : "Llegan a más tardar"}<input class="in" type="time" id="vTo" value="${esc((cur.arrive_to || "").slice(0, 5))}"></label></div>
       <div class="f" style="font-size:13px;font-weight:600">${t("rooms")}</div>${roomPicker(cur.room_ids)}
-      <label class="f">${t("prep")}<input class="in" id="vPrep" value="${esc(cur.prep || "")}"></label>
+      <label class="f">${t("prep")}<textarea class="in grow" id="vPrep" rows="3">${esc(cur.prep || "")}</textarea></label>
       <div class="grid2"><label class="f">${t("shutoff")}<select class="in" id="vShut"><option value="">${t("none")}</option><option value="water" ${cur.shutoff === "water" ? "selected" : ""}>${t("water")}</option><option value="power" ${cur.shutoff === "power" ? "selected" : ""}>${t("power")}</option></select></label>
       <label class="check" style="border:0">${t("needs_access")}<input type="checkbox" id="vAccess" ${cur.needs_access ? "checked" : ""}></label></div>
-      <label class="f">${t("change_note")}<input class="in" id="vNote" placeholder="${L() === "en" ? "Arrival moved to 9 AM" : "La llegada cambió a las 9"}"></label>
+      <label class="f">${t("change_note")}<textarea class="in grow" id="vNote" rows="3" placeholder="${L() === "en" ? "Arrival moved to 9 AM" : "La llegada cambió a las 9"}"></textarea></label>
       <label class="check" style="border:0">${t("by_phone")}<input type="checkbox" id="vPhone"></label>
       <div class="small">${L() === "en" ? "Publishing makes a new version. Earlier access confirmations stop counting, and the family is asked again." : "Publicar crea una nueva versión. La familia confirma otra vez."}</div>
       <div class="row"><button class="btn primary" id="save">${t("publish")}</button><button class="btn ghost" id="cancelVisit" style="color:var(--err);border-color:var(--err)">${L() === "en" ? "Cancel visit" : "Cancelar visita"}</button></div>`;
@@ -3418,7 +3423,7 @@
     const v = S.D.visits.find((x) => x.id === visitId); const cur = v && curVersion(v);
     const html = `<div class="grid2"><label class="f">${t("date")}<input class="in" type="date" id="sDate" value="${esc(cur ? cur.visit_date : today())}"></label><span></span></div>
       <div class="grid2"><label class="f">${t("from")}<input class="in" type="time" id="sFrom" value="09:00"></label><label class="f">${t("to")}<input class="in" type="time" id="sTo" value="10:00"></label></div>
-      <label class="f">${t("reason")}<input class="in" id="sWhy"></label>
+      <label class="f">${t("reason")}<textarea class="in grow" id="sWhy" rows="3"></textarea></label>
       <button class="btn primary" id="save">${t("send")}</button><div class="small">${t("decision_note")}</div>`;
     openModal(t("suggest_time"), html, (m) => {
       m.querySelector("#save").onclick = (e) => saving(e.target, async () => {
@@ -3440,7 +3445,7 @@
     const html = `<div class="f" style="font-size:13px;font-weight:600">${t("room")}</div>
       <div class="chips"><button type="button" class="pill" data-whole aria-pressed="true">${t("whole_house")}</button>${S.D.rooms.map((r) => `<button type="button" class="pill" data-one="${r.id}" aria-pressed="false">${esc(r.name)}</button>`).join("")}</div>
       <div class="grid2"><label class="f">${t("from")}<input class="in" type="date" id="bFrom" value="${today()}"></label><label class="f">${t("to")}<input class="in" type="date" id="bTo" value="${today()}"></label></div>
-      <label class="f">${t("reason")}<input class="in" id="bWhy"></label><button class="btn primary" id="save">${t("save")}</button>`;
+      <label class="f">${t("reason")}<textarea class="in grow" id="bWhy" rows="3"></textarea></label><button class="btn primary" id="save">${t("save")}</button>`;
     openModal(t("add_unavailable").replace("+ ", ""), html, (m) => {
       let room = null;
       m.querySelectorAll("[data-whole],[data-one]").forEach((b) => (b.onclick = () => { room = b.dataset.one || null; m.querySelectorAll("[data-whole],[data-one]").forEach((x) => x.setAttribute("aria-pressed", x === b)); modalDirty = true; }));
@@ -3470,7 +3475,7 @@
       return;
     }
     const people = S.D.members.filter((p) => p.status !== "removed" && p.role !== "viewer");
-    openModal(t("add_task").replace("+ ", ""), `<label class="f">${t("title")}<input class="in" id="tTitle" placeholder="${L() === "en" ? "Clear living room furniture" : "Mover muebles de la sala"}"></label>
+    openModal(t("add_task").replace("+ ", ""), `<label class="f">${t("title")}<textarea class="in grow oneline" id="tTitle" rows="1" placeholder="${L() === "en" ? "Clear living room furniture" : "Mover muebles de la sala"}"></textarea></label>
       <div class="f" style="font-size:13px;font-weight:600">${t("assign_to")}</div>
       <section class="card" style="padding:4px 14px;gap:0">${people.map((p) => `<label class="check">${esc(p.name || p.email)}<span class="small" style="margin-left:auto;margin-right:10px">${esc(t(p.role))}</span><input type="checkbox" class="tWho" value="${esc(p.email)}"></label>`).join("")}</section>
       <div class="small" id="tWhoNote">${L() === "en" ? "Pick one or more. If you pick more than one, only one of them has to do it." : "Elige una o más personas. Si eliges varias, solo una tiene que hacerlo."}</div>
@@ -3601,7 +3606,7 @@
   const moneyRow = (r) => `<div class="card mrow" data-n="${r.n}" style="padding:10px;gap:6px"><b>#${r.n}${r.approved_at ? " · ✓" : ""}</b><div class="grid2"><input class="in ml" placeholder="${esc(t("label"))}" value="${esc(r.label || "")}" ${r.approved_at ? "disabled" : ""}><input class="in ma" placeholder="$" inputmode="decimal" value="${r.amount_cents ? (r.amount_cents / 100).toFixed(2) : ""}" ${r.approved_at ? "disabled" : ""}></div><input class="in mt" placeholder="${L() === "en" ? "When (e.g. after painting)" : "Cuándo"}" value="${esc(r.trigger_note || "")}" ${r.approved_at ? "disabled" : ""}></div>`;
 
   function modalChange(fromMsg) {
-    openModal(L() === "en" ? "New change" : "Nuevo cambio", `<label class="f">${t("title")}<input class="in" id="cTitle"></label>
+    openModal(L() === "en" ? "New change" : "Nuevo cambio", `<label class="f">${t("title")}<textarea class="in grow oneline" id="cTitle" rows="1"></textarea></label>
       <label class="f">${L() === "en" ? "Scope" : "Alcance"}<textarea class="in" id="cScope">${esc(fromMsg ? msgText(fromMsg) : "")}</textarea></label>
       <div class="grid2"><label class="f">${L() === "en" ? "Price ($, blank = pending)" : "Precio ($)"}<input class="in" id="cPrice" inputmode="decimal"></label><label class="f">${L() === "en" ? "Days added (blank = pending)" : "Días extra"}<input class="in" id="cDays" type="number"></label></div>
       ${moneyReady() ? `<label class="f">🔒 ${L() === "en" ? "Your cost ($, team only, never shown to the family)" : "Tu costo ($, solo el equipo)"}<input class="in" id="cCost" inputmode="decimal"></label>` : ""}
@@ -3707,7 +3712,7 @@
     return new Promise((resolve) => {
       const url = URL.createObjectURL(blob);
       const m = openModal(t("markup"), `<div class="mk"><canvas id="mkc"></canvas></div><div class="row"><button class="btn ghost small" id="mkUndo">${L() === "en" ? "Undo" : "Deshacer"}</button><button class="btn ghost small" id="mkCircle">○</button><button class="btn ghost small" id="mkArrow">➚</button><button class="btn ghost small" id="mkPen">✎</button></div>
-        <label class="f">${L() === "en" ? "Caption (optional)" : "Nota (opcional)"}<input class="in" id="mkCap"></label><button class="btn primary" id="mkDone">${t("send")}</button>`);
+        <label class="f">${L() === "en" ? "Caption (optional)" : "Nota (opcional)"}<textarea class="in grow" id="mkCap" rows="3"></textarea></label><button class="btn primary" id="mkDone">${t("send")}</button>`);
       const cv = m.querySelector("#mkc"); const ctx = cv.getContext("2d"); const img = new Image();
       let tool = "circle", strokes = [], cur = null;
       img.onload = () => { cv.width = img.naturalWidth; cv.height = img.naturalHeight; draw(); };
@@ -4060,7 +4065,7 @@
       case "pay-copy": try { await navigator.clipboard.writeText(el.dataset.v); toast(L() === "en" ? "Copied" : "Copiado"); } catch (e) { toast(el.dataset.v); } break;
       case "pay-received": modalPayReceived(S.D.payments.find((x) => x.id === id)); break;
       case "add-doc": {
-        openModal(t("upload_doc"), `<label class="f">${t("title")}<input class="in" id="dTitle"></label><label class="f">${L() === "en" ? "Type" : "Tipo"}<select class="in" id="dKind">${["contract", "permit", "invoice", "change_order", "warranty", "other"].map((k) => `<option value="${k}">${k}</option>`).join("")}</select></label>
+        openModal(t("upload_doc"), `<label class="f">${t("title")}<textarea class="in grow oneline" id="dTitle" rows="1"></textarea></label><label class="f">${L() === "en" ? "Type" : "Tipo"}<select class="in" id="dKind">${["contract", "permit", "invoice", "change_order", "warranty", "other"].map((k) => `<option value="${k}">${k}</option>`).join("")}</select></label>
           <label class="check">${t("private_team")}<input type="checkbox" id="dPriv"></label><input type="file" id="dFile" accept="application/pdf,image/*"><button class="btn primary" id="save">${t("save")}</button>`, (m) => {
           m.querySelector("#save").onclick = (e) => saving(e.target, async () => {
             const f = m.querySelector("#dFile").files[0]; if (!f) throw new Error(L() === "en" ? "Choose a file." : "Elige un archivo.");
@@ -4357,9 +4362,9 @@
   function modalEstLine(l, addon) {
     const en = L() === "en", isNew = !l; l = l || { section: addon ? "addon" : "base", unit: "day", unit_price_cents: 0, est_qty: 1 };
     const c = l.id && (S.D.estCosts || []).find((x) => x.line_id === l.id);
-    openModal(isNew ? (addon ? (en ? "New add-on" : "Nuevo extra") : (en ? "New line" : "Nueva línea")) : esc(l.title), `
-      <label class="f">${en ? "What it is" : "Qué es"}<input class="in" id="elT" value="${esc(l.title || "")}" placeholder="${en ? "Demolition and removal" : "Demolición y retiro"}"></label>
-      <label class="f">${en ? "Details the family sees (optional)" : "Detalles (opcional)"}<input class="in" id="elD" value="${esc(l.details || "")}"></label>
+    openModal(isNew ? (addon ? (en ? "New add-on" : "Nuevo extra") : (en ? "New line" : "Nueva línea")) : (en ? "Edit line" : "Editar línea"), `
+      <label class="f">${en ? "What it is (short title)" : "Qué es (título corto)"}<textarea class="in grow oneline" id="elT" rows="1" maxlength="300" placeholder="${en ? "Demolition and removal" : "Demolición y retiro"}">${esc(l.title || "")}</textarea></label>
+      <label class="f">${en ? "Details the family sees (optional)" : "Detalles (opcional)"}<textarea class="in grow" id="elD" rows="4" placeholder="${en ? "What's included, materials, notes for the homeowner…" : "Qué incluye, materiales, notas…"}">${esc(l.details || "")}</textarea></label>
       <label class="f">${en ? "Priced" : "Precio"}<select class="in" id="elU">${Object.keys(EST_UNITS).map((k) => `<option value="${k}" ${l.unit === k ? "selected" : ""}>${esc(unitTxt(k))}</option>`).join("")}</select></label>
       <div class="grid2"><label class="f">${en ? "Price ($)" : "Precio ($)"}<input class="in" id="elP" inputmode="decimal" value="${l.unit_price_cents ? (l.unit_price_cents / 100).toString() : ""}"></label><label class="f" id="elDw">${en ? "Days of labor (optional)" : "Días de trabajo (opcional)"}<input class="in" id="elDy" inputmode="decimal" placeholder="${en ? "e.g. 4" : "p. ej. 4"}" value="${l.est_days ? esc(String(l.est_days)) : ""}"></label><label class="f" id="elQw">${en ? "Estimated how many (blank = as needed)" : "Cuántos (vacío = según se necesite)"}<input class="in" id="elQ" placeholder="${en ? "As needed" : "Según se necesite"}" inputmode="decimal" value="${esc(String(l.est_qty ?? 1))}"></label></div>
       <label class="f">${en ? "Your cost per unit ($) · owners only, never shown to the family" : "Tu costo por unidad ($) · solo dueños"}<input class="in" id="elC" inputmode="decimal" value="${c ? (c.unit_cost_cents / 100).toString() : ""}"></label>
@@ -4378,7 +4383,7 @@
       m.querySelectorAll("[data-s]").forEach((b) => (b.onclick = (e) => { e.preventDefault(); sec = b.dataset.s; m.querySelectorAll("[data-s]").forEach((x) => x.setAttribute("aria-pressed", x === b)); }));
       if (estStatus() === "accepted") m.querySelectorAll("[data-s]").forEach((b) => (b.disabled = b.dataset.s === "base" && l.section !== "base"));
       m.querySelector("#elSave").onclick = (e) => saving(e.target, async () => {
-        const title = val(m, "elT"); if (!title) throw new Error(en ? "Say what it is." : "Escribe qué es.");
+        const title = (val(m, "elT") || "").replace(/\s*\n+\s*/g, " ").trim(); if (!title) throw new Error(en ? "Say what it is." : "Escribe qué es.");
         if (estStatus() === "accepted" && sec === "base" && isNew) throw new Error(en ? "The estimate is signed. Add new work as an add-on or a change order." : "Ya está firmado. Agrégalo como extra o cambio.");
         const u = val(m, "elU"), row = { title, details: val(m, "elD") || null, unit: u, unit_price_cents: estFree(u) ? 0 : toCents(val(m, "elP") || "0"), est_qty: estFree(u) || u === "lump" ? 1 : Math.max(0, Number(val(m, "elQ") || 0)), section: sec, updated_at: new Date().toISOString() };
         const dy = Number(val(m, "elDy") || 0);
@@ -4523,7 +4528,7 @@
     const miss = missingDetails(det);
     openModal(en ? "Make the contract" : "Hacer el contrato", `
       ${miss.length ? `<div class="overnote"><b>${en ? "Contract details missing" : "Faltan datos del contrato"}:</b> ${esc(miss.join(", "))}. ${coOwner() ? `<button class="btn small ghost" id="ctDet" style="margin-top:6px">${en ? "Fill in contract details" : "Llenar datos"}</button>` : (en ? "Ask a company owner to fill them in." : "Pídele a un dueño que los llene.")}</div>` : ""}
-      <label class="f">${en ? "What the job is (contract title)" : "Título del contrato"}<input class="in" id="ctTitle" value="${esc(prev.title || S.project.name)}"></label>
+      <label class="f">${en ? "What the job is (contract title)" : "Título del contrato"}<textarea class="in grow oneline" id="ctTitle" rows="1">${esc(prev.title || S.project.name)}</textarea></label>
       <label class="f">${en ? "Owner name(s) on the contract" : "Nombre(s) del dueño"}<input class="in" id="ctOwn" value="${esc(prev.owner_names || owners.map((m) => m.name || m.email).join(" and "))}"></label>
       <label class="f">${en ? "Project address" : "Dirección de la obra"}<input class="in" id="ctAddr" value="${esc(prev.project_address || S.project.address || "")}"></label>
       <div class="f" style="font-size:13px;font-weight:600">${en ? "Is any owner 65 or older?" : "¿Algún dueño tiene 65 años o más?"}</div>
@@ -4642,7 +4647,7 @@
       <label class="f">${en ? "How it came" : "Cómo llegó"}<select class="in" id="rxM"><option value="email">${en ? "Email" : "Correo electrónico"}</option><option value="mail">${en ? "Mail (use the postmark date)" : "Correo postal"}</option><option value="delivered">${en ? "Delivered by hand" : "En mano"}</option><option value="fax">Fax</option></select></label>
       <label class="f">${en ? "Day the owner sent it" : "Día que lo mandó"}<input class="in" type="date" id="rxD" value="${laToday()}" min="${a.signed_on}" max="${laToday()}"></label>
       <span class="small">${en ? `On time if sent by midnight ${fLong(a.cancel_by)}.` : `A tiempo si lo mandó antes de medianoche ${fLong(a.cancel_by)}.`}</span>
-      <label class="f">${en ? "Note (optional)" : "Nota (opcional)"}<input class="in" id="rxN"></label>
+      <label class="f">${en ? "Note (optional)" : "Nota (opcional)"}<textarea class="in grow" id="rxN" rows="3"></textarea></label>
       <button class="btn red" id="rxS">${en ? "Record the cancellation" : "Registrar la cancelación"}</button>`, (m) => {
       m.querySelector("#rxS").onclick = (e) => saving(e.target, async () => {
         const r = await sb.rpc("record_contract_cancellation", { p_id: a.id, p_method: val(m, "rxM"), p_sent: val(m, "rxD"), p_note: val(m, "rxN") }); if (r.error) throw r.error;
@@ -4663,7 +4668,7 @@
         <div class="overnote" id="ov_${l.id}" hidden style="flex-basis:100%"></div></div>`).join("")}</div>
       <label class="btn ghost" style="position:relative">${ic("cam", 18, 2)} <span id="eLwl">${en ? `Photos of the work (${famName()} sees them)` : `Fotos del trabajo (${famName()} las ve)`}</span><input type="file" id="eLw" accept="image/*" multiple style="position:absolute;inset:0;opacity:0"></label>
       <label class="btn ghost" style="position:relative">${ic("cam", 18, 2)} <span id="eLpl">${en ? "Add the dump ticket or receipt photo (optional, team only)" : "Agregar foto del ticket (opcional, solo equipo)"}</span><input type="file" id="eLp" accept="image/*,application/pdf" style="position:absolute;inset:0;opacity:0"></label>
-      <label class="f">${en ? "Note (optional)" : "Nota (opcional)"}<input class="in" id="eLn"></label>
+      <label class="f">${en ? "Note (optional)" : "Nota (opcional)"}<textarea class="in grow" id="eLn" rows="3"></textarea></label>
       <button class="btn primary" id="eLs">${t("save")}</button><span class="small">${en ? "If one is wrong later, use See and fix." : "Son registros permanentes."}</span>`, (m) => {
       let photo = null, workPh = [];
       const fam = famName();

@@ -222,3 +222,7 @@ button.dpbox::after{content:"";position:absolute;inset:-8px}
 .dpacts{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.dpacts .btn{flex:1 1 auto;width:auto;white-space:nowrap}
 .warnline{color:#8A5A00}
 .billamt{flex-basis:100%;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:end;margin-top:6px}.billamt .in{width:100%}.billamt .seg{height:48px}
+/* Wrapping, growing text boxes (2026-12-19) */
+textarea.in{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.4}
+textarea.in.grow{resize:none;overflow:hidden}
+textarea.in.oneline{min-height:46px}
