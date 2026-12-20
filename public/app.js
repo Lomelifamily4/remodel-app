@@ -301,7 +301,7 @@
     // Estimate: lines with prices only where the database allows (team with full money, or the family once sent); a no-money lead gets scope only.
     if (role !== "sub") Object.assign(optional, { estimate: q("estimates", "*", (x) => x.maybeSingle()), estUsage: q("estimate_usage", "*", (x) => x.order("day")), estNotices: q("estimate_notices", "*", (x) => x.order("created_at")) });
     if (seesMoney || role === "owner" || leadFullFlag) optional.estLines = q("estimate_lines", "*", (x) => x.is("archived_at", null).order("n"));
-    else if (role === "lead" || role === "admin") optional.estScope = sb.rpc("estimate_scope_phased", { p: P }).then((r) => (r.error || !Array.isArray(r.data) ? sb.rpc("estimate_scope", { p: P }) : r)); // office team and no-money leads: scope, no prices
+    else if (role === "lead" || role === "admin") optional.estScope = sb.rpc("estimate_scope_days", { p: P }).then((r) => (r.error || !Array.isArray(r.data) ? sb.rpc("estimate_scope_phased", { p: P }) : r)).then((r) => (r.error || !Array.isArray(r.data) ? sb.rpc("estimate_scope", { p: P }) : r)); // office team and no-money leads: scope, no prices
     // Phases: names and dates for everyone but subs; the saved close-out reports only for full money.
     if (role !== "sub") optional.phaseList = sb.rpc("job_phase_list", { p: P });
     optional.projClosed = sb.from("projects").select("id,closed_at").eq("id", P).maybeSingle();
@@ -2713,8 +2713,8 @@
         detail: cnt ? `${qtyTxt(it.used, it.unit)} × ${fMoney(it.price)}` : it.unit === "at_cost" ? "at cost, receipts in the app" : "flat price", amount_cents: it.earned }; });
     // Flat items (like the restroom) only count as earned once billed; ones not billed yet go on the bill too, so it matches the request.
     bill.rows.filter((x) => x.kind === "flat").forEach((x) => { const it = items.find((i2) => i2.title === x.l.title && i2.price_txt === "flat");
-      if (!it) items.push({ title: x.l.title, qty_txt: "1", price_txt: "flat", detail: "flat price", amount_cents: x.cents }); });
-    const flatAdd = bill.rows.filter((x) => x.kind === "flat" && !r.items.some((i2) => i2.title === x.l.title && i2.earned)).reduce((s2, x) => s2 + x.cents, 0);
+      if (!it) items.push({ title: x.l.title, qty_txt: "1", price_txt: "flat", detail: "flat price", amount_cents: x.cents }); else it.amount_cents = Number(it.amount_cents || 0) + x.cents; });
+    const flatAdd = bill.rows.filter((x) => x.kind === "flat").reduce((s2, x) => s2 + x.cents, 0);
     const total = items.reduce((s2, it) => s2 + Number(it.amount_cents || 0), 0), paid = r.received, bal = Math.max(0, total - paid), unb = bill.rows.reduce((s2, x) => s2 + x.cents, 0);
     const summary = [`${nm} is done. Final bill for the work done${r.range.from ? ` from ${fDate(r.range.from)}` : ""}:`, ...items.map((it) => `• ${it.title}: ${it.detail} = ${fMoney(it.amount_cents)}`),
       `Total: ${fMoney(total)}. Paid so far: ${fMoney(paid)}. Balance due: ${fMoney(bal)}.`].join("\n");
@@ -4170,7 +4170,12 @@
   const flatDays = (l) => (l && l.unit === "lump" ? Number(l.est_days || 0) : 0);
   const dayLike = (l) => l.unit === "day" || flatDays(l) > 0;
   const lineDays = (l) => (l.unit === "day" ? Number(l.est_qty || 0) : flatDays(l));
-  const flatBilled = (l) => (S.D.estUsage || []).some((u) => u.line_id === l.id && !u.archived_at && u.billed_schedule_id);
+  // Progress billing (2026-12-19): each billed row on a flat line holds the share billed (0.5 = half; legacy rows are 1 = all).
+  const flatFrac = (l) => Math.min(1, (S.D.estUsage || []).filter((u) => u.line_id === l.id && !u.archived_at && u.billed_schedule_id).reduce((s2, u) => s2 + Number(u.qty || 0), 0));
+  const flatBilled = (l) => flatFrac(l) >= 0.999;
+  const flatLeft = (l) => Math.max(0, Number(l.unit_price_cents || 0) - Math.round(Number(l.unit_price_cents || 0) * flatFrac(l)));
+  // What the days worked so far would justify billing on a flat line with days (never more than what's left).
+  const flatProgressDue = (l) => { const d = flatDays(l); if (!d) return flatLeft(l); const P = Number(l.unit_price_cents || 0); return Math.max(0, Math.min(flatLeft(l), Math.round(P * Math.min(1, lineUsed(l) / d)) - (P - flatLeft(l)))); };
   const lineTotal = (l) => (estFree(l.unit) ? 0 : l.unit === "lump" ? Number(l.unit_price_cents || 0) : Math.round(Number(l.unit_price_cents || 0) * Number(l.est_qty || 0)));
   const estUsageOf = (l) => (S.D.estUsage || []).filter((u) => u.line_id === l.id && !u.archived_at);
   const lineUsed = (l) => (l.used != null && !estSeesPrices() ? Number(l.used) : estUsageOf(l).filter((u) => !((l.unit === "lump" || l._flat) && u.billed_schedule_id)).reduce((s, u) => s + Number(u.qty || 0), 0));
@@ -4183,7 +4188,7 @@
   function estTotals() {
     const base = estBase(), days = base.filter(dayLike).reduce((s, l) => s + lineDays(l), 0);
     const total = base.reduce((s, l) => s + lineTotal(l), 0);
-    const usedCents = base.filter((l) => estCounts(l.unit)).reduce((s, l) => s + Math.round(Number(l.unit_price_cents || 0) * lineUsed(l)), 0);
+    const usedCents = base.filter((l) => estCounts(l.unit)).reduce((s, l) => s + Math.round(Number(l.unit_price_cents || 0) * lineUsed(l)), 0) + base.filter((l) => flatDays(l) > 0).reduce((s, l) => s + Math.round(Number(l.unit_price_cents || 0) * Math.min(1, lineUsed(l) / flatDays(l))), 0);
     const daysUsed = base.filter(dayLike).reduce((s, l) => s + lineUsed(l), 0);
     const approvedAdd = estAddons().filter((l) => addonState(l) === "approved").reduce((s, l) => s + lineTotal(l), 0);
     const atCost = base.some((l) => l.unit === "at_cost");
@@ -4206,7 +4211,7 @@
   // What the line has earned so far: used x price (days, loads…); flat once billed; at-cost = its receipts.
   function lineEarned(l) {
     if (estCounts(l.unit)) return Math.round(Number(l.unit_price_cents || 0) * lineUsed(l));
-    if (l.unit === "lump") return flatBilled(l) ? Number(l.unit_price_cents || 0) : 0;
+    if (l.unit === "lump") return Number(l.unit_price_cents || 0) - flatLeft(l);
     if (l.unit === "at_cost") return lineReceipts(l).reduce((s2, x) => s2 + costAmt(x), 0);
     return 0;
   }
@@ -4248,12 +4253,15 @@
       const used = lineUsed(l), c = prices && (S.D.estCosts || []).find((x) => x.line_id === l.id);
       const usedTxt = estCounts(l.unit) && (used || (l.section === "base" && estStatus() === "accepted")) ? `${ofTxt(used, l.est_qty, l.unit)} ${en ? "used" : "usados"}` : flatDays(l) && used ? `${ofTxt(used, flatDays(l), "day")} ${en ? "worked" : "trabajados"}` : "";
       const st2 = l.section === "addon" ? addonState(l) : null;
+      // Flat job check (owners): what the flat price works out to per day so far, against the plan, and what's been billed.
+      const flatChk = prices && seesProfit() && flatDays(l) ? (() => { const P = Number(l.unit_price_cents || 0), d = flatDays(l), plan = Math.round(P / d), eff = Math.round(P / Math.max(used, d)), cst = lineCost(l), fr = flatFrac(l);
+        return `<span class="small${used > d ? " warnline" : ""}">${en ? `Works out to ${fMoney(eff)}/day (planned ${fMoney(plan)}/day)` : `Sale a ${fMoney(eff)}/día (plan ${fMoney(plan)}/día)`}${used > d ? (en ? ` · ${qtyTxt(Math.round((used - d) * 100) / 100, "day")} past the plan` : ` · ${qtyTxt(Math.round((used - d) * 100) / 100, "day")} de más`) : ""}${cst ? ` · ${en ? "cost so far" : "costo"} ${fMoney(cst)} · ${en ? "margin" : "margen"} ${Math.round(((P - cst) / P) * 100)}%` : ""}${fr > 0 ? ` · ${Math.round(fr * 100)}% ${en ? "billed" : "cobrado"}` : ""}</span>`; })() : "";
       const overChip = lineOver(l) ? ` <span class="chip c-warn">! ${qtyTxt(overQty(l), l.unit)} ${en ? "over" : "de más"}</span>` : "";
       const act = prices && seesProfit() && l.section === "base" && (lineCost(l) || lineEarned(l)) ? `<span class="small">${en ? "Actual" : "Real"}: ${en ? "earned" : "ganado"} ${fMoney(lineEarned(l))} · ${en ? "your cost" : "tu costo"} ${fMoney(lineCost(l))}${lineEarned(l) && l.unit !== "at_cost" ? ` · ${en ? "margin" : "margen"} ${Math.round(((lineEarned(l) - lineCost(l)) / lineEarned(l)) * 100)}%` : ""}</span>` : "";
       const chip = st2 === "requested" ? `<span class="chip c-warn">! ${en ? "Requested" : "Lo pidieron"}</span>` : st2 === "sent" ? `<span class="chip c-info">${en ? "Sent to sign" : "Para firmar"}</span>` : st2 === "approved" ? `<span class="chip c-ok">✓ ${en ? "Approved" : "Aprobado"}</span>` : "";
       return `<button class="item" ${edit && !(locked && l.section === "base") ? `data-act="est-line" data-id="${l.id}"` : `data-act="est-line-view" data-id="${l.id}"`}><div class="grow"><span class="ttl">${esc(l.title)} ${chip}${overChip}</span>
         <span class="small">${prices ? esc(priceTxt(l)) : esc(estFree(l.unit) ? unitTxt(l.unit) : l.unit === "lump" ? (en ? "Flat price" : "Precio fijo") + (flatDays(l) ? (en ? ` · about ${qtyTxt(flatDays(l), "day")}` : ` · unos ${qtyTxt(flatDays(l), "day")}`) : "") : qtyTxt(l.est_qty, l.unit))}${usedTxt ? " · " + esc(usedTxt) : ""}${l.activity_id ? " · 📅 " + (en ? "on the schedule" : "en la agenda") : ""}</span>
-        ${c && l.unit !== "at_cost" && l.unit !== "included" ? `<span class="small">${en ? "Your cost" : "Tu costo"} ${fMoney(c.unit_cost_cents)}${l.unit === "lump" ? "" : " " + esc(unitTxt(l.unit))}${lineTotal(l) ? ` · ${en ? "margin" : "margen"} ${Math.round(((lineTotal(l) - (l.unit === "lump" ? Number(c.unit_cost_cents) : Number(c.unit_cost_cents) * Number(l.est_qty))) / lineTotal(l)) * 100)}% ${en ? "estimated" : "estimado"}` : ""}</span>` : ""}${act}</div>
+        ${flatChk}${c && l.unit !== "at_cost" && l.unit !== "included" ? `<span class="small">${en ? "Your cost" : "Tu costo"} ${fMoney(c.unit_cost_cents)}${l.unit === "lump" ? "" : " " + esc(unitTxt(l.unit))}${lineTotal(l) ? ` · ${en ? "margin" : "margen"} ${Math.round(((lineTotal(l) - (l.unit === "lump" ? Number(c.unit_cost_cents) : Number(c.unit_cost_cents) * Number(l.est_qty))) / lineTotal(l)) * 100)}% ${en ? "estimated" : "estimado"}` : ""}</span>` : ""}${act}</div>
         ${prices && !estFree(l.unit) ? `<b class="num">${asNeeded(l) ? `${fMoney(lineEarned(l))} <span class="small" style="font-weight:400">${en ? "so far" : "hasta ahora"}</span>` : fMoney(lineTotal(l))}</b>` : `<span class="small">${esc(estFree(l.unit) ? unitTxt(l.unit) : "")}</span>`}</button>`;
     };
     const base = estBase(), adds = estAddons(), ub = prices ? unbilled() : [];
@@ -4270,7 +4278,7 @@
           : `<button class="btn primary" data-act="est-send">${st === "sent" ? (en ? "Send the updated estimate to sign" : "Mandar presupuesto actualizado") : (en ? `Send to ${famName()} to sign` : `Mandar a ${famName()} para firmar`)}</button>`) : ""}
         ${locked ? `<span class="small">${en ? "Signed: base lines are part of the contract. A change to them is a change order." : "Firmado: las líneas base son parte del contrato. Un cambio es una orden de cambio."}</span>` : ""}</section>
       ${isTeam() && base.some((l) => estCounts(l.unit)) ? `<section class="card"><div class="rowh"><div style="display:flex;flex-direction:column;gap:2px"><b>${en ? "Log the work done" : "Registrar lo trabajado"}</b><span class="small">${en ? "Days worked, loads hauled. The family sees it; you bill from it." : "Días trabajados, viajes. La familia lo ve; con eso cobras."}</span></div><button class="btn primary small" data-act="est-log" style="white-space:nowrap">${en ? "Log today" : "Registrar hoy"}</button></div>
-        ${prices && seesProfit() && (ub.length || flatUnbilled().length || atCostUnbilled().length) ? `<div class="rowh"><span>${en ? "Ready to bill" : "Listo para cobrar"}: <b>${fMoney(ubCents + flatUnbilled().reduce((s2, l) => s2 + Number(l.unit_price_cents || 0), 0) + atCostUnbilled().reduce((s2, c) => s2 + costAmt(c), 0))}</b></span><button class="btn small ghost" data-act="est-bill">${en ? "Bill it" : "Cobrar"}</button></div>` : ""}
+        ${prices && seesProfit() && (ub.length || flatUnbilled().length || atCostUnbilled().length) ? `<div class="rowh"><span>${en ? "Ready to bill" : "Listo para cobrar"}: <b>${fMoney(ubCents + flatUnbilled().reduce((s2, l) => s2 + flatLeft(l), 0) + atCostUnbilled().reduce((s2, c) => s2 + costAmt(c), 0))}</b></span><button class="btn small ghost" data-act="est-bill">${en ? "Bill it" : "Cobrar"}</button></div>` : ""}
         ${loggedRows().length ? `<div class="rowh"><span class="small">${en ? `${loggedRows().length} logged ${loggedRows().length === 1 ? "entry" : "entries"} this phase` : `${loggedRows().length} registros en esta fase`}</span><button class="btn small ghost" data-act="est-logged">${en ? "See and fix" : "Ver y corregir"}</button></div>` : ""}
         ${openNotices().length ? `<span class="small">⏳ ${en ? `Waiting for ${famName()}'s OK on going past the estimate` : `Esperando el OK de ${famName()}`}: ${openNotices().map((n) => esc((estLinesAll().find((l) => l.id === n.line_id) || {}).title || "")).join(", ")}</span>` : ""}</section>` : ""}
       ${prices && seesProfit() && looseReceipts().length && base.length ? `<section class="card"><div class="rowh"><div style="display:flex;flex-direction:column;gap:2px"><b>${en ? "Receipts not on a line" : "Recibos sin línea"}</b><span class="small">${looseReceipts().length} · ${fMoney(looseReceipts().reduce((s2, c) => s2 + costAmt(c), 0))}</span></div><button class="btn small ghost" data-act="est-link">${en ? "Pick lines" : "Escoger"}</button></div></section>` : ""}
@@ -4306,6 +4314,7 @@
         <div class="list">${base.map((l) => { const used = lineUsed(l), over = lineOver(l), uses = estUsageOf(l).filter((u) => !(l.unit === "lump"));
           return `<div class="item" style="cursor:default;flex-wrap:wrap"><div class="grow"><span class="ttl">${esc(l.title)}</span>${l.details ? `<span class="small">${esc(l.details)}</span>` : ""}<span class="small">${over ? `${fMoney(l.unit_price_cents)} ${esc(unitTxt(l.unit))} · <b>${qtyTxt(used, l.unit)} ${en ? "used" : "usados"}</b> (${en ? "estimated" : "estimado"} ${qtyTxt(l.est_qty, l.unit)})` : `${esc(priceTxt(l))}${estCounts(l.unit) && st === "accepted" ? ` · ${qtyTxt(used, l.unit)} ${en ? "used" : "usados"}` : ""}`}</span></div>
             <b class="num" style="text-align:right">${estFree(l.unit) ? "" : asNeeded(l) ? `${fMoney(lineEarned(l))}<br><span class="small" style="font-weight:400">${en ? "so far" : "hasta ahora"}</span>` : over ? `${fMoney(lineEarned(l))}<br><span class="small" style="font-weight:400">${en ? "est." : "est."} ${fMoney(lineTotal(l))}</span>` : fMoney(lineTotal(l))}</b>
+            ${flatDays(l) && st === "accepted" ? `<div style="flex-basis:100%;display:flex;flex-direction:column;gap:4px">${bar(Math.min(100, Math.round((used / flatDays(l)) * 100)), l.title)}<span class="small">${ofTxt(used, flatDays(l), "day")} ${en ? "done · flat price, never more" : "hechos · precio fijo, nunca más"}</span></div>` : ""}
             ${uses.length ? `<details class="small" style="flex-basis:100%"><summary>${en ? "When" : "Cuándo"} (${uses.length})</summary><div style="line-height:1.7;margin-top:4px">${uses.map((u, i) => `${estCounts(l.unit) && l.unit !== "day" ? (unitTxt(l.unit).replace(/^per /, "").replace(/^por /, "")).replace(/^./, (c) => c.toUpperCase()) + " " + (i + 1) + " · " : ""}${esc(usageTime(u))}${Number(u.qty) !== 1 ? " · " + qtyTxt(u.qty, l.unit) : ""}`).join("<br>")}</div></details>` : ""}</div>`; }).join("")}</div>
         ${notInc ? `<details class="small"><summary>${en ? "Not included" : "No incluye"}</summary><div style="white-space:pre-line;margin-top:6px;color:var(--ink)">${esc(notInc)}</div></details>` : ""}
         <span class="small">${en ? "You're billed for work done: days worked and loads hauled as they happen, never ahead." : "Se cobra lo trabajado, nunca por adelantado."}</span></section>
@@ -4354,12 +4363,15 @@
       <label class="f">${en ? "Your cost per unit ($) · owners only, never shown to the family" : "Tu costo por unidad ($) · solo dueños"}<input class="in" id="elC" inputmode="decimal" value="${c ? (c.unit_cost_cents / 100).toString() : ""}"></label>
       <div class="seg" role="group" aria-label="${en ? "Section" : "Sección"}"><button data-s="base" aria-pressed="${l.section === "base"}">${en ? "Base work" : "Base"}</button><button data-s="addon" aria-pressed="${l.section === "addon"}">${en ? "Add-on to offer" : "Extra"}</button></div>
       <div class="small" id="elTot"></div>
+      ${l.id && l.unit === "day" && Number(l.est_qty) > 0 && !(S.D.estUsage || []).some((u) => u.line_id === l.id && !u.archived_at && u.billed_schedule_id) ? `<button class="btn ghost" id="elFlat">${en ? `Make it a flat price: ${fMoney(lineTotal(l))} for ${qtyTxt(l.est_qty, "day")}` : `Hacerlo precio fijo: ${fMoney(lineTotal(l))} por ${qtyTxt(l.est_qty, "day")}`}</button>` : ""}
       <button class="btn primary" id="elSave">${t("save")}</button>
       ${!isNew ? `<button class="btn ghost" id="elArch">${en ? "Remove from the estimate" : "Quitar del presupuesto"}</button><span class="small">${en ? "Removed lines are archived, never deleted." : "Se archiva, nunca se borra."}</span>` : ""}`, (m) => {
       let sec = l.section;
       const upd = () => { const u = val(m, "elU"), free = estFree(u); m.querySelector("#elP").disabled = free; m.querySelector("#elQw").style.display = free || u === "lump" ? "none" : ""; m.querySelector("#elDw").style.display = u === "lump" ? "" : "none";
         const tot = free ? 0 : u === "lump" ? toCents(val(m, "elP") || "0") : Math.round(toCents(val(m, "elP") || "0") * Number(val(m, "elQ") || 0));
         m.querySelector("#elTot").textContent = free ? unitTxt(u) : u !== "lump" && !(Number(val(m, "elQ")) > 0) ? (en ? `As needed: billed ${unitTxt(u)} for however many are done. Not in the estimated total.` : "Según se necesite: se cobra por cada uno que se haga.") : (en ? "Line total: " : "Total de la línea: ") + fMoney(tot) + (u === "lump" && Number(val(m, "elDy")) > 0 ? (en ? ` flat · about ${qtyTxt(Number(val(m, "elDy")), "day")} of labor. Logging more days never changes the price.` : ` fijo · unos ${qtyTxt(Number(val(m, "elDy")), "day")}. Más días no cambian el precio.`) : ""); };
+      const fb = m.querySelector("#elFlat");
+      if (fb) fb.onclick = (e) => { e.preventDefault(); const P = toCents(val(m, "elP") || "0"), q = Number(val(m, "elQ") || 0); m.querySelector("#elU").value = "lump"; m.querySelector("#elP").value = String(Math.round(P * q) / 100); m.querySelector("#elDy").value = String(q); modalDirty = true; fb.hidden = true; upd(); };
       ["elU", "elP", "elQ", "elDy"].forEach((k) => (m.querySelector("#" + k).oninput = m.querySelector("#" + k).onchange = upd)); upd();
       m.querySelectorAll("[data-s]").forEach((b) => (b.onclick = (e) => { e.preventDefault(); sec = b.dataset.s; m.querySelectorAll("[data-s]").forEach((x) => x.setAttribute("aria-pressed", x === b)); }));
       if (estStatus() === "accepted") m.querySelectorAll("[data-s]").forEach((b) => (b.disabled = b.dataset.s === "base" && l.section !== "base"));
@@ -4696,7 +4708,8 @@
     const en = L() === "en", ub = unbilled(), flats = flatUnbilled(), ac = atCostUnbilled();
     const groups = {}; ub.forEach(({ u, l }) => { const g = (groups[l.id] = groups[l.id] || { l, qty: 0, ids: [] }); g.qty += Number(u.qty); g.ids.push(u.id); });
     const rows = Object.values(groups).map((g) => ({ key: "u" + g.l.id, kind: "use", ...g, cents: Math.round(Number(g.l.unit_price_cents) * g.qty), label: `${g.l.title} · ${qtyTxt(g.qty, g.l.unit)} × ${fMoney(g.l.unit_price_cents)}`, short: `${qtyTxt(g.qty, g.l.unit)} ${g.l.title.toLowerCase()}` }))
-      .concat(flats.map((l) => ({ key: "f" + l.id, kind: "flat", l, cents: Number(l.unit_price_cents || 0), label: `${l.title} · ${en ? "flat price" : "precio fijo"}`, short: l.title.toLowerCase() })))
+      .concat(flats.map((l) => { const fr = flatFrac(l), left = flatLeft(l);
+        return { key: "f" + l.id, kind: "flat", l, cents: left, left, label: `${l.title} · ${en ? "flat price" : "precio fijo"}${fr > 0 ? (en ? `, the rest (${Math.round(fr * 100)}% billed before)` : `, lo que falta (${Math.round(fr * 100)}% ya cobrado)`) : ""}`, short: l.title.toLowerCase() }; }))
       .concat(ac.map((c) => ({ key: "c" + c.id, kind: "cost", c, cents: costAmt(c), label: `${en ? "At cost" : "Al costo"}: ${c.vendor || "—"} · ${c.spent_on ? fDate(c.spent_on) : ""}`, short: `${c.vendor || (en ? "receipt" : "recibo")} ${en ? "at cost" : "al costo"}` })));
     const days = [...new Set(ub.map((x) => x.u.day))].sort();
     return { rows, days };
@@ -4713,7 +4726,8 @@
     const useIds = pk.filter((r) => r.kind === "use").flatMap((r) => r.ids);
     if (useIds.length) { const up = await sb.from("estimate_usage").update({ billed_schedule_id: sid }).in("id", useIds); if (up.error) throw up.error; }
     const fl = pk.filter((r) => r.kind === "flat");
-    if (fl.length) { const fi = await sb.from("estimate_usage").insert(fl.map((r) => ({ project_id: S.project.id, line_id: r.l.id, day: today(), qty: 1, logged_at: new Date().toISOString(), billed_schedule_id: sid, note: en ? "Flat price, billed" : "Precio fijo, cobrado" }))); if (fi.error) throw fi.error; }
+    if (fl.length) { const fi = await sb.from("estimate_usage").insert(fl.map((r) => { const P = Number(r.l.unit_price_cents || 0), share = P ? Math.min(1, Math.round((r.cents / P) * 10000) / 10000) : 1, all = r.cents >= (r.left != null ? r.left : P);
+      return { project_id: S.project.id, line_id: r.l.id, day: today(), qty: all ? Math.max(0.0001, Math.round((1 - flatFrac(r.l)) * 10000) / 10000) : share, logged_at: new Date().toISOString(), billed_schedule_id: sid, note: all ? (en ? "Flat price, billed" : "Precio fijo, cobrado") : (en ? `Flat price, ${Math.round(share * 100)}% billed` : `Precio fijo, ${Math.round(share * 100)}% cobrado`) }; })); if (fi.error) throw fi.error; }
     const cs = pk.filter((r) => r.kind === "cost").map((r) => r.c.id);
     if (cs.length) { const cu = await sb.from("costs").update({ billed_schedule_id: sid }).in("id", cs); if (cu.error) throw cu.error; }
     const rq = await sb.rpc("request_payment", { p_schedule: sid, p_amount: total, p_note: null }); if (rq.error) throw rq.error;
@@ -4724,11 +4738,18 @@
     const en = L() === "en", { rows, days } = billableRows();
     if (!rows.length) { toast(en ? "Nothing to bill yet." : "Nada que cobrar todavía."); return; }
     openModal(en ? "Bill the work done" : "Cobrar lo trabajado", `<span class="small">${en ? "Untick anything you don't want on this invoice." : "Quita lo que no quieras en esta factura."}</span>
-      <div class="list">${rows.map((r) => `<label class="item check" style="cursor:pointer"><input type="checkbox" data-k="${r.key}" checked><span class="grow"><span class="ttl">${esc(r.label)}</span></span><b class="num">${fMoney(r.cents)}</b></label>`).join("")}</div>
+      <div class="list">${rows.map((r) => r.kind === "flat" && (flatDays(r.l) || r.left < Number(r.l.unit_price_cents || 0)) ? (() => { const d = flatDays(r.l), due = flatProgressDue(r.l), part = d && due < r.left;
+          return `<div class="item check" style="flex-wrap:wrap;cursor:default"><label style="display:flex;gap:10px;align-items:center;flex:1;cursor:pointer"><input type="checkbox" data-k="${r.key}" ${part && !due ? "" : "checked"}><span class="grow"><span class="ttl">${esc(r.l.title)}</span><span class="small">${en ? "Flat price" : "Precio fijo"} ${fMoney(r.l.unit_price_cents)}${d ? ` · ${ofTxt(lineUsed(r.l), d, "day")} ${en ? "done" : "hechos"}` : ""}${r.left < Number(r.l.unit_price_cents) ? ` · ${fMoney(r.left)} ${en ? "left to bill" : "por cobrar"}` : ""}</span></span></label>
+            <div class="billamt"><label class="f" style="margin:0">${en ? "Bill now ($)" : "Cobrar ahora ($)"}<input class="in" data-amt="${r.key}" inputmode="decimal" value="${((part ? due : r.left) / 100).toFixed(2).replace(/\.00$/, "")}"></label>
+            <div class="seg" role="group" style="flex:none"><button data-fill="${r.key}" data-v="${due}" ${d ? "" : "hidden"}>${en ? "For days done" : "Por días"}</button><button data-fill="${r.key}" data-v="${r.left}">${en ? "All" : "Todo"}</button></div></div>
+            <span class="small" style="flex-basis:100%">${en ? "Bill in parts as the work gets done; it never goes over the flat price." : "Cobra por partes según avance; nunca pasa del precio fijo."}</span></div>`; })() : `<label class="item check" style="cursor:pointer"><input type="checkbox" data-k="${r.key}" checked><span class="grow"><span class="ttl">${esc(r.label)}</span></span><b class="num">${fMoney(r.cents)}</b></label>`).join("")}</div>
       <div class="kvrow"><b>${en ? "Total" : "Total"}</b><b class="num" id="ebT"></b></div>
       <span class="small">${en ? "Adds one line to the payment plan and asks the family to pay it. Each item is marked billed so it can't be billed twice." : "Se agrega al plan de pagos y se pide el pago. Nada se cobra dos veces."}</span>
       <button class="btn primary" id="ebS"></button>`, (m) => {
-      const picked = () => rows.filter((r) => m.querySelector(`[data-k="${r.key}"]`).checked);
+      const amt = (r) => { const i = m.querySelector(`[data-amt="${r.key}"]`); if (!i) return r.cents; const c = toCents(i.value || "0"); return Math.max(0, Math.min(r.left, c)); };
+      const picked = () => rows.filter((r) => m.querySelector(`[data-k="${r.key}"]`).checked).map((r) => (r.kind === "flat" ? Object.assign({}, r, { cents: amt(r) }) : r)).filter((r) => r.cents > 0);
+      m.querySelectorAll("[data-amt]").forEach((i) => (i.oninput = () => { modalDirty = true; const c = toCents(i.value || "0"), r = rows.find((x) => x.key === i.dataset.amt); i.setCustomValidity(c > r.left ? (en ? "More than what's left" : "Más de lo que falta") : ""); m.querySelector(`[data-k="${r.key}"]`).checked = c > 0; upd(); }));
+      m.querySelectorAll("[data-fill]").forEach((b) => (b.onclick = (e) => { e.preventDefault(); const i = m.querySelector(`[data-amt="${b.dataset.fill}"]`); i.value = (Number(b.dataset.v) / 100).toFixed(2).replace(/\.00$/, ""); i.oninput(); }));
       const upd = () => { const tot = picked().reduce((s2, r) => s2 + r.cents, 0); m.querySelector("#ebT").textContent = fMoney(tot); m.querySelector("#ebS").textContent = (en ? "Request " : "Pedir ") + fMoney(tot); m.querySelector("#ebS").disabled = !tot; };
       m.querySelectorAll("[data-k]").forEach((x) => (x.onchange = upd)); upd();
       m.querySelector("#ebS").onclick = (e) => saving(e.target, async () => { await billRows(picked(), days); });
@@ -5333,12 +5354,12 @@
         <span class="small">${ofTxt(used, l.est_qty, l.unit)} ${en ? "used" : "usados"}</span></div>`; }).join("") || `<span class="small">${en ? "Nothing counted by day or load." : "Nada por día o viaje."}</span>`}</section>`;
     const T = estTotals(), earned = base.reduce((s2, l) => s2 + lineEarned(l), 0), cost = base.reduce((s2, l) => s2 + lineCost(l), 0);
     const mNow = earned ? Math.round(((earned - cost) / earned) * 100) : null, mEst = T.hasCost && T.total ? Math.round(((T.total - T.cost) / T.total) * 100) : null;
-    const toBill = unbilled().reduce((s2, x) => s2 + Math.round(Number(x.l.unit_price_cents) * Number(x.u.qty)), 0) + flatUnbilled().reduce((s2, l) => s2 + Number(l.unit_price_cents || 0), 0) + atCostUnbilled().reduce((s2, c) => s2 + costAmt(c), 0);
+    const toBill = unbilled().reduce((s2, x) => s2 + Math.round(Number(x.l.unit_price_cents) * Number(x.u.qty)), 0) + flatUnbilled().reduce((s2, l) => s2 + flatLeft(l), 0) + atCostUnbilled().reduce((s2, c) => s2 + costAmt(c), 0);
     const row = (l) => {
       if (l.unit === "included") return `<div class="eva"><div class="rowh"><b>${esc(l.title)}</b><span class="chip c-mute">${en ? "Included" : "Incluido"}</span></div><span class="small">${en ? "No charge; part of another line" : "Sin cargo"}${lineCost(l) ? ` · ${en ? "your cost" : "tu costo"} ${fMoney(lineCost(l))}` : ""}</span></div>`;
-      const used = lineUsed(l), est = Number(l.est_qty || 0), over = lineOver(l);
+      const used = lineUsed(l), est = flatDays(l) || Number(l.est_qty || 0), over = lineOver(l);
       const tag = l.unit === "lump" ? `<span class="chip c-mute">${en ? "Flat" : "Fijo"}</span>` : l.unit === "at_cost" ? `<span class="chip c-mute">${en ? "At cost" : "Al costo"}</span>` : l.unit === "included" ? `<span class="chip c-mute">${en ? "Included" : "Incluido"}</span>` : over ? `<span class="chip c-warn">! ${qtyTxt(overQty(l), l.unit)} ${en ? "over" : "de más"}</span>` : `<span class="chip c-ok">✓ ${en ? "On estimate" : "En lo estimado"}</span>`;
-      const bar = estCounts(l.unit) && est ? `<div class="btrack" role="img" aria-label="${esc(l.title)}: ${ofTxt(used, est, l.unit)}"><i class="${over ? "over" : ""}" style="width:${Math.min(100, (used / Math.max(used, est)) * 100)}%"></i><span class="bmark" style="left:${(est / Math.max(used, est)) * 100}%"></span></div>` : "";
+      const bar = (estCounts(l.unit) || flatDays(l)) && est ? `<div class="btrack" role="img" aria-label="${esc(l.title)}: ${ofTxt(used, est, flatDays(l) ? "day" : l.unit)}"><i class="${over ? "over" : ""}" style="width:${Math.min(100, (used / Math.max(used, est)) * 100)}%"></i><span class="bmark" style="left:${(est / Math.max(used, est)) * 100}%"></span></div>` : "";
       const nRec = lineReceipts(l).length, labor = l.unit === "day" && l.activity_id;
       const ack = (S.D.estNotices || []).filter((n) => n.line_id === l.id).slice(-1)[0];
       const c1 = estCounts(l.unit) ? [en ? "Used" : "Usado", `${ofTxt(used, est, l.unit)}`] : l.unit === "at_cost" ? [en ? "Receipts" : "Recibos", fMoney(lineEarned(l))] : [en ? "Price" : "Precio", fMoney(l.unit_price_cents)];

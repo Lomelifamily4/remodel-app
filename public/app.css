@@ -220,3 +220,5 @@ button.dpbox::after{content:"";position:absolute;inset:-8px}
 .dprow .row select{flex:1;min-width:0}
 .linkbtn{background:none;border:0;padding:6px 0;font:inherit;font-weight:600;color:var(--ink,#0B1F3A);text-decoration:underline;cursor:pointer;min-height:44px;text-align:left}
 .dpacts{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.dpacts .btn{flex:1 1 auto;width:auto;white-space:nowrap}
+.warnline{color:#8A5A00}
+.billamt{flex-basis:100%;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:end;margin-top:6px}.billamt .in{width:100%}.billamt .seg{height:48px}
