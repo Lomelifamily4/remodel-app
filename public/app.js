@@ -3291,6 +3291,22 @@
   const photoCard = (kind, id, title) => `<section class="card"><div class="rowh"><h2>${esc(title || (L() === "en" ? "Photos" : "Fotos"))}</h2>${S.role !== "viewer" ? `<button class="btn small ghost" data-act="add-photo" data-pk="${kind}" data-id="${id}">+ ${t("photo")}</button>` : ""}</div>${thumbs(photosOf(kind, id))}</section>`;
   function bindPills(m) { m.querySelectorAll("[data-room],[data-work]").forEach((b) => (b.onclick = () => { b.setAttribute("aria-pressed", b.getAttribute("aria-pressed") !== "true"); modalDirty = true; })); }
 
+  // Remove a room made by mistake (2026-12-19, Marc): archived, never deleted. Shows what's tied to it first.
+  function modalRoomRemove(r) {
+    const en = L() === "en";
+    const acts = (S.D.activities || []).filter((a) => !a.archived_at && (a.room_ids || []).includes(r.id));
+    const items = (S.D.roomItems || []).filter((x) => x.room_id === r.id && !x.archived_at);
+    const sels = (S.D.selections || []).filter((x) => x.room_id === r.id && !x.archived_at);
+    const tied = [acts.length ? (en ? `${acts.length} scheduled work` : `${acts.length} trabajo(s) agendado(s)`) : "", items.length ? (en ? `${items.length} item${items.length === 1 ? "" : "s"} on its list` : `${items.length} cosa(s) en su lista`) : "", sels.length ? (en ? `${sels.length} finish decision${sels.length === 1 ? "" : "s"}` : `${sels.length} decisión(es)`) : ""].filter(Boolean);
+    openModal(en ? `Remove ${r.name}?` : `¿Quitar ${r.name}?`, `<span>${tied.length ? (en ? `Tied to this room: ${tied.join(", ")}. Those stay as they are; they just won't show this room anymore.` : `Ligado a este cuarto: ${tied.join(", ")}. Eso se queda igual.`) : (en ? "Nothing is tied to this room." : "No hay nada ligado a este cuarto.")}</span>
+      <span class="small">${en ? "It comes off the Rooms list for everyone. Nothing is deleted; it stays in the history." : "Sale de la lista de cuartos. No se borra nada."}</span>
+      <button class="btn primary" id="rRmY">${en ? "Remove the room" : "Quitar el cuarto"}</button>`, (m) => {
+      m.querySelector("#rRmY").onclick = (e) => saving(e.target, async () => {
+        const res = await sb.from("rooms").update({ archived_at: new Date().toISOString() }).eq("id", r.id); if (res.error) throw res.error;
+        closeModal(true); toast("✓ " + (en ? `${r.name} removed` : `${r.name} quitado`)); go("rooms"); loadAll();
+      });
+    });
+  }
   function modalRoom(r) {
     r = r || {};
     let type = r.type || "other"; // a new room starts as "Other" (was Bathroom, which gave custom rooms a tub)
@@ -3299,8 +3315,10 @@
       <div class="f" style="font-size:13px;font-weight:600">${t("work_in_room")}</div><div class="chips">${WORK.map((w) => `<button type="button" class="pill" data-work="${w}" aria-pressed="${(r.work_types || []).includes(w)}">${esc(workLabel(w))}</button>`).join("")}</div>
       <section class="card" style="padding:4px 14px;gap:0">${[["daily_use", "used_daily", r.id ? r.daily_use : true], ["must_empty", "must_empty", r.must_empty], ["only_bathroom", "only_bath", r.only_bathroom], ["sleepers", "sleepers", r.sleepers]].map(([k, l, v]) => `<label class="check">${t(l)}<input type="checkbox" id="c_${k}" ${v ? "checked" : ""}></label>`).join("")}</section>
       <div class="small" style="background:var(--sel);color:var(--primary);padding:10px 12px;border-radius:12px">${L() === "en" ? "These settings power the auto flags: work order, cure times, water shutoffs and the family's prep tasks." : "Estos datos activan los avisos automáticos."}</div>
-      <button class="btn primary" id="save">${t("save")}</button>`;
+      <button class="btn primary" id="save">${t("save")}</button>
+      ${r.id && (isTeam() || canDecide()) ? `<button class="btn ghost" id="rRm">${L() === "en" ? "Remove this room" : "Quitar este cuarto"}</button><span class="small">${L() === "en" ? "Made it by mistake? Removing takes it off the job. Nothing is deleted; it stays in the history." : "¿Fue un error? Se quita de la obra; queda en el historial."}</span>` : ""}`;
     openModal(r.id ? r.name : t("add_room"), html, (m) => {
+      const rm = m.querySelector("#rRm"); if (rm) rm.onclick = () => modalRoomRemove(r);
       bindPills(m);
       m.querySelectorAll("[data-type]").forEach((b) => (b.onclick = () => { type = b.dataset.type; m.querySelectorAll("[data-type]").forEach((x) => x.setAttribute("aria-pressed", x === b)); modalDirty = true; }));
       m.querySelector("#save").onclick = (e) => saving(e.target, async () => {
