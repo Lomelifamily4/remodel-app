@@ -2432,8 +2432,8 @@
     (S.D.roomItems || []).filter((x) => x.kind === "quote" && ["open", "measure"].includes(x.status || "open") && !x.change_id && !x.archived_at)
       .forEach((x) => out.push({ chip: ["c-warn", en ? "Price" : "Precio"], title: `${first(x.created_by)} ${en ? "asked for a price" : "pidió precio"}: ${itemText(x, "title").replace(/^\s*(price for|precio para)\s*:\s*/i, "")}`,
         sub: `${fAgo(x.created_at)}${x.category ? " · " + qLabel(x.category) : ""}${x.status === "measure" ? " · " + (en ? "you're measuring" : "vas a medir") : ""}`, act: "room-item", id: x.id, btn: en ? "Price it" : "Dar precio" }));
-    (S.D.agreements || []).filter((a) => a.status === "draft").forEach((a) => out.push({ chip: ["c-warn", en ? "Send" : "Mandar"], title: `A-${a.number} · ${a.title || ""}${a.amount_cents ? " · " + (a.amount_cents > 0 ? "+" : "") + fMoney(a.amount_cents) : ""}`,
-      sub: a.level === 2 ? (en ? "Needs your signature, then the family's" : "Falta tu firma y luego la de la familia") : (en ? "Send it so the family can confirm" : "Mándalo para que la familia confirme"), act: "agreement-send", id: a.id, btn: en ? "Sign & send" : "Firmar y mandar" }));
+    (S.D.agreements || []).filter((a) => a.status === "draft").forEach((a) => out.push({ chip: ["c-warn", en ? "Draft" : "Borrador"], title: `${a.title || ""}${a.amount_cents ? " · " + (a.amount_cents > 0 ? "+" : "") + fMoney(a.amount_cents) : ""}`,
+      sub: a.level === 2 ? (en ? "Needs your signature, then the family's" : "Falta tu firma y luego la de la familia") : (en ? "Send it so the family can confirm" : "Mándalo para que la familia confirme"), act: "agreement-send", id: a.id, btn: en ? "Sign & send" : "Firmar y mandar", btn2: en ? "Set aside" : "Hacer a un lado", act2: "agreement-void" }));
     (S.D.payments || []).filter((p) => p.status === "sent").forEach((p) => out.push({ chip: ["c-info", en ? "Payment" : "Pago"], title: `${first(p.sent_by || "")} ${en ? "says they sent" : "dice que mandó"} ${fMoney(p.sent_amount_cents != null ? p.sent_amount_cents : p.amount_cents)}`,
       sub: `${p.sent_ref ? p.sent_ref + " · " : ""}${p.sent_at ? fAgo(p.sent_at) : ""}`, act: "pay-received", id: p.id, btn: en ? "Got it" : "Recibido" }));
     S.D.messages.filter((m) => m.needs_answer_from === S.email && !m.answered_at).forEach((m) => out.push({ chip: ["c-warn", en ? "Answer" : "Contestar"], title: `${first(m.author_email)}: “${msgText(m).slice(0, 70)}${msgText(m).length > 70 ? "…" : ""}”`,
@@ -2457,7 +2457,7 @@
   function officeRow(x) {
     const target = x.go ? `data-go="${esc(x.go)}"` : `data-act="${x.act}"${x.id ? ` data-id="${x.id}"` : ""}`;
     const head = `<div class="rowh" style="gap:8px;align-items:flex-start"><span class="ttl" style="flex:1">${esc(x.title)}</span><span class="chip ${x.chip[0]}">${esc(x.chip[1])}</span></div>${x.sub ? `<span class="small">${esc(x.sub)}</span>` : ""}`;
-    return x.btn ? `<div class="item" style="flex-direction:column;align-items:stretch;gap:4px;cursor:default">${head}<button class="btn small primary" style="min-height:40px;align-self:flex-start;margin-top:4px" ${target}>${esc(x.btn)}</button></div>`
+    return x.btn ? `<div class="item" style="flex-direction:column;align-items:stretch;gap:4px;cursor:default">${head}<div class="row" style="gap:8px;margin-top:4px"><button class="btn small primary" style="min-height:40px" ${target}>${esc(x.btn)}</button>${x.btn2 ? `<button class="btn small ghost" style="min-height:40px" data-act="${x.act2}" data-id="${x.id}">${esc(x.btn2)}</button>` : ""}</div></div>`
       : `<button class="item" style="flex-direction:column;align-items:stretch;gap:4px" ${target}>${head}</button>`;
   }
   function officeTile(icon, title, sub, attrs, primary) {
@@ -2692,8 +2692,9 @@
             contract: { title: work, company: { legal_name: co.legal_name, address: co.address, phone: co.phone, email: co.email, license: co.license }, owner_names: owners.map((x) => x.name || x.email).join(" and "), owner_email: owners[0] ? owners[0].email : "", project_address: S.project.address || "", proposal_date: today(), lines, est_total_cents: T.total, cancel_days: 3, scope: val(m, "coS") || "", photos: getPhotos() },
             includes: base.map((l) => `${l.title}: ${priceTxt(l)}`), new_total_cents: T.total } };
       };
-      let draft = null;
-      const save = async () => { const rw = row(); if (draft) { const u = await sb.from("agreements").update(rw).eq("id", draft.id).select().single(); if (u.error) throw u.error; draft = u.data; } else { const r = await sb.from("agreements").insert(rw).select().single(); if (r.error) throw r.error; draft = r.data; } return draft; };
+      let draft = prevCo || null; // keep working on this phase's draft instead of stacking new ones
+      const save = async () => { const rw = row(); if (draft) { delete rw.number; }
+        if (draft) { const u = await sb.from("agreements").update(rw).eq("id", draft.id).select().single(); if (u.error) throw u.error; draft = u.data; } else { const r = await sb.from("agreements").insert(rw).select().single(); if (r.error) throw r.error; draft = r.data; } return draft; };
       m.querySelector("#coP").onclick = async (e) => { const b = e.currentTarget; b.disabled = true; try { const a = await save(); await loadAll(); openAgreementPdf(a); } catch (er) { toast(er.message || t("not_saved")); } b.disabled = false; };
       m.querySelector("#coN").onclick = async (e) => { const b = e.currentTarget; b.disabled = true; try { const a = await save(); closeModal(true); await sendContract(a); } catch (er) { b.disabled = false; toast(er.message || t("not_saved")); } };
     });
@@ -3853,6 +3854,7 @@
       case "est-notes": modalEstNotes(); break;
       case "est-log": modalEstLog(); break;
       case "est-logged": modalEstLogged(); break;
+      case "agreement-void": modalDraftAside(el.dataset.id); break;
       case "day-sel": S.planDay = el.dataset.d; render(); break;
       case "day-tog": dayToggle(el.dataset.id); break;
       case "day-plan": modalDayPlan(el.dataset.d); break;
@@ -4650,10 +4652,29 @@
     const nextN = ((S.D.agreements || []).reduce((mx, a) => Math.max(mx, a.number), 0) || 0) + 1;
     const r = await sb.from("agreements").insert(Object.assign({ number: nextN, status: "draft" }, row)).select().single(); if (r.error) throw r.error; return r.data;
   }
+  // Drafts (previews) never sent: "Set aside" voids one; it stays in the history, the family never saw it.
+  function modalDraftAside(id) {
+    const en = L() === "en", a = (S.D.agreements || []).find((x) => x.id === id); if (!a || a.status !== "draft") return;
+    openModal(en ? "Set this draft aside?" : "¿Hacer a un lado este borrador?", `<span>${esc(a.title || "")}</span><span class="small">${en ? `It was never sent, so ${esc(famName())} never saw it. It stays in the history marked void, and it no longer waits on you.` : "Nunca se mandó. Queda en el historial como anulado."}</span>
+      <button class="btn primary" id="daY">${en ? "Set it aside" : "Hacer a un lado"}</button>`, (m) => {
+      m.querySelector("#daY").onclick = (e) => saving(e.target, async () => { const r = await sb.from("agreements").update({ status: "void" }).eq("id", id).eq("status", "draft"); if (r.error) throw r.error; closeModal(true); toast("✓ " + (en ? "Set aside" : "Listo")); loadAll(); });
+    });
+  }
+  // Numbers count only what was actually sent: a document going out takes the next number after the last one sent
+  // (previews that were never sent don't use numbers up). A never-sent draft holding that number is moved out of the way.
+  async function numberForSend(a) {
+    const all = S.D.agreements || [], next = all.filter((x) => x.sent_at && x.id !== a.id).reduce((mx, x) => Math.max(mx, x.number), 0) + 1;
+    if (a.sent_at || a.number === next) return a;
+    let top = all.reduce((mx, x) => Math.max(mx, x.number), 0);
+    for (const o of all.filter((x) => x.id !== a.id && x.number === next && !x.sent_at)) { top += 1; const r = await sb.from("agreements").update({ number: top + 1000 }).eq("id", o.id); if (r.error) return a; }
+    const u = await sb.from("agreements").update({ number: next }).eq("id", a.id).select().single();
+    return u.error ? a : u.data;
+  }
   async function sendContract(a) {
     // An older contract that was sent but not signed can't be signed any more once this one goes out.
     const olds = (S.D.agreements || []).filter((x) => x.id !== a.id && x.kind === "contract" && ["draft", "sent", "partly_signed"].includes(x.status));
     if (olds.length) { const sup = olds.find((x) => x.status !== "draft") || olds[0]; await sb.from("agreements").update({ supersedes: sup.id }).eq("id", a.id); for (const o of olds) await sb.from("agreements").update({ status: "void" }).eq("id", o.id); }
+    a = await numberForSend(a);
     await sb.from("estimates").update({ status: "sent", sent_at: new Date().toISOString(), agreement_id: a.id, updated_at: new Date().toISOString() }).eq("project_id", S.project.id);
     await loadAll(); modalSendAgreement((S.D.agreements || []).find((x) => x.id === a.id) || a);
   }

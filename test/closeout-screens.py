@@ -260,6 +260,24 @@ with sync_playwright() as p:
     pg.fill("#modal input[name=title], #modal #elT", "Front yard demolition") if pg.locator("#modal #elT").count() else None
     shot(pg, "15-p2-new-line", False)
     ctx.close()
+    # Stacked previews: drafts show as Draft (no number) with Set aside; the change order sheet keeps working on the
+    # phase's draft; sending takes the next number after the last one sent (A-4), not A-5.
+    ctx, pg = ctx_for("owner", "owner", "marc@masonpacificconstruction.com", extra="window.__PHASE1_CLOSED=true;window.__PHASE2_OPEN=true;window.__DRAFT_STACK=true;")
+    into_smith(pg); pg.click("nav.tabs [data-tab=files]"); pg.wait_for_timeout(900); t = pg.inner_text("main")
+    if "A-4 ·" in t or "A-5 ·" in t or "Set aside" not in t: errors.append("drafts still numbered or no Set aside: " + t[t.find("Waiting"):t.find("Waiting")+300])
+    shot(pg, "15-drafts")
+    pg.click("main [data-act=agreement-void][data-id=dr4]"); pg.wait_for_timeout(200); pg.click("#modal #daY"); pg.wait_for_timeout(600)
+    if not any(x.get("status") == "void" for x in pg.evaluate("window.__CALLS.filter(c => c[0]==='agreements' && c[1]==='update').map(c => c[2])")): errors.append("Set aside didn't void the draft")
+    pg.goto(f"http://127.0.0.1:{PORT}/#closeout"); pg.wait_for_timeout(900)
+    if pg.locator("main [data-act=phase-copy]").count(): pg.click("main [data-act=phase-copy]"); pg.wait_for_timeout(900)
+    pg.click("main [data-act=phase-co]"); pg.wait_for_timeout(300)
+    if pg.input_value("#modal #coS") != "Old scope": errors.append("change order sheet didn't pick up the draft's scope")
+    n_ins = pg.evaluate("window.__CALLS.filter(c => c[0]==='agreements' && c[1]==='insert').length")
+    pg.click("#modal #coN"); pg.wait_for_timeout(1500)
+    if pg.evaluate("window.__CALLS.filter(c => c[0]==='agreements' && c[1]==='insert').length") != n_ins: errors.append("a new draft was stacked instead of reusing the phase's draft")
+    ups = pg.evaluate("window.__CALLS.filter(c => c[0]==='agreements' && c[1]==='update').map(c => c[2])")
+    if not any(x.get("number") == 4 for x in ups): errors.append(f"sent change order not numbered A-4: {ups}")
+    ctx.close()
     # The family pays: one card for everything due, Zelle with Copy, Venmo with the amount filled in, one "I sent it".
     ctx, pg = ctx_for("family", "decision", "kim@x.com", extra="window.__PAYDUE=true;window.__PAYDUE_VENMO=true;")
     into_smith(pg); pg.goto(f"http://127.0.0.1:{PORT}/#files"); pg.wait_for_timeout(1000); t = pg.inner_text("main")
