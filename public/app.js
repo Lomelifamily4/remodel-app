@@ -775,7 +775,7 @@
       ${!team && canDecide() ? `<section class="card"><div class="rowh"><div style="display:flex;flex-direction:column;gap:2px"><b>${en ? "Need a day added?" : "¿Necesitas un día más?"}</b><span class="small">${en ? "Pick a date and say what you'd like done. The project lead says yes or suggests another day." : "Escoge una fecha y di qué quieres. El encargado contesta."}</span></div></div><button class="btn ghost" data-act="day-askday">${en ? "Ask for a work day" : "Pedir un día de trabajo"}</button></section>` : ""}`;
   }
   function modalDayPlan(d) {
-    const en = L() === "en", p = dpPlan(d), lines = (S.D.estLines || []).filter((l) => !l.archived_at && estCounts(l.unit) && (l.phase == null || Number(l.phase) === curPhaseN()));
+    const en = L() === "en", p = dpPlan(d), lines = (S.D.estLines || []).filter((l) => !l.archived_at && (estCounts(l.unit) || flatDays(l) > 0) && (l.phase == null || Number(l.phase) === curPhaseN()));
     const lineSel = (i) => lines.length ? `<select class="in" id="dpL${i}" aria-label="${en ? "Estimate line" : "Línea"}"><option value="">${en ? "No estimate line" : "Sin línea"}</option>${lines.map((l) => `<option value="${l.id}">${esc(l.title)}</option>`).join("")}</select><input class="in" id="dpQ${i}" inputmode="decimal" placeholder="${en ? "How many" : "Cuántos"}" style="width:96px">` : "";
     const workRow = (i) => `<div class="dprow"><input class="in" id="dpW${i}" placeholder="${en ? "e.g. Baseboard in the hallway" : "p. ej. Zoclo en el pasillo"}" aria-label="${en ? "Work item" : "Trabajo"} ${i + 1}">${team2 ? `<div class="row" style="gap:6px">${lineSel(i)}</div>` : ""}</div>`;
     const team2 = seesProfit() || isTeam();
@@ -2621,7 +2621,7 @@
     const en = L() === "en", n = curPhaseN(), prev = prevPhaseLines(n);
     if (!prev.length || estBase().length) return;
     await ensureEstimate();
-    const rows = prev.map((l, i) => ({ project_id: S.project.id, phase: n, n: i + 1, section: "base", title: l.title, details: l.details || null, unit: l.unit, unit_price_cents: Number(l.unit_price_cents || 0), est_qty: Number(l.est_qty == null ? 1 : l.est_qty), updated_at: new Date().toISOString() }));
+    const rows = prev.map((l, i) => ({ project_id: S.project.id, phase: n, n: i + 1, section: "base", title: l.title, details: l.details || null, unit: l.unit, ...(flatDays(l) ? { est_days: flatDays(l) } : {}), unit_price_cents: Number(l.unit_price_cents || 0), est_qty: Number(l.est_qty == null ? 1 : l.est_qty), updated_at: new Date().toISOString() }));
     const r = await sb.from("estimate_lines").insert(rows); if (r.error) { console.warn(r.error); toast(t("not_saved")); return; }
     toast("✓ " + (en ? `Copied ${rows.length} prices` : `${rows.length} precios copiados`)); await loadAll();
   }
@@ -2651,7 +2651,7 @@
       <button class="btn primary" id="coN">${en ? "Next: sign" : "Siguiente: firmar"}</button>`, (m) => {
       const row = () => {
         const work = val(m, "coW"); if (work.length < 4) throw new Error(en ? "Say what the work is." : "Escribe el trabajo.");
-        const lines = base.map((l) => ({ title: l.title, details: l.details || "", unit: l.unit, price_cents: Number(l.unit_price_cents || 0), est_qty: Number(l.est_qty == null ? 1 : l.est_qty), section: "base" }));
+        const lines = base.map((l) => ({ title: l.title, details: l.details || "", unit: l.unit, price_cents: Number(l.unit_price_cents || 0), est_qty: Number(l.est_qty == null ? 1 : l.est_qty), est_days: flatDays(l) || null, section: "base" }));
         const num = ((S.D.agreements || []).reduce((mx, a) => Math.max(mx, a.number), 0) || 0) + 1;
         return { project_id: S.project.id, number: num, status: "draft", level: 2, kind: "contract", audience: "money", rules: "california", title: `Change order: ${work}`.slice(0, 120),
           summary: `Change order to ${bc ? "contract A-" + bc.number : "your contract"} for ${nm}: ${work}. Estimated ${estTxt}. Same terms.`, amount_cents: T.total, days_impact: 0,
@@ -4164,20 +4164,27 @@
   }
   const estCounts = (u) => ["day", "load", "each", "hour", "sqft"].includes(u); // units that are used up and billed by quantity
   const estFree = (u) => u === "at_cost" || u === "included";
+  // Flat price for a set number of labor days (2026-12-19): a "lump" line with est_days. The days show on the estimate,
+  // contract and schedule and are logged in Log today, but the price never changes. Day logs on a flat line are never billed;
+  // the one billed row on a flat line is the "Flat price, billed" marker.
+  const flatDays = (l) => (l && l.unit === "lump" ? Number(l.est_days || 0) : 0);
+  const dayLike = (l) => l.unit === "day" || flatDays(l) > 0;
+  const lineDays = (l) => (l.unit === "day" ? Number(l.est_qty || 0) : flatDays(l));
+  const flatBilled = (l) => (S.D.estUsage || []).some((u) => u.line_id === l.id && !u.archived_at && u.billed_schedule_id);
   const lineTotal = (l) => (estFree(l.unit) ? 0 : l.unit === "lump" ? Number(l.unit_price_cents || 0) : Math.round(Number(l.unit_price_cents || 0) * Number(l.est_qty || 0)));
   const estUsageOf = (l) => (S.D.estUsage || []).filter((u) => u.line_id === l.id && !u.archived_at);
-  const lineUsed = (l) => (l.used != null && !estSeesPrices() ? Number(l.used) : estUsageOf(l).reduce((s, u) => s + Number(u.qty || 0), 0));
+  const lineUsed = (l) => (l.used != null && !estSeesPrices() ? Number(l.used) : estUsageOf(l).filter((u) => !((l.unit === "lump" || l._flat) && u.billed_schedule_id)).reduce((s, u) => s + Number(u.qty || 0), 0));
   const qtyTxt = (n, unit) => { const u = EST_UNITS[unit] || EST_UNITS.each, en = L() === "en", v = Math.round(Number(n || 0) * 100) / 100; if (!u[2]) return String(v); return `${v} ${en ? (v === 1 ? u[2] : u[3]) : (v === 1 ? u[4] : u[5])}`; };
   // "As needed": a per-load (per-day, each…) line with no estimated count. Billed for however many are done; never "over".
   const asNeeded = (l) => estCounts(l.unit) && !(Number(l.est_qty) > 0);
   const ofTxt = (used, est, unit) => !(Number(est) > 0) ? qtyTxt(used, unit) : `${Math.round(Number(used || 0) * 100) / 100} ${L() === "en" ? "of" : "de"} ${qtyTxt(est, unit)}`; // "3 of 2 loads" ("3 loads" when as needed)
   const unitTxt = (u) => (EST_UNITS[u] || EST_UNITS.each)[L() === "en" ? 0 : 1];
-  const priceTxt = (l) => estFree(l.unit) ? unitTxt(l.unit) : asNeeded(l) ? `${fMoney(l.unit_price_cents)} ${unitTxt(l.unit)}, ${L() === "en" ? "as needed" : "según se necesite"}` : l.unit === "lump" ? fMoney(l.unit_price_cents) : l.unit === "each" ? `${fMoney(l.unit_price_cents)} ${unitTxt("each")} × ${qtyTxt(l.est_qty, "each")}` : `${fMoney(l.unit_price_cents)} ${unitTxt(l.unit)} × ${qtyTxt(l.est_qty, l.unit)}`;
+  const priceTxt = (l) => estFree(l.unit) ? unitTxt(l.unit) : asNeeded(l) ? `${fMoney(l.unit_price_cents)} ${unitTxt(l.unit)}, ${L() === "en" ? "as needed" : "según se necesite"}` : l.unit === "lump" ? fMoney(l.unit_price_cents) + (flatDays(l) ? (L() === "en" ? ` flat · about ${qtyTxt(flatDays(l), "day")}` : ` fijo · unos ${qtyTxt(flatDays(l), "day")}`) : "") : l.unit === "each" ? `${fMoney(l.unit_price_cents)} ${unitTxt("each")} × ${qtyTxt(l.est_qty, "each")}` : `${fMoney(l.unit_price_cents)} ${unitTxt(l.unit)} × ${qtyTxt(l.est_qty, l.unit)}`;
   function estTotals() {
-    const base = estBase(), days = base.filter((l) => l.unit === "day").reduce((s, l) => s + Number(l.est_qty || 0), 0);
+    const base = estBase(), days = base.filter(dayLike).reduce((s, l) => s + lineDays(l), 0);
     const total = base.reduce((s, l) => s + lineTotal(l), 0);
     const usedCents = base.filter((l) => estCounts(l.unit)).reduce((s, l) => s + Math.round(Number(l.unit_price_cents || 0) * lineUsed(l)), 0);
-    const daysUsed = base.filter((l) => l.unit === "day").reduce((s, l) => s + lineUsed(l), 0);
+    const daysUsed = base.filter(dayLike).reduce((s, l) => s + lineUsed(l), 0);
     const approvedAdd = estAddons().filter((l) => addonState(l) === "approved").reduce((s, l) => s + lineTotal(l), 0);
     const atCost = base.some((l) => l.unit === "at_cost");
     const cost = estSeesPrices() && Array.isArray(S.D.estCosts) ? base.reduce((s, l) => { const c = S.D.estCosts.find((x) => x.line_id === l.id); return s + (c ? (l.unit === "lump" ? Number(c.unit_cost_cents) : Math.round(Number(c.unit_cost_cents) * Number(l.est_qty || 0))) : 0); }, 0) : null;
@@ -4193,20 +4200,20 @@
   const lineReceipts = (l) => (S.D.costs || []).filter((c) => !c.archived_at && c.estimate_line_id === l.id);
   function lineCost(l) {
     let c = lineReceipts(l).reduce((s2, x) => s2 + costAmt(x), 0);
-    if (l.unit === "day" && l.activity_id) { const firstDay = estBase().find((x) => x.unit === "day" && x.activity_id === l.activity_id); if (firstDay && firstDay.id === l.id) c += (S.D.crewLogs || []).filter((g) => g.activity_id === l.activity_id).reduce((s2, g) => s2 + Number(g.cost_cents || 0), 0); }
+    if (dayLike(l) && l.activity_id) { const firstDay = estBase().find((x) => dayLike(x) && x.activity_id === l.activity_id); if (firstDay && firstDay.id === l.id) c += (S.D.crewLogs || []).filter((g) => g.activity_id === l.activity_id).reduce((s2, g) => s2 + Number(g.cost_cents || 0), 0); }
     return c;
   }
   // What the line has earned so far: used x price (days, loads…); flat once billed; at-cost = its receipts.
   function lineEarned(l) {
     if (estCounts(l.unit)) return Math.round(Number(l.unit_price_cents || 0) * lineUsed(l));
-    if (l.unit === "lump") return lineUsed(l) > 0 ? Number(l.unit_price_cents || 0) : 0;
+    if (l.unit === "lump") return flatBilled(l) ? Number(l.unit_price_cents || 0) : 0;
     if (l.unit === "at_cost") return lineReceipts(l).reduce((s2, x) => s2 + costAmt(x), 0);
     return 0;
   }
   const lineOver = (l) => estCounts(l.unit) && !asNeeded(l) && lineUsed(l) > Number(l.est_qty || 0) + 1e-9;
   const overQty = (l) => Math.round((lineUsed(l) - Number(l.est_qty || 0)) * 100) / 100;
   const overCents = () => estBase().filter(lineOver).reduce((s2, l) => s2 + Math.round(overQty(l) * Number(l.unit_price_cents || 0)), 0);
-  const flatUnbilled = () => estBase().filter((l) => l.unit === "lump" && !(S.D.estUsage || []).some((u) => u.line_id === l.id && !u.archived_at));
+  const flatUnbilled = () => estBase().filter((l) => l.unit === "lump" && !flatBilled(l));
   const atCostUnbilled = () => (S.D.costs || []).filter((c) => !c.archived_at && !c.billed_schedule_id && c.estimate_line_id && (estBase().find((l) => l.id === c.estimate_line_id) || {}).unit === "at_cost");
   const looseReceipts = () => (S.D.costs || []).filter((c) => !c.archived_at && !c.estimate_line_id && !c.agreement_id && !isExp(c) && c.category !== "subs" && inPhase(costDay(c)));
   const usageTime = (u) => { const d = u.logged_at ? new Date(u.logged_at) : null; return `${fDate(u.day)}${d ? " · " + d.toLocaleTimeString(locale(), { hour: "numeric", minute: "2-digit" }) : ""}`; };
@@ -4239,19 +4246,19 @@
     const margin = T.hasCost && T.total ? Math.round(((T.total - T.cost) / T.total) * 100) : null;
     const lineRow = (l) => {
       const used = lineUsed(l), c = prices && (S.D.estCosts || []).find((x) => x.line_id === l.id);
-      const usedTxt = estCounts(l.unit) && (used || (l.section === "base" && estStatus() === "accepted")) ? `${ofTxt(used, l.est_qty, l.unit)} ${en ? "used" : "usados"}` : "";
+      const usedTxt = estCounts(l.unit) && (used || (l.section === "base" && estStatus() === "accepted")) ? `${ofTxt(used, l.est_qty, l.unit)} ${en ? "used" : "usados"}` : flatDays(l) && used ? `${ofTxt(used, flatDays(l), "day")} ${en ? "worked" : "trabajados"}` : "";
       const st2 = l.section === "addon" ? addonState(l) : null;
       const overChip = lineOver(l) ? ` <span class="chip c-warn">! ${qtyTxt(overQty(l), l.unit)} ${en ? "over" : "de más"}</span>` : "";
       const act = prices && seesProfit() && l.section === "base" && (lineCost(l) || lineEarned(l)) ? `<span class="small">${en ? "Actual" : "Real"}: ${en ? "earned" : "ganado"} ${fMoney(lineEarned(l))} · ${en ? "your cost" : "tu costo"} ${fMoney(lineCost(l))}${lineEarned(l) && l.unit !== "at_cost" ? ` · ${en ? "margin" : "margen"} ${Math.round(((lineEarned(l) - lineCost(l)) / lineEarned(l)) * 100)}%` : ""}</span>` : "";
       const chip = st2 === "requested" ? `<span class="chip c-warn">! ${en ? "Requested" : "Lo pidieron"}</span>` : st2 === "sent" ? `<span class="chip c-info">${en ? "Sent to sign" : "Para firmar"}</span>` : st2 === "approved" ? `<span class="chip c-ok">✓ ${en ? "Approved" : "Aprobado"}</span>` : "";
       return `<button class="item" ${edit && !(locked && l.section === "base") ? `data-act="est-line" data-id="${l.id}"` : `data-act="est-line-view" data-id="${l.id}"`}><div class="grow"><span class="ttl">${esc(l.title)} ${chip}${overChip}</span>
-        <span class="small">${prices ? esc(priceTxt(l)) : esc(estFree(l.unit) ? unitTxt(l.unit) : l.unit === "lump" ? (en ? "Flat price" : "Precio fijo") : qtyTxt(l.est_qty, l.unit))}${usedTxt ? " · " + esc(usedTxt) : ""}${l.activity_id ? " · 📅 " + (en ? "on the schedule" : "en la agenda") : ""}</span>
+        <span class="small">${prices ? esc(priceTxt(l)) : esc(estFree(l.unit) ? unitTxt(l.unit) : l.unit === "lump" ? (en ? "Flat price" : "Precio fijo") + (flatDays(l) ? (en ? ` · about ${qtyTxt(flatDays(l), "day")}` : ` · unos ${qtyTxt(flatDays(l), "day")}`) : "") : qtyTxt(l.est_qty, l.unit))}${usedTxt ? " · " + esc(usedTxt) : ""}${l.activity_id ? " · 📅 " + (en ? "on the schedule" : "en la agenda") : ""}</span>
         ${c && l.unit !== "at_cost" && l.unit !== "included" ? `<span class="small">${en ? "Your cost" : "Tu costo"} ${fMoney(c.unit_cost_cents)}${l.unit === "lump" ? "" : " " + esc(unitTxt(l.unit))}${lineTotal(l) ? ` · ${en ? "margin" : "margen"} ${Math.round(((lineTotal(l) - (l.unit === "lump" ? Number(c.unit_cost_cents) : Number(c.unit_cost_cents) * Number(l.est_qty))) / lineTotal(l)) * 100)}% ${en ? "estimated" : "estimado"}` : ""}</span>` : ""}${act}</div>
         ${prices && !estFree(l.unit) ? `<b class="num">${asNeeded(l) ? `${fMoney(lineEarned(l))} <span class="small" style="font-weight:400">${en ? "so far" : "hasta ahora"}</span>` : fMoney(lineTotal(l))}</b>` : `<span class="small">${esc(estFree(l.unit) ? unitTxt(l.unit) : "")}</span>`}</button>`;
     };
     const base = estBase(), adds = estAddons(), ub = prices ? unbilled() : [];
     const ubCents = ub.reduce((s, x) => s + Math.round(Number(x.l.unit_price_cents) * Number(x.u.qty)), 0);
-    const dayLinesOff = base.filter((l) => l.unit === "day" && !l.activity_id);
+    const dayLinesOff = base.filter((l) => dayLike(l) && !l.activity_id);
     const notInc = ((S.D.estimate || {}).notes || "").trim();
     return `<section class="card focal"><div class="rowh"><h2>${en ? "Estimate" : "Presupuesto"}</h2>${stChip}</div>
         ${prices ? `<div class="rowh"><span>${en ? "Base work" : "Trabajo base"}</span><b class="kbig sm">${fMoney(T.total)}</b></div>` : ""}
@@ -4308,16 +4315,16 @@
   // ---- Line editor (team with money)
   // What's logged (2026-12-18): every Log today entry for this phase's lines, newest first. Fix = the old entry is archived and
   // a corrected one takes its place (history kept). Billed entries are locked.
-  const loggedRows = () => { const ids = new Set(estLinesAll().map((l) => l.id)); return (S.D.estUsage || []).filter((u) => !u.archived_at && ids.has(u.line_id)).sort((a, b) => (String(b.day) + (b.logged_at || b.created_at || "")).localeCompare(String(a.day) + (a.logged_at || a.created_at || ""))); };
+  const loggedRows = () => { const ids = new Set(estLinesAll().map((l) => l.id)); const lump = new Set(estLinesAll().filter((l) => l.unit === "lump").map((l) => l.id)); return (S.D.estUsage || []).filter((u) => !u.archived_at && ids.has(u.line_id) && !(lump.has(u.line_id) && u.billed_schedule_id)).sort((a, b) => (String(b.day) + (b.logged_at || b.created_at || "")).localeCompare(String(a.day) + (a.logged_at || a.created_at || ""))); };
   function modalEstLogged() {
     const en = L() === "en", rows = loggedRows();
-    const lineOf = (u) => estLinesAll().find((l) => l.id === u.line_id) || { title: "", unit: "each" };
+    const lineOf = (u) => { const l = estLinesAll().find((x) => x.id === u.line_id) || { title: "", unit: "each" }; return l.unit === "lump" ? Object.assign({}, l, { unit: "day" }) : l; };
     openModal(en ? "What's logged" : "Lo registrado", `<div class="list">${rows.map((u) => { const l = lineOf(u), billed = !!u.billed_schedule_id; return `<div class="item"><span class="grow"><span class="ttl">${fDate(u.day)} · ${esc(l.title)}</span><span class="small">${esc(qtyTxt(u.qty, l.unit))}${u.note ? " · " + esc(u.note) : ""} · ${billed ? "✓ " + (en ? "Billed" : "Cobrado") : (en ? "Not billed yet" : "Sin cobrar")}</span></span>${billed ? "" : `<button class="btn small ghost" data-fix="${u.id}">${en ? "Fix" : "Corregir"}</button>`}</div>`; }).join("") || `<span class="muted">${en ? "Nothing logged yet." : "Nada registrado."}</span>`}</div>
       <div class="small">${en ? "Billed entries are locked. Fix those on the next bill." : "Lo cobrado no se cambia. Corrígelo en el próximo cobro."}</div>`);
     document.querySelectorAll("#modal [data-fix]").forEach((b) => (b.onclick = () => modalEstUseFix(rows.find((u) => u.id === b.dataset.fix))));
   }
   function modalEstUseFix(u) {
-    const en = L() === "en", l = estLinesAll().find((x) => x.id === u.line_id) || { title: "", unit: "each" };
+    const en = L() === "en", l0 = estLinesAll().find((x) => x.id === u.line_id) || { title: "", unit: "each" }, l = l0.unit === "lump" ? Object.assign({}, l0, { unit: "day" }) : l0;
     const m = openModal(en ? "Fix this entry" : "Corregir", `<div class="small">${fDate(u.day)} · ${esc(l.title)} · ${en ? "logged" : "registrado"} ${esc(qtyTxt(u.qty, l.unit))}</div>
       <label class="f">${en ? "How many" : "Cuántos"}<input class="in" id="ufQ" type="number" inputmode="decimal" step="${l.unit === "day" ? 0.5 : 1}" min="0" value="${Number(u.qty)}"></label>
       <div class="small">${en ? "Set 0 to take it off. The old entry stays in the history." : "Pon 0 para quitarlo. Lo anterior queda en el historial."}</div>
@@ -4343,23 +4350,25 @@
       <label class="f">${en ? "What it is" : "Qué es"}<input class="in" id="elT" value="${esc(l.title || "")}" placeholder="${en ? "Demolition and removal" : "Demolición y retiro"}"></label>
       <label class="f">${en ? "Details the family sees (optional)" : "Detalles (opcional)"}<input class="in" id="elD" value="${esc(l.details || "")}"></label>
       <label class="f">${en ? "Priced" : "Precio"}<select class="in" id="elU">${Object.keys(EST_UNITS).map((k) => `<option value="${k}" ${l.unit === k ? "selected" : ""}>${esc(unitTxt(k))}</option>`).join("")}</select></label>
-      <div class="grid2"><label class="f">${en ? "Price ($)" : "Precio ($)"}<input class="in" id="elP" inputmode="decimal" value="${l.unit_price_cents ? (l.unit_price_cents / 100).toString() : ""}"></label><label class="f" id="elQw">${en ? "Estimated how many (blank = as needed)" : "Cuántos (vacío = según se necesite)"}<input class="in" id="elQ" placeholder="${en ? "As needed" : "Según se necesite"}" inputmode="decimal" value="${esc(String(l.est_qty ?? 1))}"></label></div>
+      <div class="grid2"><label class="f">${en ? "Price ($)" : "Precio ($)"}<input class="in" id="elP" inputmode="decimal" value="${l.unit_price_cents ? (l.unit_price_cents / 100).toString() : ""}"></label><label class="f" id="elDw">${en ? "Days of labor (optional)" : "Días de trabajo (opcional)"}<input class="in" id="elDy" inputmode="decimal" placeholder="${en ? "e.g. 4" : "p. ej. 4"}" value="${l.est_days ? esc(String(l.est_days)) : ""}"></label><label class="f" id="elQw">${en ? "Estimated how many (blank = as needed)" : "Cuántos (vacío = según se necesite)"}<input class="in" id="elQ" placeholder="${en ? "As needed" : "Según se necesite"}" inputmode="decimal" value="${esc(String(l.est_qty ?? 1))}"></label></div>
       <label class="f">${en ? "Your cost per unit ($) · owners only, never shown to the family" : "Tu costo por unidad ($) · solo dueños"}<input class="in" id="elC" inputmode="decimal" value="${c ? (c.unit_cost_cents / 100).toString() : ""}"></label>
       <div class="seg" role="group" aria-label="${en ? "Section" : "Sección"}"><button data-s="base" aria-pressed="${l.section === "base"}">${en ? "Base work" : "Base"}</button><button data-s="addon" aria-pressed="${l.section === "addon"}">${en ? "Add-on to offer" : "Extra"}</button></div>
       <div class="small" id="elTot"></div>
       <button class="btn primary" id="elSave">${t("save")}</button>
       ${!isNew ? `<button class="btn ghost" id="elArch">${en ? "Remove from the estimate" : "Quitar del presupuesto"}</button><span class="small">${en ? "Removed lines are archived, never deleted." : "Se archiva, nunca se borra."}</span>` : ""}`, (m) => {
       let sec = l.section;
-      const upd = () => { const u = val(m, "elU"), free = estFree(u); m.querySelector("#elP").disabled = free; m.querySelector("#elQw").style.display = free || u === "lump" ? "none" : "";
+      const upd = () => { const u = val(m, "elU"), free = estFree(u); m.querySelector("#elP").disabled = free; m.querySelector("#elQw").style.display = free || u === "lump" ? "none" : ""; m.querySelector("#elDw").style.display = u === "lump" ? "" : "none";
         const tot = free ? 0 : u === "lump" ? toCents(val(m, "elP") || "0") : Math.round(toCents(val(m, "elP") || "0") * Number(val(m, "elQ") || 0));
-        m.querySelector("#elTot").textContent = free ? unitTxt(u) : u !== "lump" && !(Number(val(m, "elQ")) > 0) ? (en ? `As needed: billed ${unitTxt(u)} for however many are done. Not in the estimated total.` : "Según se necesite: se cobra por cada uno que se haga.") : (en ? "Line total: " : "Total de la línea: ") + fMoney(tot); };
-      ["elU", "elP", "elQ"].forEach((k) => (m.querySelector("#" + k).oninput = m.querySelector("#" + k).onchange = upd)); upd();
+        m.querySelector("#elTot").textContent = free ? unitTxt(u) : u !== "lump" && !(Number(val(m, "elQ")) > 0) ? (en ? `As needed: billed ${unitTxt(u)} for however many are done. Not in the estimated total.` : "Según se necesite: se cobra por cada uno que se haga.") : (en ? "Line total: " : "Total de la línea: ") + fMoney(tot) + (u === "lump" && Number(val(m, "elDy")) > 0 ? (en ? ` flat · about ${qtyTxt(Number(val(m, "elDy")), "day")} of labor. Logging more days never changes the price.` : ` fijo · unos ${qtyTxt(Number(val(m, "elDy")), "day")}. Más días no cambian el precio.`) : ""); };
+      ["elU", "elP", "elQ", "elDy"].forEach((k) => (m.querySelector("#" + k).oninput = m.querySelector("#" + k).onchange = upd)); upd();
       m.querySelectorAll("[data-s]").forEach((b) => (b.onclick = (e) => { e.preventDefault(); sec = b.dataset.s; m.querySelectorAll("[data-s]").forEach((x) => x.setAttribute("aria-pressed", x === b)); }));
       if (estStatus() === "accepted") m.querySelectorAll("[data-s]").forEach((b) => (b.disabled = b.dataset.s === "base" && l.section !== "base"));
       m.querySelector("#elSave").onclick = (e) => saving(e.target, async () => {
         const title = val(m, "elT"); if (!title) throw new Error(en ? "Say what it is." : "Escribe qué es.");
         if (estStatus() === "accepted" && sec === "base" && isNew) throw new Error(en ? "The estimate is signed. Add new work as an add-on or a change order." : "Ya está firmado. Agrégalo como extra o cambio.");
         const u = val(m, "elU"), row = { title, details: val(m, "elD") || null, unit: u, unit_price_cents: estFree(u) ? 0 : toCents(val(m, "elP") || "0"), est_qty: estFree(u) || u === "lump" ? 1 : Math.max(0, Number(val(m, "elQ") || 0)), section: sec, updated_at: new Date().toISOString() };
+        const dy = Number(val(m, "elDy") || 0);
+        if (u === "lump" && dy > 0) { if (!(dy <= 365)) throw new Error(en ? "Days of labor: up to 365." : "Hasta 365 días."); row.est_days = dy; } else if (l.est_days) row.est_days = null;
         await ensureEstimate();
         let id = l.id;
         if (isNew) { row.project_id = S.project.id; if (curPhaseN() > 1) row.phase = curPhaseN(); row.n = estLinesAll().filter((x) => x.section === sec).reduce((mx, x) => Math.max(mx, x.n), 0) + 1; const r = await sb.from("estimate_lines").insert(row).select().single(); if (r.error) throw r.error; id = r.data.id; }
@@ -4573,7 +4582,7 @@
     const terms = ((co.terms && co.terms.length ? co.terms : DEFAULT_TERMS).filter((t2) => !/right to cancel|electronic signatures/i.test(t2[0]))).concat(FIXED_TERMS(word));
     const contract = Object.assign({ company: { legal_name: co.legal_name, address: co.address, phone: co.phone, email: co.email, license: co.license, cgl_carrier: co.cgl_carrier, cgl_phone: co.cgl_phone, workers_comp: co.workers_comp || "This contractor carries workers' compensation insurance for all employees.", signer_title: co.signer_title || "" },
       owner_email: owners[0] ? owners[0].email : "", proposal_date: laToday(), substantial_commencement: "Delivery of equipment or materials to the site and the start of work.",
-      lines: base.map((l) => ({ title: l.title, details: l.details || "", unit: l.unit, price_cents: Number(l.unit_price_cents || 0), est_qty: Number(l.est_qty == null ? 1 : l.est_qty), section: "base" })),
+      lines: base.map((l) => ({ title: l.title, details: l.details || "", unit: l.unit, price_cents: Number(l.unit_price_cents || 0), est_qty: Number(l.est_qty == null ? 1 : l.est_qty), est_days: flatDays(l) || null, section: "base" })),
       est_total_cents: T.total, not_included: notes, progress_payments: billing, terms,
       price_note: counted.length ? "Some items are priced per day, per load or per unit (see Itemized pricing); the final price is the actual quantities at those prices. Any change in scope needs a signed change order." : "Any change in scope needs a signed change order.",
       pricing_notes: [counted.length ? "Items billed per day, per load or per unit use the quantities actually done. The quantities above are estimates; the Owner gets a written record with each invoice." : "", T.atCost ? "Materials are billed at cost, with receipts provided." : "", "Any work outside the scope above will be priced in a written change order before it starts."].filter(Boolean) }, ans);
@@ -4631,11 +4640,11 @@
 
   // Log today: days worked / loads hauled per line. Permanent records (archive a mistake, add the right one).
   function modalEstLog() {
-    const en = L() === "en", lines = estBase().concat(estAddons().filter((l) => addonState(l) === "approved")).filter((l) => estCounts(l.unit));
+    const en = L() === "en", lines = estBase().concat(estAddons().filter((l) => addonState(l) === "approved")).filter((l) => estCounts(l.unit) || flatDays(l) > 0).map((l) => (estCounts(l.unit) ? l : Object.assign({}, l, { unit: "day", est_qty: flatDays(l), _flat: true })));
     const now = new Date(), hm = pad(now.getHours()) + ":" + pad(now.getMinutes());
     openModal(en ? "Log the work done" : "Registrar lo trabajado", `<div class="grid2"><label class="f">${en ? "Day" : "Día"}<input class="in" type="date" id="eLd" value="${today()}" max="${today()}"></label><label class="f">${en ? "Time" : "Hora"}<input class="in" type="time" id="eLt" value="${hm}"></label></div>
       <span class="small" style="margin-top:-6px">${en ? "Date and time fill in as now; change them if you're logging later." : "Fecha y hora son ahora; cámbialas si registras después."}</span>
-      <div class="list">${lines.map((l) => `<div class="item" style="cursor:default;flex-wrap:wrap"><div class="grow"><span class="ttl">${esc(l.title)}</span><span class="small">${ofTxt(lineUsed(l), l.est_qty, l.unit)} ${en ? "so far" : "hasta hoy"}</span></div>
+      <div class="list">${lines.map((l) => `<div class="item" style="cursor:default;flex-wrap:wrap"><div class="grow"><span class="ttl">${esc(l.title)}</span><span class="small">${ofTxt(lineUsed(l), l.est_qty, l.unit)} ${en ? "so far" : "hasta hoy"}${l._flat ? (en ? " · flat price" : " · precio fijo") : ""}</span></div>
         <div class="stepper"><button class="btn small ghost" data-dec="${l.id}" aria-label="${en ? "less" : "menos"}">−</button><input class="in" id="q_${l.id}" inputmode="decimal" value="0" style="width:64px;text-align:center" aria-label="${esc(l.title)}"><button class="btn small ghost" data-inc="${l.id}" aria-label="${en ? "more" : "más"}">+</button></div>
         <div class="overnote" id="ov_${l.id}" hidden style="flex-basis:100%"></div></div>`).join("")}</div>
       <label class="btn ghost" style="position:relative">${ic("cam", 18, 2)} <span id="eLwl">${en ? `Photos of the work (${famName()} sees them)` : `Fotos del trabajo (${famName()} las ve)`}</span><input type="file" id="eLw" accept="image/*" multiple style="position:absolute;inset:0;opacity:0"></label>
@@ -4646,7 +4655,8 @@
       const fam = famName();
       m.querySelector("#eLw").onchange = (e) => { workPh = [...(e.target.files || [])].slice(0, 10); m.querySelector("#eLwl").textContent = workPh.length ? `✓ ${workPh.length} ${en ? (workPh.length === 1 ? "photo" : "photos") : "fotos"}` : (en ? "Photos of the work" : "Fotos del trabajo"); modalDirty = true; };
       const check = (id) => { const l = lines.find((x) => x.id === id), add = Number(val(m, "q_" + id) || 0), after = lineUsed(l) + add, box = m.querySelector("#ov_" + id);
-        if (add > 0 && !asNeeded(l) && after > Number(l.est_qty || 0)) { const n = Math.round((after - Number(l.est_qty)) * 100) / 100; box.hidden = false;
+        if (add > 0 && l._flat && after > Number(l.est_qty || 0)) { box.hidden = false; box.innerHTML = `<b>${en ? `This makes ${ofTxt(after, l.est_qty, "day")}.` : `Quedan ${ofTxt(after, l.est_qty, "day")}.`}</b> ${estSeesPrices() ? (en ? `Flat price stays ${fMoney(l.unit_price_cents)}. ` : `El precio fijo sigue en ${fMoney(l.unit_price_cents)}. `) : ""}${en ? `${fam} isn't asked to OK anything.` : `No se le pide nada a ${fam}.`}`; }
+        else if (add > 0 && !asNeeded(l) && after > Number(l.est_qty || 0)) { const n = Math.round((after - Number(l.est_qty)) * 100) / 100; box.hidden = false;
           box.innerHTML = `<b>${en ? `This makes ${ofTxt(after, l.est_qty, l.unit)} estimated.` : `Quedan ${ofTxt(after, l.est_qty, l.unit)} estimados.`}</b> ${estSeesPrices() ? (en ? `Billed at ${fMoney(l.unit_price_cents)} ${unitTxt(l.unit)}, as agreed. ` : `Se cobra a ${fMoney(l.unit_price_cents)} ${unitTxt(l.unit)}, como se acordó. `) : ""}${en ? `When you save, ${fam} gets a heads-up: "${qtyTxt(n, l.unit)} more than estimated."` : `Al guardar, ${fam} recibe un aviso.`}`; }
         else box.hidden = true; };
       const step = (id, d) => { const i = m.querySelector("#q_" + id); i.value = String(Math.max(0, Math.round((Number(i.value || 0) + d) * 100) / 100)); modalDirty = true; check(id); };
@@ -4666,7 +4676,7 @@
         if (!rows.length) throw new Error(en ? "Add at least one." : "Agrega al menos uno.");
         const r = await sb.from("estimate_usage").insert(rows); if (r.error) throw r.error;
         // Past the estimate: a heads-up for the family (once per new high).
-        const notes = rows.map((x) => { const l = lines.find((y) => y.id === x.line_id); if (asNeeded(l)) return null; const after = lineUsed(l) + x.qty, prevMax = (S.D.estNotices || []).filter((n) => n.line_id === l.id).reduce((mx, n) => Math.max(mx, Number(n.used_qty)), Number(l.est_qty || 0));
+        const notes = rows.map((x) => { const l = lines.find((y) => y.id === x.line_id); if (asNeeded(l) || l._flat) return null; const after = lineUsed(l) + x.qty, prevMax = (S.D.estNotices || []).filter((n) => n.line_id === l.id).reduce((mx, n) => Math.max(mx, Number(n.used_qty)), Number(l.est_qty || 0));
           return after > prevMax + 1e-9 ? { project_id: S.project.id, line_id: l.id, used_qty: after, est_qty: Number(l.est_qty || 0) } : null; }).filter(Boolean);
         if (notes.length) { const nr = await sb.from("estimate_notices").insert(notes); if (nr.error) console.warn(nr.error); }
         // Keep the family posted: an update in the chat with the counts (no prices) and the photos. Nothing for them to do.
@@ -4755,17 +4765,17 @@
   }
   // Put per-day lines on the schedule as one block of that many work days (Mon–Fri), linked to the line.
   function modalEstSched() {
-    const en = L() === "en", lines = estBase().filter((l) => l.unit === "day" && !l.activity_id);
+    const en = L() === "en", lines = estBase().filter((l) => dayLike(l) && !l.activity_id);
     const nextMon = () => { let d = addDays(today(), 1); while ([0, 6].includes(parseD(d).getDay())) d = addDays(d, 1); return d; };
     openModal(en ? "Put it on the schedule" : "Ponerlo en la agenda", `<label class="f">${en ? "First work day" : "Primer día"}<input class="in" type="date" id="esD" value="${nextMon()}"></label>
-      <div class="list">${lines.map((l) => `<div class="item" style="cursor:default"><span class="grow"><span class="ttl">${esc(l.title)}</span><span class="small">${qtyTxt(Math.ceil(l.est_qty), "day")} · ${en ? "weekdays" : "entre semana"}</span></span></div>`).join("")}</div>
+      <div class="list">${lines.map((l) => `<div class="item" style="cursor:default"><span class="grow"><span class="ttl">${esc(l.title)}</span><span class="small">${qtyTxt(Math.ceil(lineDays(l)), "day")} · ${en ? "weekdays" : "entre semana"}</span></span></div>`).join("")}</div>
       <span class="small">${en ? "Adds each as work on the schedule, back to back. Move or change it there like any other work." : "Se agrega a la agenda, uno tras otro."}</span>
       <button class="btn primary" id="esS">${en ? "Add to the schedule" : "Agregar a la agenda"}</button>`, (m) => {
       m.querySelector("#esS").onclick = (e) => saving(e.target, async () => {
         let d = val(m, "esD") || nextMon();
         for (const l of lines) {
           while ([0, 6].includes(parseD(d).getDay())) d = addDays(d, 1);
-          let end = d, left = Math.max(1, Math.ceil(Number(l.est_qty || 1))) - 1;
+          let end = d, left = Math.max(1, Math.ceil(lineDays(l) || 1)) - 1;
           while (left > 0) { end = addDays(end, 1); if (![0, 6].includes(parseD(end).getDay())) left--; }
           const a = await sb.from("activities").insert({ project_id: S.project.id, title: l.title, trade: /demo/i.test(l.title) ? "demo" : "other", done_by: "crew", room_ids: [], start_date: d, end_date: end, status: "not_started", progress: 0 }).select().single();
           if (a.error) throw a.error;

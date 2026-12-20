@@ -123,6 +123,9 @@
     const A1 = { id: "ea1", project_id: P2, n: 1, section: "addon", title: "Paver patio", details: "Pavers on compacted base", unit: "sqft", unit_price_cents: 1800, est_qty: 400, status: "active", requested_at: window.__ADDON_REQ ? new Date().toISOString() : null, requested_by: window.__ADDON_REQ ? "kim@x.com" : null };
     const A2 = { id: "ea2", project_id: P2, n: 2, section: "addon", title: "Turf area", unit: "sqft", unit_price_cents: 1200, est_qty: 300, status: "active" };
     DB.estimate_lines.push(L1, L2, L3, L4, L5, A1, A2);
+    // __FLAT_DAYS: a flat $10,000 line for about 4 days of labor, 2 days logged so far (not billed).
+    if (window.__FLAT_DAYS) { DB.estimate_lines.push({ id: "el6", project_id: P2, n: 6, section: "base", title: "Deck build labor", unit: "lump", unit_price_cents: 1000000, est_qty: 1, est_days: 4, status: "active" });
+      DB.estimate_usage.push({ id: "ef1", project_id: P2, line_id: "el6", day: d(-2), qty: 1, billed_schedule_id: null }, { id: "ef2", project_id: P2, line_id: "el6", day: d(-1), qty: 1, billed_schedule_id: null }); }
     DB.estimate_line_costs.push({ line_id: "el1", project_id: P2, unit_cost_cents: 90000 }, { line_id: "el4", project_id: P2, unit_cost_cents: 18000 });
     const tAt = (dd, h, mi) => { const x = new Date(); x.setUTCDate(x.getUTCDate() + dd); x.setUTCHours(h, mi, 0, 0); return x.toISOString(); };
     if (EST === "accepted") DB.estimate_usage.push({ id: "eu1", project_id: P2, line_id: "el1", day: d(-1), qty: 1, billed_schedule_id: null, logged_at: tAt(-1, 15, 30) }, { id: "eu2", project_id: P2, line_id: "el4", day: d(-1), qty: 1, billed_schedule_id: null, logged_at: tAt(-1, 13, 15) });

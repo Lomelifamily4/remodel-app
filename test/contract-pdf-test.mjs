@@ -21,6 +21,10 @@ const miss = must.filter((m) => !S.includes(m));
 const checks = [[miss.length === 0, "signed copy has every part: missing " + miss.join(", ")], [/DRAFT · NOT FOR SIGNING|DRAFT/.test(D) && !/Signing record/.test(D), "draft is marked and has no record page"], [!/Friday, December 18, 2026/.test(D), "draft has no cancel-by date"], [/CANCELLED/.test(X) && /Cancelled by the owner in the app/.test(X), "cancelled copy marked"], [(S.match(/NOTICE OF CANCELLATION/g) || []).length === 2, "two notices"]];
 const p1 = execSync("pdftotext -raw -f 1 -l 1 /tmp/contract-signed.pdf -").toString();
 checks.push([!/cancel/i.test(p1), "page 1 says nothing about cancelling"], [!/Start of work and the right to cancel/.test(S), "no start-of-work cancel term"]);
+// Flat price for a set number of labor days
+{ const fl = await buildContractPdf({ ...base, status: "draft", content_hash: null, body: { ...base.body, contract: { ...base.body.contract, lines: [{ title: "Deck build labor", unit: "lump", price_cents: 1000000, est_days: 4 }], est_total_cents: 1000000 } } }, [], { logoPng: png });
+  writeFileSync("/tmp/contract-flat.pdf", fl); const F = execSync("pdftotext -raw /tmp/contract-flat.pdf -").toString().replace(/\s+/g, " ");
+  checks.push([F.includes("$10,000.00 flat price, about 4 days of labor"), "flat line shows its days"]); }
 const bad = checks.filter((c) => !c[0]);
 bad.forEach((c) => console.log("FAIL:", c[1]));
 console.log(bad.length ? "CONTRACT PDF FAIL" : `CONTRACT PDF OK (${signed.length} bytes, ${execSync("pdfinfo /tmp/contract-signed.pdf | grep Pages").toString().trim()})`); process.exit(bad.length ? 1 : 0);

@@ -1,2 +1,2 @@
 
-- 2026-12-18 `2026-12-18-work-translations.sql`: adds `activities.tr` (jsonb). Additive only.
+- 2026-12-19 `2026-12-19-flat-days.sql`: adds `estimate_lines.est_days` (numeric, 0–365, flat lines only). Additive only.
