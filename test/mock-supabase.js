@@ -151,6 +151,9 @@
       { id: "dr5", project_id: P2, number: 5, level: 2, kind: "contract", audience: "money", title: "Change order: Front yard", summary: "x", body: { estimate: true, phase: 2, change_order: { of_number: 3 }, contract: { title: "Front yard", scope: "Old scope", photos: [] } }, amount_cents: 300000, status: "draft", rules: "california", owner_signers: 1, created_at: new Date().toISOString() });
     DB.agreements.push({ id: "agc1", project_id: P2, number: 3, sent_at: new Date(Date.now() - 5 * 864e5).toISOString(), level: 2, kind: "contract", audience: "money", title: "Contract: Backyard demo", summary: "x", body: { estimate: true, contract: { title: "Backyard demo" } }, amount_cents: 300000, status: "complete", content_hash: "h", signed_on: d(-4), completed_at: new Date().toISOString(), rules: "california", owner_signers: 1, created_at: new Date().toISOString() });
   }
+  // window.__CREWPAY = {overtime, pay} on the main job. window.__HRS_PHASES = Phase 1 closed 5 days ago, Phase 2 open (main job).
+  if (window.__CREWPAY) DB.projects[0].settings = Object.assign({}, DB.projects[0].settings, { crew_pay: window.__CREWPAY });
+  if (window.__HRS_PHASES && DB.job_phases) DB.job_phases.push({ id: "hp1", project_id: P, n: 1, name: "Demo", status: "closed", started_on: null, closed_on: d(-5), closed_at: new Date().toISOString(), report: {} }, { id: "hp2", project_id: P, n: 2, name: "Backyard", status: "open", started_on: d(-4), closed_on: null  }), DB.activities.push({ id: "act-deck", project_id: P, title: "Deck labor", trade: "other", done_by: "crew", room_ids: [], start_date: d(-4), end_date: d(2), status: "in_progress", progress: 0 });
   if (window.__HRS && DB.crew_logs) DB.crew_logs.push({ id: "clh1", project_id: P, activity_id: A1, work_day: d(-2), entries: [{ crew_id: "cw1", name: "Luis", hours: 9.5 }], total_hours: 9.5, cost_cents: 26600 }, { id: "clh2", project_id: P, activity_id: A1, work_day: d(-9), entries: [{ crew_id: "cw2", name: "Beto", hours: 6 }, { name: "Chuy", hours: 4 }], total_hours: 10, cost_cents: 0 });
   if (window.__CT_PHOTOS && MULTI) DB.attachments.push({ id: "ph-a", project_id: P2, kind: "photo", mime: "image/jpeg", private_to_team: false, created_at: new Date(Date.now() - 7200e3).toISOString() }, { id: "ph-b", project_id: P2, kind: "photo", mime: "image/jpeg", private_to_team: false, created_at: new Date(Date.now() - 3600e3).toISOString() });
   if (MULTI && window.__CT) {
@@ -236,7 +239,20 @@
           if (fn === "cancel_contract" || fn === "record_contract_cancellation") { const a = DB.agreements.find((x) => x.id === args.p_id); if (!a || a.cancelled_at) return { data: { ok: false, code: "already_cancelled" } }; a.cancelled_at = new Date().toISOString(); DB.contract_cancellations.push({ id: id(), agreement_id: a.id, project_id: a.project_id, method: fn === "cancel_contract" ? "app" : args.p_method, sent_on: args.p_sent || a.signed_on, on_time: true, recorded_by: ME, created_at: a.cancelled_at }); return { data: { ok: true, on_time: true } }; }
           if (fn === "sign_agreement") return { data: { ok: true, complete: true } };
           if (fn === "approve_record") return { data: "ok" };
-          if (fn === "log_crew_day") return TEAM_ONLY() ? { data: { ok: true, id: "cl9", hours: 8, cost_cents: 21600 } } : { data: { ok: false, code: "not_allowed" } };
+          if (fn === "log_crew_day") { // same rules as the database: replaces the day's entry for that work; empty = 0 hours (row kept)
+            if (!TEAM_ONLY()) return { data: { ok: false, code: "not_allowed" } };
+            const ph = (DB.job_phases || []).find((x) => x.project_id === args.p_project && x.status === "closed" && x.closed_on >= args.p_day && (!x.started_on || x.started_on <= args.p_day));
+            if (ph && ROLE !== "owner") return { data: { ok: false, code: "phase_closed" } };
+            const ents = (args.p_entries || []).filter((e) => Number(e.hours) > 0 && Number(e.hours) <= 24).map((e) => ({ crew_id: e.crew_id || null, name: e.name, hours: Number(e.hours) }));
+            const byDay = (((DB.projects.find((x) => x.id === args.p_project) || {}).settings || {}).crew_pay || {}).pay === "day";
+            const cost = Math.round(ents.reduce((s2, e) => { const r = (DB.crew_rates.find((x) => x.crew_id === e.crew_id) || {}).rate_cents; return s2 + (byDay ? (r == null ? 21600 : r) : e.hours * (r == null ? 2700 : r)); }, 0));
+            const hrs = ents.reduce((s2, e) => s2 + e.hours, 0);
+            let row = DB.crew_logs.find((l) => l.project_id === args.p_project && (l.activity_id || null) === (args.p_activity || null) && l.work_day === args.p_day);
+            if (!row) { if (!ents.length) return { data: { ok: true, id: null, hours: 0, cost_cents: 0 } }; row = { id: id(), project_id: args.p_project, activity_id: args.p_activity || null, visit_id: args.p_visit || null, work_day: args.p_day }; DB.crew_logs.push(row); }
+            Object.assign(row, { entries: ents, total_hours: hrs, cost_cents: cost, updated_at: new Date(Date.now() + (window.__HRS_LATER || 0)).toISOString() });
+            return { data: { ok: true, id: row.id, hours: hrs, cost_cents: cost } };
+          }
+          if (fn === "set_crew_pay") { if (ROLE !== "owner") return { data: "not_allowed" }; const pr = DB.projects.find((x) => x.id === args.p); pr.settings = Object.assign({}, pr.settings, { crew_pay: { overtime: !!args.overtime, pay: args.pay } }); return { data: "ok" }; }
           return { data: null, error: null };
         },
         from: (t) => Q(t),

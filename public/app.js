@@ -1823,15 +1823,24 @@
   }
   function modalCrew() {
     const en = L() === "en"; const crew = (S.D.crew || []).filter((c) => c.active !== false); const rates = S.D.crewRates || [];
-    openModal(canRates() ? (en ? "Crew & rates" : "Equipo y tarifas") : (en ? "Crew" : "Equipo"), `<div class="small">${canRates() ? (en ? "Real cost per hour (pay plus taxes and insurance). Only owners and the job admin see rates. The project lead sees daily totals." : "Costo real por hora. Solo los dueños y el admin. de la obra ven las tarifas.") : (en ? "Names for the daily hours sheet." : "Nombres para la hoja de horas.")}</div>
-      <div class="list">${crew.map((c) => { const r = rates.find((x) => x.crew_id === c.id); return `<div class="item" style="cursor:default"><div class="grow"><span class="ttl">${esc(c.name)}</span></div>${canRates() ? `<label class="f" style="width:110px">$/h<input class="in rate" data-id="${c.id}" inputmode="decimal" value="${r ? (r.rate_cents / 100).toFixed(2) : ""}" placeholder="27.00"></label>` : ""}</div>`; }).join("") || `<span class="muted">${en ? "No crew yet." : "Sin equipo."}</span>`}</div>
-      <div class="grid2"><label class="f">${en ? "Add a person" : "Agregar persona"}<input class="in" id="cwN" placeholder="${en ? "Name" : "Nombre"}"></label>${canRates() ? `<label class="f">$/h<input class="in" id="cwR" inputmode="decimal"></label>` : ""}</div>
+    const byDay = crewPay().day, unit = byDay ? "$/day" : "$/h", ph = curPhaseN(), hrsBy = {};
+    MX().logs.forEach((l) => logEntries(l).forEach((e) => { if (e.crew_id) hrsBy[e.crew_id] = (hrsBy[e.crew_id] || 0) + Number(e.hours); }));
+    const canRe = canRates() && !phaseClosed(ph) && liveLogs().some((l) => phaseOfDay(l.work_day) === ph);
+    openModal(canRates() ? (en ? "Crew & rates" : "Equipo y tarifas") : (en ? "Crew" : "Equipo"), `<section class="card" style="gap:6px;padding:10px 12px"><span class="small" style="color:var(--ink)">${en ? "Hours are entered in <b>Crew hours → + Add hours</b>, or with Done for today." : "Las horas se agregan en <b>Horas del equipo → + Agregar horas</b>, o con Terminamos hoy."}</span><button type="button" class="btn small ghost" id="cwGo" style="align-self:flex-start">${en ? "Open Crew hours" : "Abrir Horas del equipo"}</button></section>
+      <div class="small">${canRates() ? (byDay ? (en ? "Flat day rate for this job: real cost per day (pay plus taxes and insurance). A long day still costs one day rate." : "Pago por día en esta obra: costo real por día.") : (en ? "Real cost per hour (pay plus taxes and insurance)." : "Costo real por hora.")) + " " + (en ? "Only owners and the job admin see rates. The project lead sees daily totals." : "Solo los dueños y el admin. de la obra ven las tarifas.") : (en ? "Names for the daily hours sheet." : "Nombres para la hoja de horas.")}</div>
+      <div class="list">${crew.map((c) => { const r = rates.find((x) => x.crew_id === c.id); return `<div class="item" style="cursor:default"><div class="grow"><span class="ttl">${esc(c.name)}</span>${hrsBy[c.id] ? `<span class="small">${hrsN(hrsBy[c.id])} h ${en ? "logged" : "registradas"}</span>` : ""}</div>${canRates() ? `<label class="f" style="width:110px">${unit}<input class="in rate" data-id="${c.id}" inputmode="decimal" value="${r ? (r.rate_cents / 100).toFixed(2) : ""}" placeholder="${byDay ? "216.00" : "27.00"}"></label>` : ""}</div>`; }).join("") || `<span class="muted">${en ? "No crew yet." : "Sin equipo."}</span>`}</div>
+      <div class="grid2"><label class="f">${en ? "Add a person" : "Agregar persona"}<input class="in" id="cwN" placeholder="${en ? "Name" : "Nombre"}"></label>${canRates() ? `<label class="f">${unit}<input class="in" id="cwR" inputmode="decimal"></label>` : ""}</div>
+      ${canRe ? `<section class="card" style="padding:4px 14px;gap:0"><label class="check">${en ? `New rates also re-price ${phaseTtl(ph)}'s saved hours` : `Las tarifas nuevas también recalculan ${phaseTtl(ph)}`}<input type="checkbox" id="cwRe"></label></section><span class="small">${en ? "Off: new rates count from today. Closed phases never change." : "Apagado: cuentan desde hoy. Las fases cerradas no cambian."}</span>` : ""}
+      ${isOwner() ? `<button type="button" class="btn small ghost" id="cwPay" style="align-self:flex-start">${en ? "Crew pay: hourly or day rate, overtime alerts" : "Pago: por hora o por día, avisos de tiempo extra"}</button>` : ""}
       <button class="btn primary" id="save">${t("save")}</button>`, (m) => {
+      m.querySelector("#cwGo").onclick = () => { closeModal(true); go("crewhours"); };
+      const cpb = m.querySelector("#cwPay"); if (cpb) cpb.onclick = () => modalCrewPay();
       m.querySelector("#save").onclick = (e) => saving(e.target, async () => {
         if (val(m, "cwN")) { const r = await sb.from("crew").insert({ project_id: S.project.id, name: val(m, "cwN") }).select().single(); if (r.error) throw r.error;
           if (canRates() && val(m, "cwR")) await upsert("crew_rates", { crew_id: r.data.id, project_id: S.project.id, rate_cents: toCents(val(m, "cwR")) }, "crew_id"); }
         if (canRates()) for (const el of m.querySelectorAll(".rate")) { if (el.value.trim() === "") continue; const old = rates.find((x) => x.crew_id === el.dataset.id); if (old && old.rate_cents === toCents(el.value)) continue;
           await upsert("crew_rates", { crew_id: el.dataset.id, project_id: S.project.id, rate_cents: toCents(el.value), updated_at: new Date().toISOString() }, "crew_id"); }
+        const re = m.querySelector("#cwRe"); if (re && re.checked) { await loadAll(); await repriceHours(ph); }
       });
     });
   }
@@ -2470,68 +2479,319 @@
     const todays = visitRows().filter((r) => r.act && r.cur.visit_date === td && r.v.crew_status !== "canceled" && !(r.act.sub_emails || []).length);
     const open = todays.find((r) => !logs.some((l) => l.activity_id === r.act.id && l.work_day === td));
     if (open) return { id: open.v.id, label: en ? "Today: not logged" : "Hoy: sin registrar" };
-    const miss = missingLaborDays();
-    if (miss.length) return { id: miss[0].v.id, label: en ? nOf(miss.length, "day missing", "days missing") : nOf(miss.length, "día falta", "días faltan") };
+    const miss = hrsMissing();
+    if (miss.length) return { id: miss[0].visitId, miss: miss[0], label: en ? nOf(miss.length, "day missing", "days missing") : nOf(miss.length, "día falta", "días faltan") };
     return { label: todays.length ? (en ? "Today: logged ✓" : "Hoy: registrado ✓") : (en ? "No crew day today" : "Hoy no hay día de equipo") };
   }
-  /* --------------------------- Crew hours: look back week by week, and download hours for payroll.
-     Hours only (no rates or pay), so everyone on the team who logs hours can use it. From "Done for today" (crew_logs). */
+  /* --------------------------- Crew hours (2026-12-21): every logged day by phase, a week grid you can tap to fix, each person, and insights.
+     One record per work item per day (crew_logs, written only by log_crew_day). Phase comes from the date, like receipts and Log today.
+     Leads see hours only. Owners/admin (canRates) also see cost and Insights. Overtime marks show only when the job turns them on
+     (projects.settings.crew_pay.overtime, owners, Settings or this page). Taking hours off saves 0 hours: nothing is deleted. */
   const hrsN = (n) => String(Math.round(n * 100) / 100);
   const crewNameOf = (e) => { const c = (S.D.crew || []).find((x) => x.id === e.crew_id); return (c && c.name) || e.name || "—"; };
+  const crewPay = () => { const c = ((S.project && S.project.settings) || {}).crew_pay || {}; return { ot: c.overtime === true, day: c.pay === "day" }; };
+  const logHrs = (l) => Number(l.total_hours) || (l.entries || []).reduce((t2, e) => t2 + (Number(e.hours) || 0), 0);
+  const liveLogs = () => MX().logs.filter((l) => logHrs(l) > 0);
+  const logEntries = (l) => (l.entries || []).filter((e) => Number(e.hours) > 0);
+  const personKey = (e) => e.crew_id || "n:" + (e.name || "").toLowerCase();
+  const phaseNums = () => { const l = phaseList().map((x) => x.n); return l.length ? l : [1]; };
+  const phaseOfDay = (d) => { const l = phaseList(); if (!l.length) return 1; for (const r of l) if (inPhase(d, r.n)) return r.n; return curPhaseN(); };
+  const phaseTtl = (n) => (hasPhases() ? phaseName(n) : (L() === "en" ? "This job" : "Esta obra"));
+  // Downloading payroll stamps exported_at, which also moves updated_at; a later edit shows as "Changed after payroll".
+  const changedAfterPay = (l) => !!(l.exported_at && l.updated_at && new Date(l.updated_at) - new Date(l.exported_at) > 5 * 60000);
+  const sDay = (d) => fDate(d, { weekday: "short", month: "short", day: "numeric" });
+  const rateOf = (crewId) => { const r = (S.D.crewRates || []).find((x) => x.crew_id === crewId); return r ? Number(r.rate_cents) : null; };
+  // Cost of entries the way the database prices them (shown before saving; the saved cost comes from the database).
+  const entriesCost = (ents) => ents.reduce((s2, e) => { const r = rateOf(e.crew_id); return s2 + (crewPay().day ? (r == null ? 21600 : r) : Number(e.hours) * (r == null ? 2700 : r)); }, 0);
   function crewHours(from, to) {
-    const logs = MX().logs.filter((l) => l.work_day >= from && l.work_day <= to).slice().sort((x, y) => x.work_day.localeCompare(y.work_day));
+    const logs = liveLogs().filter((l) => l.work_day >= from && l.work_day <= to).slice().sort((x, y) => x.work_day.localeCompare(y.work_day));
     const map = {};
-    logs.forEach((l) => (l.entries || []).forEach((e) => { const h = Number(e.hours) || 0; if (!h) return; const k = e.crew_id || "n:" + (e.name || "").toLowerCase();
-      const p = map[k] || (map[k] = { name: crewNameOf(e), days: {}, total: 0 }); p.days[l.work_day] = (p.days[l.work_day] || 0) + h; p.total += h; }));
+    logs.forEach((l) => logEntries(l).forEach((e) => { const h = Number(e.hours); const k = personKey(e);
+      const p = map[k] || (map[k] = { key: k, name: crewNameOf(e), days: {}, total: 0 }); p.days[l.work_day] = (p.days[l.work_day] || 0) + h; p.total += h; }));
     return { logs, people: Object.values(map).sort((x, y) => x.name.localeCompare(y.name)) };
   }
   const weekOf = (d) => addDays(d, -((parseD(d).getDay() + 6) % 7));
+  // Work days with no hours: visits (as before) plus scheduled crew work with no visit days (work put on the schedule from the estimate).
+  function hrsMissing() {
+    if (!moneyReady()) return [];
+    const td = today(), from = addDays(td, -21), logs = MX().logs, out = [], seen = new Set();
+    const has = (aid, d) => logs.some((l) => l.activity_id === aid && l.work_day === d);
+    missingLaborDays().forEach((r) => { seen.add(r.act.id + r.cur.visit_date); out.push({ day: r.cur.visit_date, act: r.act, visitId: r.v.id }); });
+    const withVisits = new Set((S.D.visits || []).map((v) => v.activity_id));
+    (S.D.activities || []).forEach((a) => {
+      if (withVisits.has(a.id) || a.archived_at || (a.sub_emails || []).length || (a.done_by && a.done_by !== "crew") || ["tentative", "canceled"].includes(a.status) || !a.start_date || !a.end_date) return;
+      for (let d = a.start_date > from ? a.start_date : from; d <= a.end_date && d < td; d = addDays(d, 1)) {
+        if ([0, 6].includes(parseD(d).getDay()) || phaseClosed(phaseOfDay(d)) || has(a.id, d) || seen.has(a.id + d)) continue;
+        out.push({ day: d, act: a });
+      }
+    });
+    return out.sort((x, y) => y.day.localeCompare(x.day));
+  }
   function pageCrewHours() {
     const en = L() === "en";
     if (!moneyReady()) return `<section class="card"><b>${en ? "Crew hours aren't turned on for this job." : "Las horas no están activas en esta obra."}</b></section>`;
+    const money = canRates(), cp = crewPay();
+    let v = S.hrsView || "days"; if (v === "insights" && !money) v = "days";
+    const views = [["days", en ? "Days" : "Días"], ["week", en ? "Week" : "Semana"], ["people", en ? "People" : "Personas"]].concat(money ? [["insights", en ? "Insights" : "Análisis"]] : []);
+    const seg = `<div class="seg" role="group" aria-label="${en ? "View" : "Vista"}">${views.map(([k, lb]) => `<button data-act="hrs-view" data-v="${k}" aria-pressed="${v === k}" style="flex:1;padding:0 6px">${lb}</button>`).join("")}</div>`;
+    const pay = isOwner() ? `<button class="btn small ghost" data-act="crew-pay" style="align-self:flex-start;text-align:left">${en ? "Crew pay" : "Pago del equipo"}: ${cp.day ? (en ? "flat day rate" : "pago por día") : (en ? "hourly" : "por hora")} · ${en ? "overtime alerts" : "avisos de tiempo extra"} ${cp.ot ? (en ? "on" : "sí") : (en ? "off" : "no")} · ${en ? "Change" : "Cambiar"}</button>` : "";
+    const top = `<section class="card" style="gap:10px">${seg}<button class="btn primary" data-act="hrs-add">+ ${en ? "Add hours" : "Agregar horas"}</button>${pay}</section>`;
+    const miss = hrsMissing();
+    const strip = miss.length && v !== "insights" ? `<section class="card warnc" style="gap:6px"><b>${en ? nOf(miss.length, "work day has no hours", "work days have no hours") : nOf(miss.length, "día de trabajo sin horas", "días de trabajo sin horas")}</b>
+      <span class="small" style="color:var(--ink)">${esc(miss.slice(0, 3).map((x) => `${sDay(x.day)} · ${actLabel(x.act)}`).join(" · "))}${miss.length > 3 ? " …" : ""}</span>
+      <button class="btn small primary" data-act="hrs-miss" style="align-self:flex-start">${en ? "Add hours" : "Agregar horas"}</button></section>` : "";
+    const body = v === "week" ? hrsWeek(en, cp) : v === "people" ? hrsPeople(en, cp, money) : v === "insights" ? hrsInsights(en, cp) : hrsDays(en, cp, money);
+    return top + strip + body;
+  }
+  function hrsPhaseChips(cur, allLabel) {
+    if (!hasPhases()) return "";
+    const en = L() === "en";
+    return `<div class="chips">${allLabel ? `<button type="button" class="pill" data-act="hrs-phase" data-n="all" aria-pressed="${cur === "all"}">${allLabel}</button>` : ""}${phaseNums().slice().reverse().map((n) => `<button type="button" class="pill" data-act="hrs-phase" data-n="${n}" aria-pressed="${String(cur) === String(n)}">${en ? "Phase" : "Fase"} ${n}</button>`).join("")}</div>`;
+  }
+  function hrsLogRow(l, en, cp, money, who) {
+    const a = (S.D.activities || []).find((x) => x.id === l.activity_id), n = phaseOfDay(l.work_day), lock = phaseClosed(n) && !isOwner();
+    const ents = logEntries(l).filter((e) => !who || personKey(e) === who).map((e) => `${crewNameOf(e)} ${hrsN(Number(e.hours))}${cp.ot && Number(e.hours) > 8 ? (en ? " (over 8 h)" : " (más de 8 h)") : ""}`).join(" · ");
+    return `<div class="item" style="cursor:default"><div class="grow"><span class="ttl">${esc(sDay(l.work_day))} · ${esc(a ? actLabel(a) : (en ? "General" : "General"))}</span>
+      <span class="small">${esc(ents)} · <b>${hrsN(logHrs(l))} h</b>${money ? " · " + fM(l.cost_cents) : ""}</span>${changedAfterPay(l) ? `<span class="small" style="color:#8A5A00;font-weight:600">${en ? "Changed after payroll" : "Cambiado después de la nómina"}</span>` : ""}</div>
+      ${lock ? `<span class="small">${en ? "Closed" : "Cerrada"}</span>` : `<button class="btn small ghost" data-act="hrs-edit" data-id="${l.id}">${en ? "Edit" : "Editar"}</button>`}</div>`;
+  }
+  function hrsDays(en, cp, money) {
+    const ph = S.hrsPhase || "all", who = S.hrsWho || "", logs = liveLogs().slice().sort((x, y) => y.work_day.localeCompare(x.work_day) || String(y.updated_at || "").localeCompare(String(x.updated_at || "")));
+    const ppl = {}; logs.forEach((l) => logEntries(l).forEach((e) => (ppl[personKey(e)] = crewNameOf(e))));
+    const whoChips = Object.keys(ppl).length > 1 ? `<div class="chips"><button type="button" class="pill" data-act="hrs-who" data-k="" aria-pressed="${!who}">${en ? "Everyone" : "Todos"}</button>${Object.entries(ppl).sort((x, y) => x[1].localeCompare(y[1])).map(([k, nm]) => `<button type="button" class="pill" data-act="hrs-who" data-k="${esc(k)}" aria-pressed="${who === k}">${esc(nm)}</button>`).join("")}</div>` : "";
+    const filters = hrsPhaseChips(ph, en ? "All phases" : "Todas") + whoChips;
+    const mine = who ? logs.filter((l) => logEntries(l).some((e) => personKey(e) === who)) : logs;
+    const hOf = (l) => (who ? logEntries(l).filter((e) => personKey(e) === who).reduce((s2, e) => s2 + Number(e.hours), 0) : logHrs(l));
+    const cards = phaseNums().slice().reverse().filter((n) => ph === "all" || String(ph) === String(n)).map((n) => {
+      const rows = mine.filter((l) => phaseOfDay(l.work_day) === n); if (!rows.length && ph === "all") return "";
+      const hrs = rows.reduce((s2, l) => s2 + hOf(l), 0), cost = rows.reduce((s2, l) => s2 + Number(l.cost_cents || 0), 0), days = new Set(rows.map((l) => l.work_day)).size;
+      const closed = phaseClosed(n), open = !closed || ph !== "all" || (S.hrsOpen || {})[n];
+      const head = `<div class="rowh"><h2>${esc(phaseTtl(n))}</h2><b class="tnum">${hrsN(hrs)} h${money && !who ? " · " + fM(cost) : ""}</b></div>`;
+      if (!open) return `<section class="card" style="gap:6px">${head}<button class="btn small ghost" data-act="hrs-open" data-n="${n}" style="align-self:flex-start">${en ? "Closed" : "Cerrada"} · ${en ? nOf(days, "day", "days") : nOf(days, "día", "días")} · ${en ? "Show days" : "Ver días"}</button></section>`;
+      return `<section class="card${n === curPhaseN() && !closed ? " gold" : ""}" style="gap:6px">${head}${closed ? `<span class="small">${en ? "Closed" : "Cerrada"}${isOwner() ? (en ? " · owners can still fix hours; the saved report stays as it was" : " · los dueños aún pueden corregir; el reporte guardado no cambia") : ""}</span>` : ""}
+        <div class="list">${rows.map((l) => hrsLogRow(l, en, cp, money, who)).join("") || `<div class="empty">${en ? "No hours in this phase yet." : "Sin horas en esta fase."}</div>`}</div></section>`;
+    }).join("");
+    return (filters ? `<section class="card" style="gap:8px">${filters}</section>` : "") + (cards || `<section class="card"><div class="empty">${en ? "No hours logged yet." : "Sin horas todavía."}</div><span class="small">${en ? "Tap + Add hours, or use Done for today at the end of a work day." : "Toca + Agregar horas, o Terminamos hoy al final del día."}</span></section>`);
+  }
+  function hrsWeek(en, cp) {
     const thisWk = weekOf(today()), mon = S.hrsWeek || thisWk, sun = addDays(mon, 6), days = [...Array(7)].map((_, i) => addDays(mon, i));
-    const { logs, people } = crewHours(mon, sun), total = people.reduce((t2, p) => t2 + p.total, 0);
+    const { people } = crewHours(mon, sun), total = people.reduce((t2, p) => t2 + p.total, 0);
     const dn = en ? ["M", "T", "W", "T", "F", "S", "S"] : ["L", "M", "M", "J", "V", "S", "D"];
     const rng = `${fDate(mon, { month: "short", day: "numeric" })} – ${fDate(sun, { month: "short", day: "numeric" })}`;
-    const h = hoursTarget(), miss = missingLaborDays().filter((r) => r.cur.visit_date >= mon && r.cur.visit_date <= sun);
     const flag = `<span class="hrsflag" aria-hidden="true">!</span>`;
-    const anyFlag = people.some((p) => p.total > 40 || days.some((d) => (p.days[d] || 0) > 8));
+    const anyFlag = cp.ot && people.some((p) => p.total > 40 || days.some((d) => (p.days[d] || 0) > 8));
     const nav = `<section class="card" style="gap:8px"><div class="rowh"><button class="btn small ghost" data-act="hrs-week" data-w="${addDays(mon, -7)}" aria-label="${en ? "Week before" : "Semana anterior"}">‹</button>
       <div style="text-align:center"><b>${en ? "Week of" : "Semana del"} ${esc(rng)}</b><div class="small">${mon === thisWk ? (en ? "This week" : "Esta semana") : mon === addDays(thisWk, -7) ? (en ? "Last week" : "Semana pasada") : ""}</div></div>
       <button class="btn small ghost" data-act="hrs-week" data-w="${addDays(mon, 7)}" ${mon >= thisWk ? "disabled" : ""} aria-label="${en ? "Next week" : "Semana siguiente"}">›</button></div>
       <div class="grid2"><div><span class="small">${en ? "Total hours" : "Horas en total"}</span><div style="font-size:22px;font-weight:700" class="tnum">${hrsN(total)}</div></div><div><span class="small">${en ? "People" : "Personas"}</span><div style="font-size:22px;font-weight:700" class="tnum">${people.length}</div></div></div></section>`;
-    const todo = (h.id || miss.length) ? `<section class="card warnc" style="gap:6px"><b>${h.id && h.label ? esc(h.label) : (en ? nOf(miss.length, "work day has no hours", "work days have no hours") : nOf(miss.length, "día sin horas", "días sin horas"))}</b>
-      <span class="small" style="color:var(--ink)">${en ? "Add them before you run payroll." : "Agrégalas antes de hacer la nómina."}</span><button class="btn small primary" data-act="labor-day" data-id="${h.id || miss[0].v.id}">${en ? "Add hours" : "Agregar horas"}</button></section>` : "";
-    const grid = people.length ? `<section class="card" style="gap:8px"><h2>${en ? "By person" : "Por persona"}</h2>
+    const cell = (d, val, ot) => `<button type="button" role="cell" class="tnum hrscell" data-act="hrs-day" data-d="${d}" aria-label="${esc(sDay(d))}">${val ? hrsN(val) + (ot ? flag : "") : "–"}</button>`;
+    const grid = `<section class="card" style="gap:8px"><h2>${en ? "By person" : "Por persona"}</h2>
       <div class="hrsgrid" role="table" aria-label="${en ? "Hours by person and day" : "Horas por persona y día"}">
-        <div class="hrsrow hrshead" role="row"><span role="columnheader">${en ? "Name" : "Nombre"}</span>${days.map((d, i) => `<span role="columnheader" title="${esc(fDate(d))}">${dn[i]}<br><small>${parseD(d).getDate()}</small></span>`).join("")}<span role="columnheader">${en ? "Total" : "Total"}</span></div>
-        ${people.map((p) => `<div class="hrsrow" role="row"><span role="cell" class="hrsname">${esc(p.name)}</span>${days.map((d) => { const v = p.days[d] || 0; return `<span role="cell" class="tnum">${v ? hrsN(v) + (v > 8 ? flag : "") : "–"}</span>`; }).join("")}<span role="cell" class="tnum"><b>${hrsN(p.total)}</b>${p.total > 40 ? flag : ""}</span></div>`).join("")}
-      </div>${anyFlag ? `<span class="small">! ${en ? "Over 8 hours in a day or 40 in the week on this job. Check overtime before you run payroll." : "Más de 8 horas en un día o 40 en la semana. Revisa el tiempo extra."}</span>` : ""}</section>`
-      : `<section class="card"><div class="empty">${en ? "No hours logged this week." : "Sin horas esta semana."}</div><span class="small">${en ? "Hours come from Done for today at the end of each work day." : "Las horas vienen de Terminamos hoy."}</span></section>`;
-    const daysList = logs.length ? `<section class="card"><h2>${en ? "By day" : "Por día"}</h2><div class="list">${logs.slice().reverse().map((l) => { const a = S.D.activities.find((x) => x.id === l.activity_id), v = l.visit_id && S.D.visits.find((x) => x.id === l.visit_id);
-        return `<div class="item" style="cursor:default"><div class="grow"><span class="ttl">${esc(fDate(l.work_day))} · ${esc(actLabel(a))}</span><span class="small">${esc((l.entries || []).filter((e) => Number(e.hours) > 0).map((e) => `${crewNameOf(e)} ${hrsN(Number(e.hours))} h`).join(", "))} · <b>${hrsN(Number(l.total_hours) || (l.entries || []).reduce((t2, e) => t2 + (Number(e.hours) || 0), 0))} h</b></span></div>${v ? `<button class="btn small ghost" data-act="labor-day" data-id="${v.id}">${en ? "Fix" : "Corregir"}</button>` : ""}</div>`; }).join("")}</div></section>` : "";
+        <div class="hrsrow hrshead" role="row"><span role="columnheader">${en ? "Name" : "Nombre"}</span>${days.map((d, i) => `<button type="button" role="columnheader" class="hrscell" data-act="hrs-day" data-d="${d}" title="${esc(fDate(d))}">${dn[i]}<br><small>${parseD(d).getDate()}</small></button>`).join("")}<span role="columnheader">${en ? "Total" : "Total"}</span></div>
+        ${people.map((p) => `<div class="hrsrow" role="row"><span role="cell" class="hrsname">${esc(p.name)}</span>${days.map((d) => cell(d, p.days[d] || 0, cp.ot && (p.days[d] || 0) > 8)).join("")}<span role="cell" class="tnum"><b>${hrsN(p.total)}</b>${cp.ot && p.total > 40 ? flag : ""}</span></div>`).join("")}
+      </div><span class="small">${people.length ? (en ? "Tap a number or a day to see and fix that day." : "Toca un número o un día para ver y corregir.") : (en ? "No hours this week. Tap a day to add hours." : "Sin horas esta semana. Toca un día para agregar.")}</span>
+      ${anyFlag ? `<span class="small">! ${en ? "Over 8 hours in a day or 40 in the week on this job. Check overtime before you run payroll." : "Más de 8 horas en un día o 40 en la semana. Revisa el tiempo extra."}</span>` : ""}</section>`;
     const dl = `<section class="card" style="gap:8px"><h2>${en ? "Payroll" : "Nómina"}</h2>
       <button class="btn primary" data-act="hrs-csv" data-from="${mon}" data-to="${sun}" ${people.length ? "" : "disabled"}>${en ? "Download this week (CSV)" : "Descargar esta semana (CSV)"}</button>
       <button class="btn ghost" data-act="hrs-range">${en ? "Download other dates" : "Descargar otras fechas"}</button>
       <span class="small">${en ? "One row per person per day, then each person's total. Hours only, no pay rates. Opens in Excel or Google Sheets." : "Una fila por persona por día y el total de cada uno. Solo horas."}</span></section>`;
-    return nav + todo + grid + daysList + dl;
+    return nav + grid + dl;
   }
-  function payrollCsv(from, to) {
-    const en = L() === "en", { logs, people } = crewHours(from, to);
+  function hrsPeople(en, cp, money) {
+    const ph = S.hrsPhase || "all", logs = liveLogs().filter((l) => ph === "all" || phaseOfDay(l.work_day) === Number(ph)), map = {};
+    logs.forEach((l) => logEntries(l).forEach((e) => { const k = personKey(e), p = map[k] || (map[k] = { key: k, crewId: e.crew_id, name: crewNameOf(e), hrs: 0, days: new Set(), ot: 0 });
+      p.hrs += Number(e.hours); p.days.add(l.work_day); if (Number(e.hours) > 8) p.ot++; }));
+    const list = Object.values(map).sort((x, y) => y.hrs - x.hrs);
+    const cost = (p) => { const r = p.crewId ? rateOf(p.crewId) : null; if (r == null) return null; return cp.day ? r * p.days.size : Math.round(r * p.hrs); };
+    return `<section class="card" style="gap:8px">${hrsPhaseChips(ph, en ? "All phases" : "Todas")}<div class="list">${list.map((p) => { const c = money ? cost(p) : null;
+      return `<button class="item" data-act="hrs-person" data-k="${esc(p.key)}"><div class="grow"><span class="ttl">${esc(p.name)}</span><span class="small">${hrsN(p.hrs)} h · ${en ? nOf(p.days.size, "day", "days") : nOf(p.days.size, "día", "días")}${cp.ot && p.ot ? ` · ${en ? nOf(p.ot, "day over 8 h", "days over 8 h") : nOf(p.ot, "día con más de 8 h", "días con más de 8 h")}` : ""}${money ? ` · ${c == null ? (en ? "no rate set" : "sin tarifa") : fM(c) + (en ? " at today's rate" : " a la tarifa de hoy")}` : ""}</span></div>${ic("chev", 18)}</button>`; }).join("") || `<div class="empty">${en ? "No hours yet." : "Sin horas todavía."}</div>`}</div></section>`;
+  }
+  function modalHrsPerson(k) {
+    const en = L() === "en", cp = crewPay(), rows = [];
+    liveLogs().forEach((l) => logEntries(l).forEach((e) => { if (personKey(e) === k) rows.push({ l, e }); }));
+    rows.sort((x, y) => y.l.work_day.localeCompare(x.l.work_day));
+    const name = rows.length ? crewNameOf(rows[0].e) : "—", total = rows.reduce((s2, r) => s2 + Number(r.e.hours), 0);
+    const first = rows.length ? rows[rows.length - 1].l.work_day : today(), last = rows.length ? rows[0].l.work_day : today();
+    openModal(name, `<div class="small">${hrsN(total)} h · ${en ? nOf(new Set(rows.map((r) => r.l.work_day)).size, "day", "days") : nOf(new Set(rows.map((r) => r.l.work_day)).size, "día", "días")}</div>
+      <div class="list">${rows.map(({ l, e }) => { const a = (S.D.activities || []).find((x) => x.id === l.activity_id), lock = phaseClosed(phaseOfDay(l.work_day)) && !isOwner();
+        return `<div class="item" style="cursor:default"><div class="grow"><span class="ttl">${esc(sDay(l.work_day))} · ${hrsN(Number(e.hours))} h${cp.ot && Number(e.hours) > 8 ? (en ? " (over 8 h)" : " (más de 8 h)") : ""}</span><span class="small">${esc(a ? actLabel(a) : "General")} · ${esc(phaseTtl(phaseOfDay(l.work_day)))}</span></div>${lock ? "" : `<button class="btn small ghost" data-pe="${l.id}">${en ? "Edit" : "Editar"}</button>`}</div>`; }).join("")}</div>
+      <button class="btn ghost" id="pDl" ${rows.length ? "" : "disabled"}>${en ? "Download their hours (CSV)" : "Descargar sus horas (CSV)"}</button>`, (m) => {
+      m.querySelectorAll("[data-pe]").forEach((b) => (b.onclick = () => modalHours({ logId: b.dataset.pe })));
+      m.querySelector("#pDl").onclick = () => payrollCsv(first, last, k);
+    });
+  }
+  function hrsInsights(en, cp) {
+    const ph = S.hrsInsPhase || curPhaseN(), logs = liveLogs(), inPh = logs.filter((l) => phaseOfDay(l.work_day) === Number(ph));
+    const allLines = estSeesPrices() ? (S.D.estLines || []).filter((l) => !l.archived_at && l.section === "base" && l.status !== "declined") : [];
+    const lines = allLines.filter((l) => (Number(l.phase) || 1) === Number(ph) && l.activity_id && (dayLike(l) || logs.some((g) => g.activity_id === l.activity_id)));
+    const bar = (pct) => `<div style="height:10px;border-radius:5px;background:var(--line2);margin-top:4px" role="img" aria-label="${Math.round(pct)}%"><i style="display:block;height:10px;border-radius:5px;background:var(--primary);width:${Math.min(100, Math.max(0, pct))}%"></i></div>`;
+    const row = (k, v2) => `<div class="rowh"><span>${k}</span><b class="tnum">${v2}</b></div>`;
+    const lineCards = lines.map((l) => {
+      const lg = logs.filter((g) => g.activity_id === l.activity_id), used = new Set(lg.map((g) => g.work_day)).size, planned = lineDays(l), labor = lg.reduce((s2, g) => s2 + Number(g.cost_cents || 0), 0);
+      const price = lineTotal(l) || Math.round(Number(l.unit_price_cents || 0) * used), pace = planned && used ? Math.round((labor / used) * Math.max(planned, used)) : labor;
+      const margin = price ? Math.round(((price - pace) / price) * 100) : null;
+      return `<section class="card${used > planned && planned ? " warnc" : ""}" style="gap:6px"><h2>${esc(l.title)}</h2><span class="small">${esc(priceTxt(l))}${planned ? ` · ${en ? nOf(planned, "day planned", "days planned") : nOf(planned, "día planeado", "días planeados")}` : ""}</span>
+        ${planned ? row(en ? "Days used" : "Días usados", `${used} ${en ? "of" : "de"} ${hrsN(planned)}`) + bar((used / planned) * 100) : row(en ? "Days worked" : "Días trabajados", used)}
+        ${row(en ? "Labor so far" : "Mano de obra hasta hoy", fM(labor))}${used && planned ? row(en ? "At this pace" : "A este ritmo", `${fM(pace)}${margin == null ? "" : ` · ${margin}% ${en ? "margin" : "margen"}`}`) : margin != null ? row(en ? "Margin so far" : "Margen hasta hoy", margin + "%") : ""}
+        ${used > planned && planned ? `<span class="small"><b>${en ? "Past the planned days" : "Pasó los días planeados"}</b></span>` : ""}</section>`;
+    }).join("");
+    const dayMap = {}; logs.forEach((l) => { const s2 = dayMap[l.work_day] || (dayMap[l.work_day] = new Set()); logEntries(l).forEach((e) => s2.add(personKey(e))); });
+    const nDays = Object.keys(dayMap).length, labor = logs.reduce((s2, l) => s2 + Number(l.cost_cents || 0), 0), avgCrew = nDays ? Object.values(dayMap).reduce((s2, x) => s2 + x.size, 0) / nDays : 0;
+    const phRows = phaseNums().map((n) => { const lg = logs.filter((l) => phaseOfDay(l.work_day) === n), lab = lg.reduce((s2, l) => s2 + Number(l.cost_cents || 0), 0), pr = allLines.filter((l) => (Number(l.phase) || 1) === n).reduce((s2, l) => s2 + lineTotal(l), 0);
+      return lg.length ? row(esc(phaseTtl(n)), `${hrsN(lg.reduce((s2, l) => s2 + logHrs(l), 0))} h · ${fM(lab)}${pr ? ` · ${Math.round((lab / pr) * 100)}% ${en ? "of price" : "del precio"}` : ""}`) : ""; }).join("");
+    const job = `<section class="card" style="gap:6px"><h2>${en ? "This job" : "Esta obra"}</h2>${row(en ? "Cost per crew day" : "Costo por día del equipo", nDays ? fM(labor / nDays) : "—")}${row(en ? "Average crew" : "Equipo promedio", nDays ? `${hrsN(Math.round(avgCrew * 10) / 10)} ${en ? "people" : "personas"}` : "—")}${row(en ? "Labor, all phases" : "Mano de obra, todas las fases", fM(labor))}${phRows}</section>`;
+    const miss = hrsMissing(), chg = logs.filter(changedAfterPay), otDays = cp.ot ? inPh.reduce((s2, l) => s2 + logEntries(l).filter((e) => Number(e.hours) > 8).length, 0) : 0;
+    const look = (miss.length || chg.length || otDays) ? `<section class="card" style="gap:6px"><h2>${en ? "Needs a look" : "Para revisar"}</h2><div class="list">
+      ${miss.length ? `<div class="item" style="cursor:default"><div class="grow"><span class="ttl">${en ? nOf(miss.length, "work day missing hours", "work days missing hours") : nOf(miss.length, "día sin horas", "días sin horas")}</span><span class="small">${esc(sDay(miss[0].day))}</span></div><button class="btn small ghost" data-act="hrs-miss">${en ? "Add" : "Agregar"}</button></div>` : ""}
+      ${chg.map((l) => `<div class="item" style="cursor:default"><div class="grow"><span class="ttl">${en ? "Changed after payroll" : "Cambiado después de la nómina"}</span><span class="small">${esc(sDay(l.work_day))} · ${hrsN(logHrs(l))} h</span></div><button class="btn small ghost" data-act="hrs-edit" data-id="${l.id}">${en ? "See" : "Ver"}</button></div>`).join("")}
+      ${otDays ? `<div class="item" style="cursor:default"><div class="grow"><span class="ttl">${en ? nOf(otDays, "person-day over 8 h", "person-days over 8 h") : nOf(otDays, "día-persona con más de 8 h", "días-persona con más de 8 h")}</span><span class="small">${esc(phaseTtl(Number(ph)))}</span></div></div>` : ""}</div></section>` : "";
+    const chips = hasPhases() ? `<section class="card" style="gap:8px"><div class="chips">${phaseNums().slice().reverse().map((n) => `<button type="button" class="pill" data-act="hrs-insphase" data-n="${n}" aria-pressed="${Number(ph) === n}">${en ? "Phase" : "Fase"} ${n}</button>`).join("")}</div></section>` : "";
+    const note = `<span class="small" style="padding:0 4px">${en ? `Labor is priced at each person's rate when the hours were saved${cp.day ? " (flat day rate: one rate per person per day)" : ""}. Owners only.` : "La mano de obra usa la tarifa de cada persona al guardar. Solo dueños."}</span>`;
+    return chips + (lineCards || (estSeesPrices() ? `<section class="card"><div class="empty">${en ? "No scheduled estimate lines with hours in this phase yet." : "Aún no hay líneas con horas en esta fase."}</div></section>` : "")) + job + look + note;
+  }
+  // One sheet to add or fix hours: any day, any work (or an estimate line not on the schedule yet), several days at once.
+  function modalHours(o = {}) {
+    const en = L() === "en", cp = crewPay(), money = canRates(), logs = MX().logs;
+    const edit = o.logId ? logs.find((l) => l.id === o.logId) : null;
+    if (o.logId && !edit) { toast(t("not_saved")); return; }
+    const crew = (S.D.crew || []).filter((c) => c.active !== false);
+    const day0 = edit ? edit.work_day : o.day || today(), act0 = edit ? edit.activity_id || "" : o.actId || "";
+    const acts = (S.D.activities || []).filter((a) => a.id === act0 || (!a.archived_at && !["canceled"].includes(a.status) && !(a.sub_emails || []).length)).slice().sort((x, y) => String(y.start_date || "").localeCompare(String(x.start_date || "")));
+    const lines = estReady() ? estBase().filter((l) => !l.activity_id && (dayLike(l) || ["lump", "hour"].includes(l.unit))) : [];
+    const workSel = `<select class="in" id="hW"><option value="">${en ? "General (not tied to work)" : "General (sin trabajo)"}</option>
+      ${acts.length ? `<optgroup label="${en ? "Scheduled work" : "Trabajo en la agenda"}">${acts.map((a) => `<option value="${a.id}" ${a.id === act0 ? "selected" : ""}>${esc(actLabel(a))}${a.start_date ? " · " + esc(fDate(a.start_date, { month: "short", day: "numeric" })) : ""}</option>`).join("")}</optgroup>` : ""}
+      ${lines.length ? `<optgroup label="${en ? "Estimate lines (puts it on the schedule)" : "Líneas del presupuesto (se agrega a la agenda)"}">${lines.map((l) => `<option value="line:${l.id}">${esc(l.title)}${estSeesPrices() ? " · " + esc(priceTxt(l)) : ""}</option>`).join("")}</optgroup>` : ""}</select>`;
+    // People: the crew list, plus anyone on this day's entry who isn't on it (kept so nothing is lost).
+    const extra = edit ? logEntries(edit).filter((e) => !e.crew_id || !crew.some((c) => c.id === e.crew_id)) : [];
+    const ppl = crew.map((c) => ({ id: c.id, name: c.name })).concat(extra.map((e) => ({ id: e.crew_id || "", name: e.name || "—" })));
+    const hrsFor = (p, l) => { const e = l && logEntries(l).find((x) => (p.id && x.crew_id === p.id) || (!p.id && !x.crew_id && x.name === p.name)); return e ? hrsN(Number(e.hours)) : ""; };
+    const rowHtml = (p, i) => `<div class="item" style="cursor:default;flex-wrap:wrap;gap:6px"><div class="grow"><span class="ttl">${esc(p.name)}</span><span class="small" style="display:flex;gap:6px;margin-top:4px">${[4, 8, 10].map((q) => `<button type="button" class="pill" data-q="${q}" data-i="${i}" style="min-height:32px;padding:0 10px">${q}</button>`).join("")}</span></div>
+      <input class="in hr" data-i="${i}" data-id="${esc(p.id)}" data-n="${esc(p.name)}" inputmode="decimal" style="width:76px;text-align:center" placeholder="0" value="${edit ? hrsFor(p, edit) : ""}" aria-label="${esc(p.name)} ${en ? "hours" : "horas"}"> h</div>`;
+    openModal(edit ? (en ? "Fix hours" : "Corregir horas") : (en ? "Add hours" : "Agregar horas"), `
+      <label class="f">${en ? "Day" : "Día"}<input class="in" type="date" id="hD" value="${day0}" max="${addDays(today(), 7)}"></label><div class="small" id="hPh"></div>
+      <label class="f">${en ? "Work" : "Trabajo"}${workSel}</label>
+      ${edit ? "" : `<button type="button" class="btn small ghost" id="hSame" style="align-self:flex-start">${en ? "Same as last day" : "Igual que el último día"}</button>`}
+      <div class="f" style="font-size:13px;font-weight:600">${en ? "Who worked · hours" : "Quién trabajó · horas"}</div>
+      <div class="list" id="hL">${ppl.map(rowHtml).join("") || `<span class="muted">${en ? "Add your crew below once. Next time it's one tap." : "Agrega tu equipo abajo una vez."}</span>`}</div>
+      <div class="grid2"><label class="f">${en ? "Someone else" : "Otra persona"}<input class="in" id="hN" placeholder="${en ? "Name" : "Nombre"}"></label><label class="f">${en ? "Hours" : "Horas"}<input class="in" id="hH" inputmode="decimal"></label></div>
+      ${edit ? "" : `<div class="f" style="font-size:13px;font-weight:600">${en ? "Also these days (same hours)" : "También estos días (mismas horas)"}</div><div class="chips" id="hX"></div>`}
+      <div class="small" id="hWarn"></div><div class="card warnc" style="padding:10px 12px" id="hTot"></div>
+      <button class="btn primary" id="save">${t("save")}</button>
+      ${edit ? `<button class="btn ghost" id="hOff" style="color:var(--err);border-color:var(--err)">${en ? "Take these hours off" : "Quitar estas horas"}</button><span class="small">${en ? "Saved as 0 hours. The history keeps what it was." : "Se guarda en 0 horas. El historial guarda lo anterior."}</span>` : ""}`, (m) => {
+      const extraDays = new Set();
+      const curDay = () => m.querySelector("#hD").value || day0;
+      const entries = () => [...m.querySelectorAll(".hr")].filter((el) => Number(el.value) > 0).map((el) => ({ crew_id: el.dataset.id || null, name: el.dataset.n, hours: Number(el.value) }))
+        .concat(m.querySelector("#hN").value.trim() && Number(m.querySelector("#hH").value) > 0 ? [{ crew_id: null, name: m.querySelector("#hN").value.trim(), hours: Number(m.querySelector("#hH").value), isNew: true }] : []);
+      const workId = () => m.querySelector("#hW").value;
+      const refresh = () => {
+        const d = curDay(), n = phaseOfDay(d), closed = phaseClosed(n), w = workId(), aid = w.startsWith("line:") ? null : w || null;
+        m.querySelector("#hPh").innerHTML = `${en ? "Goes to" : "Va a"} <b>${esc(phaseTtl(n))}</b> ${en ? "(by date)" : "(por fecha)"}${closed ? `<br><b>${isOwner() ? (en ? "This phase is closed. Its saved report stays as it was; Job money updates." : "Esta fase está cerrada. Su reporte guardado no cambia; el dinero de la obra sí.") : (en ? "This phase is closed. Only an owner can change its hours." : "Esta fase está cerrada. Solo un dueño puede cambiar sus horas.")}</b>` : ""}`;
+        m.querySelector("#save").disabled = closed && !isOwner();
+        const xs = m.querySelector("#hX");
+        if (xs) { const mon = weekOf(d); [...extraDays].forEach((x) => { if (weekOf(x) !== mon || x === d) extraDays.delete(x); });
+          xs.innerHTML = [...Array(6)].map((_, i) => addDays(mon, i)).filter((x) => x !== d && !phaseClosed(phaseOfDay(x))).map((x) => `<button type="button" class="pill" data-xd="${x}" aria-pressed="${extraDays.has(x)}">${esc(fDate(x, { weekday: "short", day: "numeric" }))}</button>`).join("");
+          xs.querySelectorAll("[data-xd]").forEach((b) => (b.onclick = () => { extraDays.has(b.dataset.xd) ? extraDays.delete(b.dataset.xd) : extraDays.add(b.dataset.xd); refresh(); })); }
+        const ds = [d, ...extraDays], taken = ds.filter((x) => logs.some((l) => (l.activity_id || null) === aid && l.work_day === x && logHrs(l) > 0 && (!edit || l.id !== edit.id)));
+        m.querySelector("#hWarn").innerHTML = taken.length ? `<b>${esc(taken.map(sDay).join(", "))}</b> ${en ? "already has hours for this work. Saving replaces them (the history keeps the old ones)." : "ya tiene horas para este trabajo. Guardar las reemplaza (el historial guarda las anteriores)."}` : "";
+        const es = entries(), h = es.reduce((s2, e) => s2 + e.hours, 0);
+        m.querySelector("#hTot").innerHTML = es.length ? `<b>${ds.length > 1 ? (en ? `${ds.length} days · ` : `${ds.length} días · `) : ""}${hrsN(h * ds.length)} h</b>${money ? ` · ${en ? "labor" : "mano de obra"} ${fM(entriesCost(es) * ds.length)}${cp.day ? (en ? " (day rate)" : " (por día)") : ""}` : ""}` : `<span class="small">${en ? "Enter hours for at least one person." : "Escribe horas para al menos una persona."}</span>`;
+        m.querySelector("#save").textContent = ds.length > 1 ? (en ? `Save ${ds.length} days` : `Guardar ${ds.length} días`) : t("save");
+      };
+      m.querySelector("#hD").onchange = refresh; m.querySelector("#hW").onchange = refresh;
+      m.addEventListener("input", (e) => { if (e.target.matches(".hr,#hN,#hH")) refresh(); });
+      m.querySelectorAll("[data-q]").forEach((b) => (b.onclick = () => { const el = m.querySelector(`.hr[data-i="${b.dataset.i}"]`); el.value = b.dataset.q; modalDirty = true; refresh(); }));
+      const same = m.querySelector("#hSame");
+      if (same) same.onclick = () => { const d = curDay(), prev = liveLogs().filter((l) => l.work_day < d).sort((x, y) => y.work_day.localeCompare(x.work_day))[0];
+        if (!prev) { toast(en ? "No earlier day to copy." : "No hay un día anterior."); return; }
+        m.querySelectorAll(".hr").forEach((el) => { const e = logEntries(prev).find((x) => (el.dataset.id && x.crew_id === el.dataset.id) || (!el.dataset.id && x.name === el.dataset.n)); el.value = e ? hrsN(Number(e.hours)) : ""; });
+        if (!edit && !o.actId && prev.activity_id && [...m.querySelector("#hW").options].some((op) => op.value === prev.activity_id)) m.querySelector("#hW").value = prev.activity_id;
+        modalDirty = true; refresh(); toast((en ? "Copied " : "Copiado ") + sDay(prev.work_day)); };
+      refresh();
+      const call = async (aid, d, ents) => {
+        const v = aid && (S.D.visits || []).find((x) => x.activity_id === aid && (curVersion(x) || {}).visit_date === d);
+        const r = await sb.rpc("log_crew_day", { p_project: S.project.id, p_activity: aid, p_visit: v ? v.id : null, p_day: d, p_entries: ents.map(({ crew_id, name, hours }) => ({ crew_id, name, hours })) });
+        if (r.error || !r.data || !r.data.ok) throw new Error(r.data && r.data.code === "phase_closed" ? (en ? "That phase is closed. Only an owner can change its hours." : "Esa fase está cerrada.") : t("not_saved"));
+      };
+      const off = m.querySelector("#hOff");
+      if (off) off.onclick = (e) => saving(e.target, () => call(edit.activity_id || null, edit.work_day, []));
+      m.querySelector("#save").onclick = (e) => saving(e.target, async () => {
+        const es = entries(); if (!es.length) throw new Error(en ? "Enter hours for at least one person." : "Escribe horas para al menos una persona.");
+        if (es.some((x) => x.hours > 24)) throw new Error(en ? "A day can't be more than 24 hours." : "Un día no puede pasar de 24 horas.");
+        for (const x of es.filter((y) => y.isNew)) { const r = await sb.from("crew").insert({ project_id: S.project.id, name: x.name }).select().single(); if (r.error) throw r.error; x.crew_id = r.data.id; }
+        let w = workId(), d = curDay(), aid = w || null;
+        if (w.startsWith("line:")) { // an estimate line that isn't on the schedule yet: put it on, starting this day
+          const l = estBase().find((x) => x.id === w.slice(5)); if (!l) throw new Error(t("not_saved"));
+          let end = d, left = Math.max(1, Math.ceil(lineDays(l) || 1)) - 1; while (left > 0) { end = addDays(end, 1); if (![0, 6].includes(parseD(end).getDay())) left--; }
+          const a = await sb.from("activities").insert({ project_id: S.project.id, title: l.title, trade: /demo/i.test(l.title) ? "demo" : "other", done_by: "crew", room_ids: [], start_date: d, end_date: end, status: "in_progress", progress: 0 }).select().single(); if (a.error) throw a.error;
+          const u = await sb.from("estimate_lines").update({ activity_id: a.data.id, updated_at: new Date().toISOString() }).eq("id", l.id); if (u.error) throw u.error;
+          aid = a.data.id;
+        }
+        for (const x of [d, ...extraDays]) await call(aid, x, es);
+        // Moved to another day or work: the old one is set to 0 hours (kept in the history).
+        if (edit && (edit.work_day !== d || (edit.activity_id || null) !== aid)) await call(edit.activity_id || null, edit.work_day, []);
+      });
+    });
+  }
+  function modalHoursDay(d) {
+    const en = L() === "en", logs = liveLogs().filter((l) => l.work_day === d);
+    if (!logs.length) return modalHours({ day: d });
+    if (logs.length === 1) return modalHours({ logId: logs[0].id });
+    const cp = crewPay(), money = canRates();
+    openModal(sDay(d), `<div class="list">${logs.map((l) => hrsLogRow(l, en, cp, money, "")).join("")}</div><button class="btn primary" id="dAdd">+ ${en ? "Add hours this day" : "Agregar horas este día"}</button>`, (m) => {
+      m.querySelectorAll("[data-act=hrs-edit]").forEach((b) => (b.onclick = (e) => { e.stopPropagation(); modalHours({ logId: b.dataset.id }); }));
+      m.querySelector("#dAdd").onclick = () => modalHours({ day: d });
+    });
+  }
+  // Re-price saved hours at today's rates and pay type (open phase only; closed phases keep their cost).
+  async function repriceHours(n) {
+    for (const l of MX().logs.filter((x) => logHrs(x) > 0 && phaseOfDay(x.work_day) === n)) {
+      const r = await sb.rpc("log_crew_day", { p_project: S.project.id, p_activity: l.activity_id || null, p_visit: l.visit_id || null, p_day: l.work_day, p_entries: logEntries(l) });
+      if (r.error || !r.data || !r.data.ok) throw new Error(t("not_saved"));
+    }
+  }
+  function modalCrewPay() {
+    const en = L() === "en", cp = crewPay(), n = curPhaseN(), canRe = !phaseClosed(n) && liveLogs().some((l) => phaseOfDay(l.work_day) === n);
+    openModal(en ? "Crew pay for this job" : "Pago del equipo en esta obra", `<div class="small">${en ? "Owners only. Applies to this job." : "Solo dueños. Aplica a esta obra."}</div>
+      <div class="f" style="font-size:13px;font-weight:600">${en ? "How the crew is paid" : "Cómo se le paga al equipo"}</div>
+      <div class="seg" role="group" style="align-self:flex-start"><button data-pay="hour" aria-pressed="${!cp.day}">${en ? "Hourly" : "Por hora"}</button><button data-pay="day" aria-pressed="${cp.day}">${en ? "Flat day rate" : "Pago por día"}</button></div>
+      <span class="small" id="cpNote"></span>
+      <section class="card" style="padding:4px 14px;gap:0"><label class="check">${en ? "Overtime alerts (over 8 h a day or 40 h a week)" : "Avisos de tiempo extra (más de 8 h al día o 40 a la semana)"}<input type="checkbox" id="cpOt" ${cp.ot ? "checked" : ""}></label></section>
+      <span class="small">${en ? "Alerts only change what the app marks. Hours are always saved exactly." : "Los avisos solo cambian lo que marca la app. Las horas se guardan exactas."}</span>
+      ${canRe ? `<section class="card" style="padding:4px 14px;gap:0"><label class="check">${en ? `Also re-price ${phaseTtl(n)}'s saved hours` : `También recalcular las horas de ${phaseTtl(n)}`}<input type="checkbox" id="cpRe"></label></section>` : ""}
+      <div class="small">${en ? "Not legal advice: California generally owes non-exempt workers overtime after 8 hours in a day or 40 in a week, day rate or not. Check with your payroll provider." : "No es consejo legal: en California normalmente se debe tiempo extra después de 8 horas al día o 40 a la semana, aunque sea pago por día. Confírmalo con tu nómina."}</div>
+      <button class="btn primary" id="save">${t("save")}</button>`, (m) => {
+      let pay = cp.day ? "day" : "hour";
+      const note = () => { m.querySelector("#cpNote").textContent = pay === "day" ? (en ? "Each person's rate in Crew & rates is per day. A 10-hour day costs one day rate." : "La tarifa de cada persona es por día. Un día de 10 horas cuesta un día.") : (en ? "Each person's rate in Crew & rates is per hour." : "La tarifa de cada persona es por hora."); const re = m.querySelector("#cpRe"); if (re && (pay === "day") !== cp.day) re.checked = true; };
+      m.querySelectorAll("[data-pay]").forEach((b) => (b.onclick = () => { pay = b.dataset.pay; m.querySelectorAll("[data-pay]").forEach((x) => x.setAttribute("aria-pressed", x === b)); modalDirty = true; note(); }));
+      note();
+      m.querySelector("#save").onclick = (e) => saving(e.target, async () => {
+        const ot = m.querySelector("#cpOt").checked, r = await sb.rpc("set_crew_pay", { p: S.project.id, overtime: ot, pay });
+        if (r.error) throw new Error(/set_crew_pay|function/i.test(r.error.message || "") ? (en ? "This needs the crew pay database update (2026-12-21) first." : "Primero hay que correr la actualización de la base de datos.") : t("not_saved"));
+        if (r.data !== "ok") throw new Error(t("not_saved"));
+        S.project.settings = Object.assign({}, S.project.settings || {}, { crew_pay: { overtime: ot, pay } }); LS.set("ra-proj-" + S.project.id, { settings: S.project.settings });
+        const re = m.querySelector("#cpRe"); if (re && re.checked) await repriceHours(n);
+      });
+    });
+  }
+  function payrollCsv(from, to, only) {
+    const en = L() === "en", cp = crewPay(), { logs, people: all } = crewHours(from, to), people = only ? all.filter((p) => p.key === only) : all;
     if (!people.length) { toast(en ? "No hours in those dates." : "Sin horas en esas fechas."); return; }
     const q = (v) => `"${String(v == null ? "" : v).replace(/"/g, '""')}"`;
     const work = (id) => (S.D.activities.find((a) => a.id === id) || {}).title || "";
     const rows = [["employee", "date", "day", "week_of", "job", "work", "hours"]], byP = {};
-    logs.forEach((l) => (l.entries || []).forEach((e) => { const h = Number(e.hours) || 0; if (!h) return; const n = crewNameOf(e);
+    logs.forEach((l) => logEntries(l).forEach((e) => { if (only && personKey(e) !== only) return; const h = Number(e.hours) || 0; const n = crewNameOf(e);
       (byP[n] = byP[n] || []).push([n, l.work_day, parseD(l.work_day).toLocaleDateString("en-US", { weekday: "short" }), weekOf(l.work_day), S.project.name, work(l.activity_id), hrsN(h)]); }));
     Object.keys(byP).sort().forEach((n) => byP[n].sort((x, y) => x[1].localeCompare(y[1])).forEach((r) => rows.push(r)));
-    rows.push([], ["TOTALS", `${from} to ${to}`], ["employee", "total_hours", "days_worked", "days_over_8h", "weeks_over_40h"]);
+    rows.push([], ["TOTALS", `${from} to ${to}`], cp.ot ? ["employee", "total_hours", "days_worked", "days_over_8h", "weeks_over_40h"] : ["employee", "total_hours", "days_worked"]);
     people.forEach((p) => { const wk = {}; Object.keys(p.days).forEach((d) => (wk[weekOf(d)] = (wk[weekOf(d)] || 0) + p.days[d]));
-      rows.push([p.name, hrsN(p.total), Object.keys(p.days).length, Object.values(p.days).filter((v) => v > 8).length, Object.values(wk).filter((v) => v > 40).length]); });
+      rows.push([p.name, hrsN(p.total), Object.keys(p.days).length].concat(cp.ot ? [Object.values(p.days).filter((v) => v > 8).length, Object.values(wk).filter((v) => v > 40).length] : [])); });
     const csv = rows.map((r) => r.map(q).join(",")).join("\n");
     const slug = (S.project.name || "job").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-    const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" })); a.download = `${slug}-payroll-${from}-to-${to}.csv`; document.body.appendChild(a); a.click(); a.remove();
+    const who = only ? "-" + people[0].name.toLowerCase().replace(/[^a-z0-9]+/g, "-") : "";
+    const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" })); a.download = `${slug}-payroll${who}-${from}-to-${to}.csv`; document.body.appendChild(a); a.click(); a.remove();
     toast("✓ " + (en ? "Downloaded" : "Descargado"));
+    // A full download marks these days as sent to payroll, so later edits show "Changed after payroll".
+    if (!only && logs.length) sb.from("crew_logs").update({ exported_at: new Date().toISOString() }).in("id", logs.map((l) => l.id)).then(() => loadAll(), () => {});
   }
   function modalPayrollRange() {
     const en = L() === "en", mon = S.hrsWeek || weekOf(today());
@@ -3561,6 +3821,7 @@
       <div class="small">${L() === "en" ? "Urgent items always reach you: crew problems, payments, changes waiting for approval, and questions asked to you. Everything still shows in the app." : "Lo urgente siempre te llega: problemas del equipo, pagos, cambios por aprobar y preguntas para ti. Todo sigue en la app."}</div>
       <button class="btn primary" id="save">${t("save")}</button>
       ${isOwner() && jobRow(S.project.id) && S.jobs[0] && "is_pilot" in S.jobs[0] && S.co === "owner" ? `<button class="btn ghost" data-act="job-details">${ic("pencil", 20)} ${L() === "en" ? "Job details and logo" : "Datos y logo de la obra"}</button>` : ""}
+      ${isOwner() && moneyReady() ? `<button class="btn ghost" data-act="crew-pay">${ic("people", 20)} ${L() === "en" ? "Crew pay and overtime alerts" : "Pago del equipo y tiempo extra"}</button>` : ""}
       ${isOwner() ? `<button class="btn ghost" id="people">${ic("people", 20)} ${t("people")}</button>` : leadSubs() ? `<button class="btn ghost" id="people">${ic("people", 20)} ${L() === "en" ? "Subcontractors" : "Subcontratistas"}</button>` : ""}
       <button class="btn ghost" id="push">${L() === "en" ? "Turn on alerts on this phone" : "Activar avisos en este teléfono"}</button>
       <a class="btn ghost" id="hsGuide" href="/guides/add-to-home-screen-${L() === "en" ? "en" : "es"}.pdf" target="_blank" rel="noopener" style="text-decoration:none;display:flex;align-items:center;justify-content:center;text-align:center">${L() === "en" ? "Home screen guide" : "Guía de pantalla de inicio"}</a>
@@ -4028,7 +4289,7 @@
       case "chg-cost": modalCostFor("chg", id); break;
       case "opt-cost": modalCostFor("opt", id); break;
       case "crew-rates": modalCrew(); break;
-      case "office-hours": { const h = hoursTarget(); if (h.id) modalLaborDay(h.id); else toast(h.label || "—"); break; }
+      case "office-hours": { const h = hoursTarget(); if (h.id) modalLaborDay(h.id); else if (h.miss) modalHours({ day: h.miss.day, actId: h.miss.act.id }); else toast(h.label || "—"); break; }
       case "office-price": modalOfficePrice(); break;
       case "fam-send": modalFamSend(el.dataset.k); break;
       case "store-find": modalStoreFind(null); break;
@@ -4042,6 +4303,17 @@
       case "sub-agree": { const g = MX().agrees.find((x) => x.id === id); if (g) modalAgreement(g, S.D.activities.find((x) => x.id === g.activity_id)); break; }
       case "labor-day": modalLaborDay(id); break;
       case "hrs-week": S.hrsWeek = el.dataset.w; render(); window.scrollTo(0, 0); break;
+      case "hrs-view": S.hrsView = el.dataset.v; render(); break;
+      case "hrs-phase": S.hrsPhase = el.dataset.n; render(); break;
+      case "hrs-insphase": S.hrsInsPhase = Number(el.dataset.n); render(); break;
+      case "hrs-who": S.hrsWho = el.dataset.k; render(); break;
+      case "hrs-open": S.hrsOpen = Object.assign({}, S.hrsOpen, { [el.dataset.n]: true }); render(); break;
+      case "hrs-add": modalHours({}); break;
+      case "hrs-edit": modalHours({ logId: id }); break;
+      case "hrs-day": modalHoursDay(el.dataset.d); break;
+      case "hrs-person": modalHrsPerson(el.dataset.k); break;
+      case "hrs-miss": { const x = hrsMissing()[0]; if (x) modalHours({ day: x.day, actId: x.act.id }); break; }
+      case "crew-pay": modalCrewPay(); break;
       case "hrs-csv": payrollCsv(el.dataset.from, el.dataset.to); break;
       case "hrs-range": modalPayrollRange(); break;
       case "final-bill": modalFinalBill(Number(el.dataset.n) || undefined); break;
