@@ -88,7 +88,9 @@ with sync_playwright() as p:
             pg.click("#modal [data-x]"); pg.wait_for_timeout(100)
             pg.evaluate("document.querySelector('main [data-act=labor-day]') && document.querySelector('main [data-act=labor-day]').click()"); pg.wait_for_timeout(250)
             if pg.locator("#modal .hr").count():
-                shot("labor-day"); pg.locator("#modal .hr").first.fill("9"); pg.click("#modal #save"); pg.wait_for_timeout(300)
+                shot("labor-day"); pg.locator("#modal .hr").first.fill("9"); pg.wait_for_timeout(100)
+                if pg.locator("#modal #lDup [data-dup=split]").count(): pg.click("#modal #lDup [data-dup=split]")  # same person already on other work that day
+                pg.click("#modal #save"); pg.wait_for_timeout(300)
                 if not pg.evaluate("window.__CALLS.some(c => c[0]==='rpc' && c[1]==='log_crew_day')"): errors.append(f"{role}: labor not logged")
             pg.click("main [data-act=link-costs]") if pg.locator("main [data-act=link-costs]").count() else None; pg.wait_for_timeout(200); shot("link"); pg.evaluate("document.getElementById('modal') && document.getElementById('modal').remove()")
             pg.evaluate("() => { window.__dl = 0; const o = HTMLAnchorElement.prototype.click; HTMLAnchorElement.prototype.click = function(){ if (this.download) { window.__dl++; return; } return o.call(this); }; return 1; }")

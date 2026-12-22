@@ -163,6 +163,32 @@ with sync_playwright() as p:
     if pg.locator("#modal").count() and "$/day" not in pg.inner_text("#modal"): errors.append("day-rate job still asks $/h")
     ctx.close()
 
+    # ---------- Duplicates: same person, same day, two work items
+    ctx, pg = page_for("owner", "marc@masonpacificconstruction.com", "en", "window.__HRS_DUP=true;")
+    pg.goto(f"http://127.0.0.1:{PORT}/#crewhours"); pg.wait_for_timeout(900)
+    t = pg.inner_text("main")
+    if "look like duplicates" not in t or "Possible duplicate: Luis" not in t: errors.append("existing duplicate not flagged")
+    shot(pg, "10-dup-flag")
+    pg.evaluate("window.__CALLS.length=0")
+    pg.click("main [data-act=hrs-edit][data-id=cld]"); pg.wait_for_timeout(400)
+    if "Possible duplicate" not in pg.inner_text("#modal #hDup"): errors.append("hours sheet doesn't warn about the duplicate")
+    if not pg.locator("#modal #save").is_disabled(): errors.append("save allowed before picking what to do with the duplicate")
+    pg.click("#modal [data-dup=move]"); pg.wait_for_timeout(200)
+    if pg.locator("#modal #save").is_disabled(): errors.append("save still blocked after choosing Replace")
+    shot(pg, "11-dup-sheet")
+    pg.click("#modal #save"); pg.wait_for_timeout(900)
+    L = logs(pg)
+    if len(L) != 2 or L[1]["p_entries"] != [] or L[1]["p_activity"] == "act-deck": errors.append(f"replace calls {L}")
+    if "Possible duplicate" in pg.inner_text("main"): errors.append("duplicate still flagged after Replace")
+    # Split on purpose keeps both
+    ctx.close()
+    ctx, pg = page_for("owner", "marc@masonpacificconstruction.com", "en", "window.__HRS_DUP=true;")
+    pg.goto(f"http://127.0.0.1:{PORT}/#crewhours"); pg.wait_for_timeout(900); pg.evaluate("window.__CALLS.length=0")
+    pg.click("main [data-act=hrs-edit][data-id=cld]"); pg.wait_for_timeout(400)
+    pg.click("#modal [data-dup=split]"); pg.click("#modal #save"); pg.wait_for_timeout(900)
+    if len(logs(pg)) != 1: errors.append(f"split touched the other entry {logs(pg)}")
+    ctx.close()
+
     # ---------- Lead in Spanish: hours only, can't touch a closed phase
     ctx, pg = page_for("lead", "ramon@x.com", "es-MX-SON")
     pg.goto(f"http://127.0.0.1:{PORT}/#crewhours"); pg.wait_for_timeout(900)

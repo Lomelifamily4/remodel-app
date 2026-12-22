@@ -1857,15 +1857,24 @@
       <div class="list">${crew.map((c) => `<div class="item" style="cursor:default"><div class="grow"><span class="ttl">${esc(c.name)}</span></div><input class="in hr" data-id="${c.id}" data-n="${esc(c.name)}" inputmode="decimal" style="width:80px" placeholder="0" value="${hrsOf(mine, c.id)}"> h</div>`).join("") || `<span class="muted">${en ? "Add your crew below once. Next time it's one tap." : "Agrega tu equipo abajo una vez."}</span>`}</div>
       <div class="grid2"><label class="f">${en ? "Someone else" : "Otra persona"}<input class="in" id="lN" placeholder="${en ? "Name" : "Nombre"}"></label><label class="f">${en ? "Hours" : "Horas"}<input class="in" id="lH" inputmode="decimal"></label></div>
       <label class="f">${en ? "Note for the family (optional)" : "Nota para la familia (opcional)"}<textarea class="in" id="lF" rows="2" placeholder="${en ? "Today we finished the primer. Tomorrow: first coat." : "Hoy terminamos el primer. Mañana: primera mano."}"></textarea></label><div class="small">${en ? "The note posts on the Job board. Hours and money never do." : "La nota sale en el Pizarrón. Horas y dinero nunca."}</div>
-      <button class="btn primary" id="save">${t("save")}</button>${after ? `<button class="btn ghost" id="skip">${en ? "Skip for now" : "Ahora no"}</button>` : ""}`, (m) => {
+      <div id="lDup"></div><button class="btn primary" id="save">${t("save")}</button>${after ? `<button class="btn ghost" id="skip">${en ? "Skip for now" : "Ahora no"}</button>` : ""}`, (m) => {
       const s = m.querySelector("#same"); if (s) s.onclick = () => { m.querySelectorAll(".hr").forEach((el) => (el.value = hrsOf(prev, el.dataset.id))); modalDirty = true; };
       const k = m.querySelector("#skip"); if (k) k.onclick = () => { closeModal(true); after(); };
+      const formEnts = () => [...m.querySelectorAll(".hr")].filter((el) => Number(el.value) > 0).map((el) => ({ crew_id: el.dataset.id, name: el.dataset.n, hours: Number(el.value) }))
+        .concat(val(m, "lN") && Number(val(m, "lH")) > 0 ? [{ crew_id: null, name: val(m, "lN"), hours: Number(val(m, "lH")) }] : []);
+      const guard = dupGuard(m, "#lDup", () => ({ days: [day], aid: v.activity_id, ents: formEnts(), exceptId: mine ? mine.id : null }), () => check());
+      const check = () => { m.querySelector("#save").disabled = !guard.render(); };
+      m.addEventListener("input", (e) => { if (e.target.matches(".hr,#lN,#lH")) check(); });
+      if (s) s.addEventListener("click", () => setTimeout(check, 0));
+      check();
       m.querySelector("#save").onclick = (e) => saving(e.target, async () => {
+        if (!guard.render()) throw new Error(en ? "Pick what to do with the possible duplicate first." : "Primero escoge qué hacer con el posible duplicado.");
         const entries = [...m.querySelectorAll(".hr")].filter((el) => Number(el.value) > 0).map((el) => ({ crew_id: el.dataset.id, name: el.dataset.n, hours: Number(el.value) }));
         if (val(m, "lN") && Number(val(m, "lH")) > 0) { const r = await sb.from("crew").insert({ project_id: S.project.id, name: val(m, "lN") }).select().single(); if (r.error) throw r.error; entries.push({ crew_id: r.data.id, name: val(m, "lN"), hours: Number(val(m, "lH")) }); }
         if (!entries.length) throw new Error(en ? "Enter hours for at least one person." : "Escribe horas para al menos una persona.");
         const r = await sb.rpc("log_crew_day", { p_project: S.project.id, p_activity: v.activity_id, p_visit: v.id, p_day: day, p_entries: entries });
         if (r.error || !r.data || !r.data.ok) throw new Error(t("not_saved"));
+        await guard.apply();
         if (val(m, "lF")) await postUpdateText(val(m, "lF"), (cur && (cur.room_ids || [])[0]) || null);
       }).then((ok) => { if (ok && after) after(); });
     });
@@ -2511,6 +2520,36 @@
     return { logs, people: Object.values(map).sort((x, y) => x.name.localeCompare(y.name)) };
   }
   const weekOf = (d) => addDays(d, -((parseD(d).getDay() + 6) % 7));
+  // Duplicates (2026-12-21, Marc): the same person with hours on two work items the same day. Allowed only on purpose ("split the day").
+  const dupNames = (l) => logEntries(l).filter((e) => liveLogs().some((o) => o.id !== l.id && o.work_day === l.work_day && logEntries(o).some((x) => personKey(x) === personKey(e)))).map(crewNameOf);
+  const dupLogs = () => liveLogs().filter((l) => dupNames(l).length);
+  // A box in an hours sheet: lists people who already have hours that day on other work, and asks what to do before Save works.
+  function dupGuard(m, sel, read, onChange) {
+    const en = L() === "en"; let choice = "";
+    const conflicts = () => { const { days, aid, ents, exceptId } = read(), keys = new Set(ents.map(personKey)), out = [];
+      days.forEach((d) => liveLogs().filter((l) => l.work_day === d && l.id !== exceptId && (l.activity_id || null) !== (aid || null)).forEach((l) => {
+        const names = logEntries(l).filter((e) => keys.has(personKey(e))); if (names.length) out.push({ l, names }); }));
+      return out; };
+    const g = {
+      render() {
+        const box = m.querySelector(sel), cs = conflicts(); if (!box) return true;
+        if (!cs.length) { box.innerHTML = ""; choice = ""; return true; }
+        const wk = (l) => { const a = (S.D.activities || []).find((x) => x.id === l.activity_id); return a ? actLabel(a) : (en ? "General" : "General"); };
+        box.innerHTML = `<section class="card warnc" style="gap:8px;padding:10px 12px"><b>${en ? "Possible duplicate" : "Posible duplicado"}</b>
+          ${cs.map((c) => `<span class="small" style="color:var(--ink)">${esc(sDay(c.l.work_day))}: <b>${esc(c.names.map(crewNameOf).join(", "))}</b> ${en ? "already " + (c.names.length === 1 ? "has" : "have") + " hours on" : "ya tiene horas en"} <b>${esc(wk(c.l))}</b> (${c.names.map((e) => hrsN(Number(e.hours)) + " h").join(", ")})</span>`).join("")}
+          <div class="chips"><button type="button" class="pill" data-dup="move" aria-pressed="${choice === "move"}">${en ? "Replace those hours" : "Reemplazar esas horas"}</button><button type="button" class="pill" data-dup="split" aria-pressed="${choice === "split"}">${en ? "They split the day on purpose" : "Dividieron el día a propósito"}</button></div>
+          <span class="small">${choice === "move" ? (en ? "Saving takes them off the other entry (kept in the history)." : "Al guardar se quitan de la otra entrada (queda en el historial).") : choice === "split" ? (en ? "Both entries stay. Check the total for the day." : "Las dos entradas quedan.") : (en ? "Pick one to save." : "Escoge una para guardar.")}</span></section>`;
+        box.querySelectorAll("[data-dup]").forEach((b) => (b.onclick = () => { choice = b.dataset.dup; onChange(); }));
+        return !!choice;
+      },
+      async apply() { if (choice !== "move") return;
+        for (const c of conflicts()) { const keys = new Set(c.names.map(personKey));
+          const r = await sb.rpc("log_crew_day", { p_project: S.project.id, p_activity: c.l.activity_id || null, p_visit: c.l.visit_id || null, p_day: c.l.work_day, p_entries: logEntries(c.l).filter((e) => !keys.has(personKey(e))) });
+          if (r.error || !r.data || !r.data.ok) throw new Error(t("not_saved")); } },
+      get choice() { return choice; },
+    };
+    return g;
+  }
   // Work days with no hours: visits (as before) plus scheduled crew work with no visit days (work put on the schedule from the estimate).
   function hrsMissing() {
     if (!moneyReady()) return [];
@@ -2540,8 +2579,10 @@
     const strip = miss.length && v !== "insights" ? `<section class="card warnc" style="gap:6px"><b>${en ? nOf(miss.length, "work day has no hours", "work days have no hours") : nOf(miss.length, "día de trabajo sin horas", "días de trabajo sin horas")}</b>
       <span class="small" style="color:var(--ink)">${esc(miss.slice(0, 3).map((x) => `${sDay(x.day)} · ${actLabel(x.act)}`).join(" · "))}${miss.length > 3 ? " …" : ""}</span>
       <button class="btn small primary" data-act="hrs-miss" style="align-self:flex-start">${en ? "Add hours" : "Agregar horas"}</button></section>` : "";
+    const dn = dupLogs().length;
+    const dupStrip = dn && v === "days" ? `<section class="card warnc" style="gap:4px"><b>⚠ ${en ? nOf(dn, "entry looks like a duplicate", "entries look like duplicates") : nOf(dn, "entrada parece duplicada", "entradas parecen duplicadas")}</b><span class="small" style="color:var(--ink)">${en ? "The same person has hours on two work items the same day. Open one and fix it, or take it off." : "La misma persona tiene horas en dos trabajos el mismo día. Abre una y corrígela o quítala."}</span></section>` : "";
     const body = v === "week" ? hrsWeek(en, cp) : v === "people" ? hrsPeople(en, cp, money) : v === "insights" ? hrsInsights(en, cp) : hrsDays(en, cp, money);
-    return top + strip + body;
+    return top + dupStrip + strip + body;
   }
   function hrsPhaseChips(cur, allLabel) {
     if (!hasPhases()) return "";
@@ -2552,7 +2593,7 @@
     const a = (S.D.activities || []).find((x) => x.id === l.activity_id), n = phaseOfDay(l.work_day), lock = phaseClosed(n) && !isOwner();
     const ents = logEntries(l).filter((e) => !who || personKey(e) === who).map((e) => `${crewNameOf(e)} ${hrsN(Number(e.hours))}${cp.ot && Number(e.hours) > 8 ? (en ? " (over 8 h)" : " (más de 8 h)") : ""}`).join(" · ");
     return `<div class="item" style="cursor:default"><div class="grow"><span class="ttl">${esc(sDay(l.work_day))} · ${esc(a ? actLabel(a) : (en ? "General" : "General"))}</span>
-      <span class="small">${esc(ents)} · <b>${hrsN(logHrs(l))} h</b>${money ? " · " + fM(l.cost_cents) : ""}</span>${changedAfterPay(l) ? `<span class="small" style="color:#8A5A00;font-weight:600">${en ? "Changed after payroll" : "Cambiado después de la nómina"}</span>` : ""}</div>
+      <span class="small">${esc(ents)} · <b>${hrsN(logHrs(l))} h</b>${money ? " · " + fM(l.cost_cents) : ""}</span>${changedAfterPay(l) ? `<span class="small" style="color:#8A5A00;font-weight:600">${en ? "Changed after payroll" : "Cambiado después de la nómina"}</span>` : ""}${(() => { const dn = dupNames(l); return dn.length ? `<span class="small" style="color:#8A5A00;font-weight:600">⚠ ${en ? "Possible duplicate" : "Posible duplicado"}: ${esc(dn.join(", "))} ${en ? "also logged on other work this day" : "también tiene horas en otro trabajo este día"}</span>` : ""; })()}</div>
       ${lock ? `<span class="small">${en ? "Closed" : "Cerrada"}</span>` : `<button class="btn small ghost" data-act="hrs-edit" data-id="${l.id}">${en ? "Edit" : "Editar"}</button>`}</div>`;
   }
   function hrsDays(en, cp, money) {
@@ -2640,9 +2681,10 @@
     const phRows = phaseNums().map((n) => { const lg = logs.filter((l) => phaseOfDay(l.work_day) === n), lab = lg.reduce((s2, l) => s2 + Number(l.cost_cents || 0), 0), pr = allLines.filter((l) => (Number(l.phase) || 1) === n).reduce((s2, l) => s2 + lineTotal(l), 0);
       return lg.length ? row(esc(phaseTtl(n)), `${hrsN(lg.reduce((s2, l) => s2 + logHrs(l), 0))} h · ${fM(lab)}${pr ? ` · ${Math.round((lab / pr) * 100)}% ${en ? "of price" : "del precio"}` : ""}`) : ""; }).join("");
     const job = `<section class="card" style="gap:6px"><h2>${en ? "This job" : "Esta obra"}</h2>${row(en ? "Cost per crew day" : "Costo por día del equipo", nDays ? fM(labor / nDays) : "—")}${row(en ? "Average crew" : "Equipo promedio", nDays ? `${hrsN(Math.round(avgCrew * 10) / 10)} ${en ? "people" : "personas"}` : "—")}${row(en ? "Labor, all phases" : "Mano de obra, todas las fases", fM(labor))}${phRows}</section>`;
-    const miss = hrsMissing(), chg = logs.filter(changedAfterPay), otDays = cp.ot ? inPh.reduce((s2, l) => s2 + logEntries(l).filter((e) => Number(e.hours) > 8).length, 0) : 0;
-    const look = (miss.length || chg.length || otDays) ? `<section class="card" style="gap:6px"><h2>${en ? "Needs a look" : "Para revisar"}</h2><div class="list">
+    const dups = dupLogs(), miss = hrsMissing(), chg = logs.filter(changedAfterPay), otDays = cp.ot ? inPh.reduce((s2, l) => s2 + logEntries(l).filter((e) => Number(e.hours) > 8).length, 0) : 0;
+    const look = (miss.length || chg.length || otDays || dups.length) ? `<section class="card" style="gap:6px"><h2>${en ? "Needs a look" : "Para revisar"}</h2><div class="list">
       ${miss.length ? `<div class="item" style="cursor:default"><div class="grow"><span class="ttl">${en ? nOf(miss.length, "work day missing hours", "work days missing hours") : nOf(miss.length, "día sin horas", "días sin horas")}</span><span class="small">${esc(sDay(miss[0].day))}</span></div><button class="btn small ghost" data-act="hrs-miss">${en ? "Add" : "Agregar"}</button></div>` : ""}
+      ${dups.map((l) => `<div class="item" style="cursor:default"><div class="grow"><span class="ttl">⚠ ${en ? "Possible duplicate" : "Posible duplicado"}: ${esc(dupNames(l).join(", "))}</span><span class="small">${esc(sDay(l.work_day))} · ${hrsN(logHrs(l))} h</span></div><button class="btn small ghost" data-act="hrs-edit" data-id="${l.id}">${en ? "See" : "Ver"}</button></div>`).join("")}
       ${chg.map((l) => `<div class="item" style="cursor:default"><div class="grow"><span class="ttl">${en ? "Changed after payroll" : "Cambiado después de la nómina"}</span><span class="small">${esc(sDay(l.work_day))} · ${hrsN(logHrs(l))} h</span></div><button class="btn small ghost" data-act="hrs-edit" data-id="${l.id}">${en ? "See" : "Ver"}</button></div>`).join("")}
       ${otDays ? `<div class="item" style="cursor:default"><div class="grow"><span class="ttl">${en ? nOf(otDays, "person-day over 8 h", "person-days over 8 h") : nOf(otDays, "día-persona con más de 8 h", "días-persona con más de 8 h")}</span><span class="small">${esc(phaseTtl(Number(ph)))}</span></div></div>` : ""}</div></section>` : "";
     const chips = hasPhases() ? `<section class="card" style="gap:8px"><div class="chips">${phaseNums().slice().reverse().map((n) => `<button type="button" class="pill" data-act="hrs-insphase" data-n="${n}" aria-pressed="${Number(ph) === n}">${en ? "Phase" : "Fase"} ${n}</button>`).join("")}</div></section>` : "";
@@ -2675,7 +2717,7 @@
       <div class="list" id="hL">${ppl.map(rowHtml).join("") || `<span class="muted">${en ? "Add your crew below once. Next time it's one tap." : "Agrega tu equipo abajo una vez."}</span>`}</div>
       <div class="grid2"><label class="f">${en ? "Someone else" : "Otra persona"}<input class="in" id="hN" placeholder="${en ? "Name" : "Nombre"}"></label><label class="f">${en ? "Hours" : "Horas"}<input class="in" id="hH" inputmode="decimal"></label></div>
       ${edit ? "" : `<div class="f" style="font-size:13px;font-weight:600">${en ? "Also these days (same hours)" : "También estos días (mismas horas)"}</div><div class="chips" id="hX"></div>`}
-      <div class="small" id="hWarn"></div><div class="card warnc" style="padding:10px 12px" id="hTot"></div>
+      <div class="small" id="hWarn"></div><div id="hDup"></div><div class="card warnc" style="padding:10px 12px" id="hTot"></div>
       <button class="btn primary" id="save">${t("save")}</button>
       ${edit ? `<button class="btn ghost" id="hOff" style="color:var(--err);border-color:var(--err)">${en ? "Take these hours off" : "Quitar estas horas"}</button><span class="small">${en ? "Saved as 0 hours. The history keeps what it was." : "Se guarda en 0 horas. El historial guarda lo anterior."}</span>` : ""}`, (m) => {
       const extraDays = new Set();
@@ -2683,7 +2725,9 @@
       const entries = () => [...m.querySelectorAll(".hr")].filter((el) => Number(el.value) > 0).map((el) => ({ crew_id: el.dataset.id || null, name: el.dataset.n, hours: Number(el.value) }))
         .concat(m.querySelector("#hN").value.trim() && Number(m.querySelector("#hH").value) > 0 ? [{ crew_id: null, name: m.querySelector("#hN").value.trim(), hours: Number(m.querySelector("#hH").value), isNew: true }] : []);
       const workId = () => m.querySelector("#hW").value;
-      const refresh = () => {
+      let refresh = () => {};
+      const guard = dupGuard(m, "#hDup", () => { const w = workId(); return { days: [curDay(), ...extraDays], aid: w.startsWith("line:") ? "new" : w || null, ents: entries(), exceptId: edit ? edit.id : null }; }, () => refresh());
+      refresh = () => {
         const d = curDay(), n = phaseOfDay(d), closed = phaseClosed(n), w = workId(), aid = w.startsWith("line:") ? null : w || null;
         m.querySelector("#hPh").innerHTML = `${en ? "Goes to" : "Va a"} <b>${esc(phaseTtl(n))}</b> ${en ? "(by date)" : "(por fecha)"}${closed ? `<br><b>${isOwner() ? (en ? "This phase is closed. Its saved report stays as it was; Job money updates." : "Esta fase está cerrada. Su reporte guardado no cambia; el dinero de la obra sí.") : (en ? "This phase is closed. Only an owner can change its hours." : "Esta fase está cerrada. Solo un dueño puede cambiar sus horas.")}</b>` : ""}`;
         m.querySelector("#save").disabled = closed && !isOwner();
@@ -2696,6 +2740,7 @@
         const es = entries(), h = es.reduce((s2, e) => s2 + e.hours, 0);
         m.querySelector("#hTot").innerHTML = es.length ? `<b>${ds.length > 1 ? (en ? `${ds.length} days · ` : `${ds.length} días · `) : ""}${hrsN(h * ds.length)} h</b>${money ? ` · ${en ? "labor" : "mano de obra"} ${fM(entriesCost(es) * ds.length)}${cp.day ? (en ? " (day rate)" : " (por día)") : ""}` : ""}` : `<span class="small">${en ? "Enter hours for at least one person." : "Escribe horas para al menos una persona."}</span>`;
         m.querySelector("#save").textContent = ds.length > 1 ? (en ? `Save ${ds.length} days` : `Guardar ${ds.length} días`) : t("save");
+        if (!guard.render()) m.querySelector("#save").disabled = true;
       };
       m.querySelector("#hD").onchange = refresh; m.querySelector("#hW").onchange = refresh;
       m.addEventListener("input", (e) => { if (e.target.matches(".hr,#hN,#hH")) refresh(); });
@@ -2726,7 +2771,9 @@
           const u = await sb.from("estimate_lines").update({ activity_id: a.data.id, updated_at: new Date().toISOString() }).eq("id", l.id); if (u.error) throw u.error;
           aid = a.data.id;
         }
+        if (!guard.render()) throw new Error(en ? "Pick what to do with the possible duplicate first." : "Primero escoge qué hacer con el posible duplicado.");
         for (const x of [d, ...extraDays]) await call(aid, x, es);
+        await guard.apply();
         // Moved to another day or work: the old one is set to 0 hours (kept in the history).
         if (edit && (edit.work_day !== d || (edit.activity_id || null) !== aid)) await call(edit.activity_id || null, edit.work_day, []);
       });
