@@ -189,6 +189,33 @@ with sync_playwright() as p:
     if len(logs(pg)) != 1: errors.append(f"split touched the other entry {logs(pg)}")
     ctx.close()
 
+    # ---------- Remove work made twice: Deck labor's hours move to Downstairs painting, then it's archived
+    ctx, pg = page_for("owner", "marc@masonpacificconstruction.com", "en", "window.__HRS_DUP=true;")
+    found = False
+    for h in ["#schedule", "timeline"]:
+        if h == "timeline": pg.click("main >> text=Timeline"); pg.wait_for_timeout(600)
+        else: pg.goto(f"http://127.0.0.1:{PORT}/{h}"); pg.wait_for_timeout(800)
+        el = pg.locator("[data-act=activity][data-id=act-deck]")
+        if el.count(): el.first.click(); found = True; break
+    if not found: errors.append("can't open Deck labor from the schedule: " + str(pg.evaluate("[...document.querySelectorAll('[data-act=activity]')].map(e=>e.dataset.id)")) + " " + pg.inner_text("main")[:300].replace("\n"," | "))
+    else:
+        pg.wait_for_timeout(400)
+        if pg.locator("#modal #aRm").count() != 1: errors.append("no Remove this work button")
+        else:
+            pg.click("#modal #aRm"); pg.wait_for_timeout(400)
+            mt = pg.inner_text("#modal")
+            if "Tied to this work" not in mt or "crew hours" not in mt: errors.append(f"remove sheet doesn't list ties: {mt[:200]}")
+            if pg.locator("#modal #wrTo").count() != 1: errors.append("no 'move its hours to' choice")
+            shot(pg, "12-remove-work")
+            pg.evaluate("window.__CALLS.length=0")
+            pg.click("#modal #wrY"); pg.wait_for_timeout(900)
+            C = pg.evaluate("window.__CALLS")
+            if not any(c[0] == "activities" and c[1] == "update" and c[2].get("archived_at") for c in C): errors.append("work not archived")
+            if any(c[1] == "delete" for c in C): errors.append("something was deleted")
+            L = [c[2] for c in C if c[1] == "log_crew_day"]
+            if not any(x["p_activity"] == "act-deck" and x["p_entries"] == [] for x in L): errors.append(f"removed work's hours not taken off {L}")
+    ctx.close()
+
     # ---------- Lead in Spanish: hours only, can't touch a closed phase
     ctx, pg = page_for("lead", "ramon@x.com", "es-MX-SON")
     pg.goto(f"http://127.0.0.1:{PORT}/#crewhours"); pg.wait_for_timeout(900)

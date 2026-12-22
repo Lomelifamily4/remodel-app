@@ -379,7 +379,8 @@
   /* ------------------------------------------------------------------ derived data */
   const curVersion = (v) => S.D.versions.find((x) => x.visit_id === v.id && x.version === v.current_version);
   function visitRows() {
-    return S.D.visits.map((v) => ({ v, cur: curVersion(v), act: S.D.activities.find((a) => a.id === v.activity_id) })).filter((r) => r.cur);
+    // Crew days of removed (archived) work aren't loaded with their work, so they drop off with it.
+    return S.D.visits.map((v) => ({ v, cur: curVersion(v), act: S.D.activities.find((a) => a.id === v.activity_id) })).filter((r) => r.cur && (r.act || !r.v.activity_id));
   }
   function accessState(row) {
     const resp = S.D.responses.filter((r) => r.version_id === row.cur.id);
@@ -2592,7 +2593,7 @@
   function hrsLogRow(l, en, cp, money, who) {
     const a = (S.D.activities || []).find((x) => x.id === l.activity_id), n = phaseOfDay(l.work_day), lock = phaseClosed(n) && !isOwner();
     const ents = logEntries(l).filter((e) => !who || personKey(e) === who).map((e) => `${crewNameOf(e)} ${hrsN(Number(e.hours))}${cp.ot && Number(e.hours) > 8 ? (en ? " (over 8 h)" : " (más de 8 h)") : ""}`).join(" · ");
-    return `<div class="item" style="cursor:default"><div class="grow"><span class="ttl">${esc(sDay(l.work_day))} · ${esc(a ? actLabel(a) : (en ? "General" : "General"))}</span>
+    return `<div class="item" style="cursor:default"><div class="grow"><span class="ttl">${esc(sDay(l.work_day))} · ${esc(a ? actLabel(a) : l.activity_id ? (en ? "Removed work" : "Trabajo quitado") : "General")}</span>
       <span class="small">${esc(ents)} · <b>${hrsN(logHrs(l))} h</b>${money ? " · " + fM(l.cost_cents) : ""}</span>${changedAfterPay(l) ? `<span class="small" style="color:#8A5A00;font-weight:600">${en ? "Changed after payroll" : "Cambiado después de la nómina"}</span>` : ""}${(() => { const dn = dupNames(l); return dn.length ? `<span class="small" style="color:#8A5A00;font-weight:600">⚠ ${en ? "Possible duplicate" : "Posible duplicado"}: ${esc(dn.join(", "))} ${en ? "also logged on other work this day" : "también tiene horas en otro trabajo este día"}</span>` : ""; })()}</div>
       ${lock ? `<span class="small">${en ? "Closed" : "Cerrada"}</span>` : `<button class="btn small ghost" data-act="hrs-edit" data-id="${l.id}">${en ? "Edit" : "Editar"}</button>`}</div>`;
   }
@@ -3690,9 +3691,10 @@
         <div class="grid2"><label class="f">${t("shutoff")}<select class="in" id="vShut"><option value="">${t("none")}</option><option value="water">${t("water")}</option><option value="power">${t("power")}</option></select></label>
         <label class="check" style="border:0">${t("needs_access")}<input type="checkbox" id="vAccess" checked></label></div>
         <label class="check" style="border:0">${L() === "en" ? "Repeat every day through the end date" : "Repetir cada día hasta la fecha final"}<input type="checkbox" id="vRepeat"></label></section>` : v ? `<button class="btn ghost" data-go-visit="${v.id}">${L() === "en" ? "Open crew visit" : "Abrir visita"}</button>` : ""}
-      <button class="btn primary" id="save">${t("save")}</button>${editing && isTeam() && moneyReady() ? `<button class="btn ghost" id="aMoney">🔒 ${L() === "en" ? "Money & materials for this work" : "Dinero y materiales de este trabajo"} · ${fMoney(workMoney(a).A)} / ${fMoney(workMoney(a).B)}</button>` : ""}`;
+      <button class="btn primary" id="save">${t("save")}</button>${editing && isTeam() ? `<button class="btn ghost" id="aRm">${L() === "en" ? "Remove this work" : "Quitar este trabajo"}</button><span class="small">${L() === "en" ? "Made it twice or by mistake? Removing takes it off the schedule. Nothing is deleted." : "¿Lo hiciste doble o por error? Quitarlo lo saca de la agenda. No se borra nada."}</span>` : ""}${editing && isTeam() && moneyReady() ? `<button class="btn ghost" id="aMoney">🔒 ${L() === "en" ? "Money & materials for this work" : "Dinero y materiales de este trabajo"} · ${fMoney(workMoney(a).A)} / ${fMoney(workMoney(a).B)}</button>` : ""}`;
     openModal(editing ? a.title : t("add_activity").replace("+ ", ""), html, (m) => {
       bindPills(m);
+      const arm = m.querySelector("#aRm"); if (arm) arm.onclick = () => modalWorkRemove(a);
       const am = m.querySelector("#aMoney"); if (am) am.onclick = () => { closeModal(true); modalWorkMoney(a); };
       const fit = () => { const tr = val(m, "aTrade");
         m.querySelectorAll("[data-imp]").forEach((el) => { el.style.display = IMPACT[el.dataset.imp].includes(tr) ? "" : "none"; });
@@ -3727,6 +3729,47 @@
           if (val(m, "vPrep")) await translateNow({ visit_id: vr.data.id, version: p.data });
         }
         notify("schedule_new", r.data.id);
+      });
+    });
+  }
+  // Remove scheduled work made twice or by mistake (2026-12-21, Marc): archives it (archived_at), never deletes.
+  // Its crew hours can move to the work you keep (days that work already has stay as they are); future crew days are canceled;
+  // estimate lines pointing at it are pointed at the kept work (or freed to be scheduled again). Receipts and materials keep their link.
+  function modalWorkRemove(a) {
+    const en = L() === "en", td = today();
+    const others = (S.D.activities || []).filter((x) => x.id !== a.id && !x.archived_at);
+    const logs = (MX().logs || []).filter((l) => l.activity_id === a.id && logHrs(l) > 0);
+    const visits = (S.D.visits || []).filter((v) => v.activity_id === a.id);
+    const future = visits.filter((v) => { const c = curVersion(v); return c && c.visit_date >= td && !["done", "canceled"].includes(v.crew_status); });
+    const lines = (S.D.estLines || S.D.estScope || []).filter((l) => l.activity_id === a.id && !l.archived_at);
+    const costs = (S.D.costs || []).filter((c) => c.activity_id === a.id && !c.archived_at), mats = (MX().mats || []).filter((x) => x.activity_id === a.id && !x.archived_at);
+    const same = others.find((x) => x.start_date <= a.end_date && x.end_date >= a.start_date) || others[0];
+    const tied = [logs.length ? (en ? nOf(logs.length, "day of crew hours", "days of crew hours") : nOf(logs.length, "día de horas", "días de horas")) : "",
+      future.length ? (en ? nOf(future.length, "crew day coming up", "crew days coming up") : nOf(future.length, "día de equipo próximo", "días de equipo próximos")) : "",
+      lines.length ? (en ? nOf(lines.length, "estimate line", "estimate lines") : nOf(lines.length, "línea del presupuesto", "líneas del presupuesto")) : "",
+      costs.length ? (en ? nOf(costs.length, "receipt", "receipts") : nOf(costs.length, "recibo", "recibos")) : "", mats.length ? (en ? nOf(mats.length, "material", "materials") : nOf(mats.length, "material", "materiales")) : ""].filter(Boolean);
+    const opts = others.map((x) => `<option value="${x.id}" ${same && x.id === same.id ? "selected" : ""}>${esc(actLabel(x))} · ${esc(fDate(x.start_date, { month: "short", day: "numeric" }))}</option>`).join("");
+    openModal(en ? `Remove "${actLabel(a)}"?` : `¿Quitar "${actLabel(a)}"?`, `<span class="small">${esc(fDate(a.start_date))} – ${esc(fDate(a.end_date))}${a.done_by && a.done_by !== "crew" ? " · " + esc(a.done_by) : ""}</span>
+      <span>${tied.length ? (en ? `Tied to this work: ${tied.join(", ")}.` : `Ligado a este trabajo: ${tied.join(", ")}.`) : (en ? "Nothing else is tied to this work." : "Nada más está ligado a este trabajo.")}</span>
+      ${(logs.length || lines.length) && others.length ? `<label class="f">${en ? "Move its hours and estimate lines to" : "Pasar sus horas y líneas del presupuesto a"}<select class="in" id="wrTo"><option value="">${en ? "Don't move them" : "No pasarlas"}</option>${opts}</select></label>
+        <span class="small">${en ? "If the work you keep already has hours on a day, that day keeps its own hours and these are taken off (kept in the history)." : "Si el trabajo que se queda ya tiene horas ese día, se quedan las suyas y éstas se quitan (quedan en el historial)."}</span>` : logs.length ? `<span class="small">${en ? "Its hours stay and show as \"Removed work\" in Crew hours." : "Sus horas se quedan como \"Trabajo quitado\"."}</span>` : ""}
+      ${future.length ? `<span class="small">${en ? "Its upcoming crew days are canceled." : "Sus próximos días de equipo se cancelan."}</span>` : ""}
+      <span class="small">${en ? "It comes off the schedule for everyone. Nothing is deleted; it stays in the history." : "Sale de la agenda para todos. No se borra nada."}</span>
+      <button class="btn primary" id="wrY">${en ? "Remove the work" : "Quitar el trabajo"}</button>`, (m) => {
+      m.querySelector("#wrY").onclick = (e) => saving(e.target, async () => {
+        const to = m.querySelector("#wrTo") ? m.querySelector("#wrTo").value : "";
+        if (to) {
+          for (const l of logs) {
+            if (MX().logs.some((g) => g.activity_id === to && g.work_day === l.work_day && logHrs(g) > 0)) continue; // the kept work's own day stays as it is
+            const r = await sb.rpc("log_crew_day", { p_project: S.project.id, p_activity: to, p_visit: null, p_day: l.work_day, p_entries: logEntries(l) });
+            if (r.error || !r.data || !r.data.ok) throw new Error(t("not_saved"));
+          }
+          // then take this work's hours off (0 hours, history kept)
+          for (const l of logs) { const r = await sb.rpc("log_crew_day", { p_project: S.project.id, p_activity: a.id, p_visit: null, p_day: l.work_day, p_entries: [] }); if (r.error || !r.data || !r.data.ok) throw new Error(t("not_saved")); }
+        }
+        for (const l of lines) await sb.from("estimate_lines").update({ activity_id: to || null, updated_at: new Date().toISOString() }).eq("id", l.id); // locked lines just keep their link
+        for (const v of future) { const r = await sb.from("visits").update({ crew_status: "canceled" }).eq("id", v.id); if (r.error) throw r.error; }
+        const res = await sb.from("activities").update({ archived_at: new Date().toISOString() }).eq("id", a.id); if (res.error) throw res.error;
       });
     });
   }
