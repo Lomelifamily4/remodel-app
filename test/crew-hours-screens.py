@@ -204,6 +204,7 @@ with sync_playwright() as p:
         else:
             pg.click("#modal #aRm"); pg.wait_for_timeout(400)
             mt = pg.inner_text("#modal")
+            if "1 receipt" not in mt or "never removed" not in mt: errors.append(f"remove sheet doesn't protect the receipt: {mt[:300]}")
             if "Tied to this work" not in mt or "crew hours" not in mt: errors.append(f"remove sheet doesn't list ties: {mt[:200]}")
             if pg.locator("#modal #wrTo").count() != 1: errors.append("no 'move its hours to' choice")
             shot(pg, "12-remove-work")
@@ -212,6 +213,8 @@ with sync_playwright() as p:
             C = pg.evaluate("window.__CALLS")
             if not any(c[0] == "activities" and c[1] == "update" and c[2].get("archived_at") for c in C): errors.append("work not archived")
             if any(c[1] == "delete" for c in C): errors.append("something was deleted")
+            tgt = pg.evaluate("document.querySelector('#modal #wrTo') ? document.querySelector('#modal #wrTo').value : ''")
+            if not any(c[0] == "costs" and c[1] == "update" and "activity_id" in c[2] and c[2]["activity_id"] for c in C): errors.append(f"receipt didn't move to the kept work {[c for c in C if c[0]=='costs']}")
             L = [c[2] for c in C if c[1] == "log_crew_day"]
             if not any(x["p_activity"] == "act-deck" and x["p_entries"] == [] for x in L): errors.append(f"removed work's hours not taken off {L}")
     ctx.close()

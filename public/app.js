@@ -1411,11 +1411,13 @@
   // A line with no trade or work of its own follows the receipt.
   function costParts() {
     const lines = S.D.costLines || []; const out = [];
+    // Receipts on work that was removed (archived, not loaded) count as "not linked to work" so they never drop out of the totals.
+    const live = new Set((S.D.activities || []).map((a) => a.id)), aid = (x) => (x && live.has(x) ? x : null);
     (S.D.costs || []).forEach((c) => {
       const ls = lines.filter((l) => l.cost_id === c.id); const sign = c.is_return ? -1 : 1;
       if (isExp(c)) out.push({ cost: c, activity_id: null, trade: c.trade || "other", category: "expenses", cents: jobAmt(c) });
-      else if (!ls.length) out.push({ cost: c, activity_id: c.activity_id, trade: c.trade || "other", category: c.category === "subs" ? "subs" : "materials", cents: costAmt(c) });
-      else ls.forEach((l) => out.push({ cost: c, line: l, activity_id: l.activity_id || c.activity_id, trade: l.trade || c.trade || "other", category: c.category === "subs" ? "subs" : "materials", cents: sign * Number(l.share_cents || 0) }));
+      else if (!ls.length) out.push({ cost: c, activity_id: aid(c.activity_id), trade: c.trade || "other", category: c.category === "subs" ? "subs" : "materials", cents: costAmt(c) });
+      else ls.forEach((l) => out.push({ cost: c, line: l, activity_id: aid(l.activity_id) || aid(c.activity_id), trade: l.trade || c.trade || "other", category: c.category === "subs" ? "subs" : "materials", cents: sign * Number(l.share_cents || 0) }));
     });
     return out;
   }
@@ -1457,7 +1459,9 @@
     const byTrade = {}; parts.forEach((p) => (byTrade[p.trade] = (byTrade[p.trade] || 0) + p.cents));
     const chg = rev.approved.reduce((s, c) => s + chgCostCents(changeCostOf(c)), 0);
     const opt = (S.D.selections || []).reduce((s, sel) => { const o = x.optCosts.find((r) => r.selection_id === sel.id && r.option_key === sel.chosen_option); return s + (o ? Number(o.cost_cents || 0) : 0); }, 0);
-    const projected = works.reduce((s, r) => s + r.w.projected, 0) + unlinkedCents + expCents + chg + opt;
+    // Crew hours not on a scheduled work item (General, or work that was removed) still count.
+    const liveIds = new Set(S.D.activities.map((a) => a.id)), looseLabor = x.logs.filter((l) => !l.activity_id || !liveIds.has(l.activity_id)).reduce((s, l) => s + Number(l.cost_cents || 0), 0);
+    const projected = works.reduce((s, r) => s + r.w.projected, 0) + unlinkedCents + looseLabor + expCents + chg + opt;
     const budget = works.reduce((s, r) => s + r.w.B, 0) + chg + opt;
     const spent = x.costs.reduce((s, c) => s + costAmt(c), 0) + x.logs.reduce((s, l) => s + Number(l.cost_cents || 0), 0);
     const byCat = { materials: 0, labor: 0, subs: 0, expenses: 0 };
@@ -3751,8 +3755,9 @@
     const opts = others.map((x) => `<option value="${x.id}" ${same && x.id === same.id ? "selected" : ""}>${esc(actLabel(x))} · ${esc(fDate(x.start_date, { month: "short", day: "numeric" }))}</option>`).join("");
     openModal(en ? `Remove "${actLabel(a)}"?` : `¿Quitar "${actLabel(a)}"?`, `<span class="small">${esc(fDate(a.start_date))} – ${esc(fDate(a.end_date))}${a.done_by && a.done_by !== "crew" ? " · " + esc(a.done_by) : ""}</span>
       <span>${tied.length ? (en ? `Tied to this work: ${tied.join(", ")}.` : `Ligado a este trabajo: ${tied.join(", ")}.`) : (en ? "Nothing else is tied to this work." : "Nada más está ligado a este trabajo.")}</span>
-      ${(logs.length || lines.length) && others.length ? `<label class="f">${en ? "Move its hours and estimate lines to" : "Pasar sus horas y líneas del presupuesto a"}<select class="in" id="wrTo"><option value="">${en ? "Don't move them" : "No pasarlas"}</option>${opts}</select></label>
+      ${(logs.length || lines.length || costs.length || mats.length) && others.length ? `<label class="f">${en ? "Move its hours, receipts and estimate lines to" : "Pasar sus horas, recibos y líneas del presupuesto a"}<select class="in" id="wrTo"><option value="">${en ? "Don't move them" : "No pasarlas"}</option>${opts}</select></label>
         <span class="small">${en ? "If the work you keep already has hours on a day, that day keeps its own hours and these are taken off (kept in the history)." : "Si el trabajo que se queda ya tiene horas ese día, se quedan las suyas y éstas se quitan (quedan en el historial)."}</span>` : logs.length ? `<span class="small">${en ? "Its hours stay and show as \"Removed work\" in Crew hours." : "Sus horas se quedan como \"Trabajo quitado\"."}</span>` : ""}
+      ${costs.length || mats.length ? `<span class="small">${en ? "Receipts and materials are never removed. If you don't move them, they show as \"not linked to work\" and still count in Job money." : "Los recibos y materiales nunca se quitan. Si no los pasas, quedan \"sin ligar a un trabajo\" y siguen contando."}</span>` : ""}
       ${future.length ? `<span class="small">${en ? "Its upcoming crew days are canceled." : "Sus próximos días de equipo se cancelan."}</span>` : ""}
       <span class="small">${en ? "It comes off the schedule for everyone. Nothing is deleted; it stays in the history." : "Sale de la agenda para todos. No se borra nada."}</span>
       <button class="btn primary" id="wrY">${en ? "Remove the work" : "Quitar el trabajo"}</button>`, (m) => {
@@ -3768,6 +3773,10 @@
           for (const l of logs) { const r = await sb.rpc("log_crew_day", { p_project: S.project.id, p_activity: a.id, p_visit: null, p_day: l.work_day, p_entries: [] }); if (r.error || !r.data || !r.data.ok) throw new Error(t("not_saved")); }
         }
         for (const l of lines) await sb.from("estimate_lines").update({ activity_id: to || null, updated_at: new Date().toISOString() }).eq("id", l.id); // locked lines just keep their link
+        // Receipts (and their split lines) and materials follow the work you keep, or become "not linked to work". Never deleted.
+        for (const c of costs) { const r = await sb.from("costs").update({ activity_id: to || null }).eq("id", c.id); if (r.error) throw r.error; }
+        for (const cl of (S.D.costLines || []).filter((x) => x.activity_id === a.id)) { const r = await sb.from("cost_lines").update({ activity_id: to || null }).eq("id", cl.id); if (r.error) throw r.error; }
+        for (const mt of mats) { const r = await sb.from("materials").update({ activity_id: to || null }).eq("id", mt.id); if (r.error) throw r.error; }
         for (const v of future) { const r = await sb.from("visits").update({ crew_status: "canceled" }).eq("id", v.id); if (r.error) throw r.error; }
         const res = await sb.from("activities").update({ archived_at: new Date().toISOString() }).eq("id", a.id); if (res.error) throw res.error;
       });
