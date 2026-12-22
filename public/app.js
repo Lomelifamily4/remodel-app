@@ -489,6 +489,7 @@
     else if (a === "estimate" && isTeam()) { S.tab = "files"; S.page = { type: "estimate" }; }
     else if (a === "scorecard" && isTeam()) { S.tab = "files"; S.page = { type: "scorecard", lead: b === "lead" }; }
     else if (a === "crewhours" && isTeam()) { S.tab = "files"; S.page = { type: "crewhours" }; }
+    else if (a === "receipts" && isTeam()) { S.tab = "files"; S.page = { type: "receipts" }; }
     else if (a === "closeout" && isTeam()) { S.tab = "files"; S.page = { type: "closeout" }; }
   }
   window.addEventListener("hashchange", () => {
@@ -524,6 +525,7 @@
       else if (S.page && S.page.type === "estimate") body = isTeam() ? pageEstimate() : "";
       else if (S.page && S.page.type === "scorecard") body = isTeam() ? pageScorecard(!!S.page.lead) : "";
       else if (S.page && S.page.type === "crewhours") body = isTeam() ? pageCrewHours() : "";
+      else if (S.page && S.page.type === "receipts") body = isTeam() ? pageReceipts() : "";
       else if (S.page && S.page.type === "closeout") body = isTeam() ? pageCloseout() : "";
       else body = ({ project: viewProject, schedule: viewSchedule, rooms: viewRooms, chat: viewChat, files: viewFiles }[S.tab] || viewProject)();
     } catch (e) { console.error(e); body = `<div class="card"><b>Something went wrong showing this screen.</b><span class="muted">${esc(e.message)}</span></div>`; }
@@ -582,6 +584,7 @@
     if (S.page.type === "scorecard") return S.page.lead || !(isOwner() && S.seesMoney) ? (L() === "en" ? "Job scorecard" : "Reporte de la obra") : (L() === "en" ? "Job scorecard + money" : "Reporte + dinero");
     if (S.page.type === "money") return L() === "en" ? "Job money" : "Dinero de la obra";
     if (S.page.type === "crewhours") return L() === "en" ? "Crew hours" : "Horas del equipo";
+    if (S.page.type === "receipts") return L() === "en" ? "Receipts" : "Recibos";
     if (S.page.type === "closeout") return L() === "en" ? "Phases and close-out" : "Fases y cierre";
     if (S.page.type === "compras") return L() === "en" ? "Shopping list" : "Lista de compras";
     if (S.page.type === "agreements") return L() === "en" ? "Agreements & payments" : "Acuerdos y pagos";
@@ -1510,7 +1513,7 @@
       ${noB.length ? `<div class="small" style="color:var(--warn);font-weight:600">! ${en ? `Profit is only as good as the budgets: ${noB.length} of ${J.works.filter((r) => r.a.status !== "complete").length} open pieces of work have no budget yet.` : `La ganancia depende de los presupuestos: faltan ${noB.length}.`}</div>` : ""}
       <div class="small">🔒 ${en ? "Team only. The family, designer and subcontractors never see this page." : "Solo el equipo. La familia, la diseñadora y los subcontratistas nunca ven esta página."}</div>
       ${att.length ? `<section class="card"><h2>${en ? "Needs attention" : "Pendientes"}</h2><div class="list">${att.join("")}</div></section>` : `<section class="card"><b>✓ ${en ? "Nothing needs attention." : "Todo en orden."}</b></section>`}
-      <div class="row" style="flex-wrap:wrap;gap:8px"><button class="btn ghost" data-go="compras">${en ? "Shopping list" : "Lista de compras"}</button><button class="btn ghost" data-act="add-cost">+ ${en ? "Receipt" : "Recibo"}</button>${canRates() ? `<button class="btn ghost" data-act="crew-rates">${en ? "Crew & rates" : "Equipo y tarifas"}</button>` : `<button class="btn ghost" data-act="crew-rates">${en ? "Crew" : "Equipo"}</button>`}</div>
+      <div class="row" style="flex-wrap:wrap;gap:8px"><button class="btn ghost" data-go="compras">${en ? "Shopping list" : "Lista de compras"}</button><button class="btn ghost" data-act="add-cost">+ ${en ? "Receipt" : "Recibo"}</button><button class="btn ghost" data-go="receipts">${en ? "All receipts" : "Todos los recibos"}</button>${canRates() ? `<button class="btn ghost" data-act="crew-rates">${en ? "Crew & rates" : "Equipo y tarifas"}</button>` : `<button class="btn ghost" data-act="crew-rates">${en ? "Crew" : "Equipo"}</button>`}</div>
       <section class="card"><h2>${en ? "By category" : "Por categoría"}</h2>${["materials", "labor", "subs", "expenses"].map((k) => `<div class="rowh"><span>${catName(k)}</span><b>${fM(J.byCat[k])}</b></div>`).join("")}
         <details><summary class="small">${en ? "By trade" : "Por oficio"}</summary>${Object.entries(J.byTrade).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<div class="rowh small"><span>${esc(workLabel(k))}</span><b>${fM(v)}</b></div>`).join("")}</details>
         <details><summary class="small">${en ? "Budget: original and with changes" : "Presupuesto: original y con cambios"}</summary><div class="rowh"><span>${en ? "Work budgets" : "Presupuestos de trabajo"}</span><b>${fM(J.budget - J.chg - J.opt)}</b></div><div class="rowh"><span>+ ${en ? "Change orders (your cost)" : "Cambios (tu costo)"}</span><b>${fM(J.chg)}</b></div><div class="rowh"><span>+ ${en ? "Finish upgrades (your cost)" : "Acabados extra (tu costo)"}</span><b>${fM(J.opt)}</b></div><div class="rowh"><span>${en ? "Revised budget" : "Presupuesto revisado"}</span><b>${fM(J.budget)}</b></div></details></section>
@@ -2861,11 +2864,200 @@
         payrollCsv(f, t2); closeModal(true); };
     });
   }
+  /* --------------------------- Receipts (2026-12-21, Marc): every receipt in one place, tagged to a phase and a budget.
+     List (photo, tags, filters, search, "Not sorted", duplicates, sort several at once) and Budgets (owners: each phase's estimate
+     lines, other work budgets, sub agreements, job expenses, not sorted). The receipt sheet shows the photo and the AI-read items and
+     lets you change where it counts. Phase = its estimate line's phase, else the phase set on it (costs.phase), else its date.
+     Billed receipts lock amount, line and phase. Removing a receipt archives it (archived_at), never deletes. Team only. */
+  const rcM = (c) => "$" + (Number(c || 0) / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const rcLine = (c) => c.estimate_line_id ? (S.D.estLines || S.D.estScope || []).find((l) => l.id === c.estimate_line_id) || null : null;
+  function phaseOfCost(c) { const l = rcLine(c); if (l) return Number(l.phase) || 1; if (c.phase) return Number(c.phase); return phaseOfDay(costDay(c) || today()); }
+  const phaseSrc = (c) => { const en = L() === "en"; return rcLine(c) ? (en ? "from its estimate line" : "por su línea del presupuesto") : c.phase ? (en ? "set by you" : "puesta a mano") : (en ? "by date" : "por fecha"); };
+  const rcLive = () => (S.D.costs || []).filter((c) => !c.archived_at);
+  const rcActOk = (id) => !!id && (S.D.activities || []).some((a) => a.id === id);
+  const rcUnsorted = (c) => !c.estimate_line_id && !rcActOk(c.activity_id) && !c.agreement_id && !isExp(c) && !(S.D.costLines || []).some((l) => l.cost_id === c.id && rcActOk(l.activity_id));
+  const rcBilled = (c) => !!c.billed_schedule_id;
+  const rcVend = (c) => String(c.vendor || "").trim().toLowerCase();
+  const rcDupOf = (c) => c.not_dup ? null : rcLive().find((o) => o.id !== c.id && !o.not_dup && rcVend(o) && rcVend(o) === rcVend(c) && Number(o.total_cents) === Number(c.total_cents) && Math.abs(parseD(costDay(o) || today()) - parseD(costDay(c) || today())) <= 2 * 86400000) || null;
+  const rcAtt = (c) => c.attachment_id ? (S.D.attachments || []).find((a) => a.id === c.attachment_id) || { id: c.attachment_id, mime: "" } : null;
+  const rcIsImg = (a) => a && (!a.mime || /^image\//.test(a.mime));
+  function rcTags(c) {
+    const en = L() === "en", out = [], l = rcLine(c), a = (S.D.activities || []).find((x) => x.id === c.activity_id);
+    out.push(phaseTtl(phaseOfCost(c)));
+    if (l) out.push(l.title); else if (a) out.push(actLabel(a));
+    out.push(isExp(c) ? (en ? "Job expense: " : "Gasto: ") + catName(c.category).toLowerCase() : l && l.unit === "at_cost" ? (en ? "Materials (at cost)" : "Materiales (al costo)") : catName(c.category || "materials"));
+    return out.join(" · ");
+  }
+  function rcStatus(c) {
+    const en = L() === "en", out = [];
+    if (rcDupOf(c)) out.push(`<span class="small" style="color:#8A5A00;font-weight:600">⚠ ${en ? "Possible duplicate" : "Posible duplicado"}</span>`);
+    if (rcUnsorted(c)) out.push(`<span class="small" style="color:#8A5A00;font-weight:600">${en ? "Not sorted" : "Sin ordenar"}</span>`);
+    const l = rcLine(c);
+    if (rcBilled(c)) { const p = (S.D.schedule || []).find((r) => r.id === c.billed_schedule_id); out.push(`<span class="small">✓ ${en ? "Billed" : "Cobrado"}${p && p.created_at ? " " + esc(fDate(p.created_at.slice(0, 10), { month: "short", day: "numeric" })) : ""}</span>`); }
+    else if (l && l.unit === "at_cost") out.push(`<span class="small" style="color:#8A5A00;font-weight:600">${en ? "Not billed yet" : "Sin cobrar"}</span>`);
+    if (c.is_return) out.push(`<span class="small">${en ? "Return" : "Devolución"}</span>`);
+    if (c.exported_at) out.push(`<span class="small">${en ? "Sent to bookkeeper" : "Enviado a contabilidad"}</span>`);
+    return out.join("");
+  }
+  const rcThumb = (c, big) => { const a = rcAtt(c), st = big ? "width:100%;max-height:320px;object-fit:contain;border-radius:10px;background:var(--line2)" : "width:44px;height:54px;object-fit:cover;border-radius:6px;flex:none;background:var(--line2)";
+    if (a && rcIsImg(a)) return `<img class="rcimg" src="${fileUrl(a.id)}" alt="${L() === "en" ? "Receipt photo" : "Foto del recibo"}" loading="lazy" style="${st}">`;
+    if (a) return big ? `<a class="btn ghost" href="${fileUrl(a.id)}" target="_blank" rel="noopener">${ic("file", 20)} ${L() === "en" ? "Open the receipt (PDF)" : "Abrir el recibo (PDF)"}</a>` : `<span style="${st};display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;color:#46586B">PDF</span>`;
+    return big ? `<span class="small">${L() === "en" ? "No photo on this receipt." : "Este recibo no tiene foto."}</span>` : `<span style="${st};display:flex;align-items:center;justify-content:center;font-size:10px;color:#46586B">${L() === "en" ? "No photo" : "Sin foto"}</span>`; };
+  function rcFiltered() {
+    const ph = S.rcPhase == null ? "all" : S.rcPhase, f = S.rcF || "";
+    return rcLive().filter((c) => (ph === "all" || phaseOfCost(c) === Number(ph))
+      && (!f || (f === "unsorted" && rcUnsorted(c)) || (f === "materials" && !isExp(c) && c.category !== "subs") || (f === "exp" && isExp(c)) || (f === "subs" && (c.category === "subs" || c.agreement_id))
+        || (f === "returns" && c.is_return) || (f === "billed" && rcBilled(c)) || (f === "dup" && rcDupOf(c)) || (f === "line" && c.estimate_line_id === S.rcKey) || (f === "work" && c.activity_id === S.rcKey && !c.estimate_line_id)))
+      .sort((x, y) => String(costDay(y) || "").localeCompare(String(costDay(x) || "")));
+  }
+  function pageReceipts() {
+    const en = L() === "en";
+    if (!Array.isArray(S.D.costs)) return `<section class="card"><b>${en ? "Receipts are for the team." : "Los recibos son para el equipo."}</b></section>`;
+    const money = seesProfit() && estSeesPrices();
+    let v = S.rcView || "list"; if (v === "budgets" && !money) v = "list";
+    const seg = `<div class="seg" role="group" aria-label="${en ? "View" : "Vista"}"><button data-act="rc-view" data-v="list" aria-pressed="${v === "list"}" style="flex:1">${en ? "List" : "Lista"}</button>${money ? `<button data-act="rc-view" data-v="budgets" aria-pressed="${v === "budgets"}" style="flex:1">${en ? "Budgets" : "Presupuestos"}</button>` : ""}</div>`;
+    const ph = S.rcPhase == null ? "all" : S.rcPhase;
+    const chips = `<div class="chips">${v === "list" ? `<button type="button" class="pill" data-act="rc-phase" data-n="all" aria-pressed="${ph === "all"}">${en ? "All" : "Todas"}</button>` : ""}${phaseNums().slice().reverse().map((n) => `<button type="button" class="pill" data-act="rc-phase" data-n="${n}" aria-pressed="${String(ph) === String(n) || (v === "budgets" && ph === "all" && n === curPhaseN())}">${hasPhases() ? (en ? "Phase " : "Fase ") + n : (en ? "This job" : "Esta obra")}</button>`).join("")}</div>`;
+    const top = `<section class="card" style="gap:10px">${seg}${hasPhases() ? chips : ""}<div class="row" style="gap:8px"><button class="btn primary" data-act="add-cost" style="flex:1">+ ${en ? "Receipt or cost" : "Recibo o gasto"}</button><button class="btn ghost" data-act="export-csv" style="flex:1">${en ? "Spreadsheet" : "Hoja (CSV)"}</button></div></section>`;
+    return top + (v === "budgets" ? rcBudgets(en) : rcList(en, money));
+  }
+  function rcList(en, money) {
+    const f = S.rcF || "", all = rcFiltered(), base = rcLive().filter((c) => (S.rcPhase == null || S.rcPhase === "all") || phaseOfCost(c) === Number(S.rcPhase));
+    const nUns = base.filter(rcUnsorted).length, nDup = base.filter(rcDupOf).length;
+    const fchip = (k, lb, n) => `<button type="button" class="pill" data-act="rc-f" data-f="${k}" aria-pressed="${f === k}">${lb}${n != null ? " · " + n : ""}</button>`;
+    const filters = `<div class="chips">${fchip("", en ? "Everything" : "Todo")}${fchip("unsorted", en ? "Not sorted" : "Sin ordenar", nUns)}${nDup ? fchip("dup", en ? "Possible duplicates" : "Posibles duplicados", nDup) : ""}${fchip("materials", en ? "Materials" : "Materiales")}${fchip("exp", en ? "Job expenses" : "Gastos")}${fchip("subs", en ? "Subs" : "Subcontratos")}${fchip("returns", en ? "Returns" : "Devoluciones")}${fchip("billed", en ? "Billed" : "Cobrados")}</div>
+      ${["line", "work"].includes(f) ? `<button class="btn small ghost" data-act="rc-f" data-f="" style="align-self:flex-start">✕ ${en ? "Showing one budget · show all" : "Un presupuesto · ver todo"}</button>` : ""}
+      <input class="in" id="rcQ" type="search" placeholder="${en ? "Search store, item or amount" : "Buscar tienda, artículo o monto"}" value="${esc(S.rcQ || "")}" aria-label="${en ? "Search receipts" : "Buscar recibos"}">`;
+    const tot = (xs) => xs.reduce((s2, c) => s2 + jobAmt(c), 0);
+    const mat = base.filter((c) => !isExp(c) && c.category !== "subs" && !c.agreement_id), exp = base.filter(isExp), subs = base.filter((c) => c.category === "subs" || c.agreement_id);
+    const atc = base.filter((c) => { const l = rcLine(c); return l && l.unit === "at_cost"; });
+    const sum = `<section class="card gold" style="gap:4px"><div class="rowh"><h2>${S.rcPhase == null || S.rcPhase === "all" ? (en ? "All receipts" : "Todos los recibos") : esc(phaseTtl(Number(S.rcPhase))) + (en ? " receipts" : "")}</h2><b class="tnum">${fM(tot(base))}</b></div>
+      <span class="small">${en ? "Materials" : "Materiales"} ${fM(tot(mat))} · ${en ? "Job expenses" : "Gastos"} ${fM(tot(exp))} · ${en ? "Subs" : "Subcontratos"} ${fM(tot(subs))}</span>
+      ${atc.length ? `<span class="small">${en ? "At cost" : "Al costo"}: ${fM(tot(atc.filter(rcBilled)))} ${en ? "billed" : "cobrado"} · <b>${fM(tot(atc.filter((c) => !rcBilled(c))))} ${en ? "not billed yet" : "sin cobrar"}</b></span>` : ""}
+      ${nUns ? `<span class="small" style="color:#8A5A00;font-weight:600">${en ? nOf(nUns, "receipt isn't sorted", "receipts aren't sorted") : nOf(nUns, "recibo sin ordenar", "recibos sin ordenar")}</span>` : ""}</section>`;
+    const sel = S.rcSel || new Set(), selOn = !!S.rcSelOn;
+    const row = (c) => { const txt = [c.vendor, c.note, ...(S.D.costLines || []).filter((l) => l.cost_id === c.id).map((l) => l.name), (Number(c.total_cents) / 100).toFixed(2)].join(" ").toLowerCase();
+      return `<div class="item rcrow" data-text="${esc(txt)}" style="cursor:pointer;align-items:flex-start">${selOn ? `<button type="button" class="rcck" data-act="rc-sel" data-id="${c.id}" aria-pressed="${sel.has(c.id)}" aria-label="${en ? "Select" : "Seleccionar"}">${sel.has(c.id) ? "✓" : ""}</button>` : ""}
+        <button type="button" data-act="rc-open" data-id="${c.id}" style="all:unset;display:flex;gap:10px;flex:1;min-width:0;cursor:pointer">${rcThumb(c)}<div class="grow" style="min-width:0"><span class="ttl">${esc(c.vendor || (en ? "No store" : "Sin tienda"))} <span class="small" style="font-weight:400">· ${esc(costDay(c) ? fDate(costDay(c), { month: "short", day: "numeric" }) : "—")}</span></span>
+        <span class="small">${esc(rcTags(c))}</span>${rcStatus(c)}</div><b class="tnum">${c.is_return ? "−" : ""}${rcM(c.total_cents)}</b></button></div>`; };
+    const list = `<section class="card" style="gap:6px"><div class="list" id="rcList">${all.map(row).join("") || `<div class="empty">${f === "unsorted" ? (en ? "✓ Everything is sorted." : "✓ Todo está ordenado.") : (en ? "No receipts here." : "Sin recibos aquí.")}</div>`}</div>
+      ${all.length ? `<button class="btn ghost" data-act="rc-selon">${selOn ? (en ? "Done selecting" : "Listo") : (en ? "Select several" : "Seleccionar varios")}</button>` : ""}</section>`;
+    const bar = selOn && sel.size ? rcBulkBar(en, sel) : "";
+    return `<section class="card" style="gap:8px">${filters}</section>` + sum + bar + list;
+  }
+  function rcLineOpts(sel, any) { const en = L() === "en", lines = (S.D.estLines || S.D.estScope || []).filter((l) => !l.archived_at && l.status !== "declined").slice().sort((a, b) => (Number(b.phase) || 1) - (Number(a.phase) || 1) || a.n - b.n);
+    return `<option value="">${any ? (en ? "Keep as is" : "Dejar igual") : (en ? "Not on the estimate" : "No está en el presupuesto")}</option>${any ? `<option value="__none">${en ? "Not on the estimate" : "No está en el presupuesto"}</option>` : ""}${lines.map((l) => `<option value="${l.id}" ${l.id === sel ? "selected" : ""}>${hasPhases() ? `P${Number(l.phase) || 1} · ` : ""}${esc(l.title)}${l.unit === "at_cost" ? (en ? " (at cost)" : " (al costo)") : ""}</option>`).join("")}`; }
+  function rcBulkBar(en, sel) {
+    const ids = [...sel], cs = rcLive().filter((c) => sel.has(c.id)), total = cs.reduce((s2, c) => s2 + jobAmt(c), 0);
+    return `<section class="card gold" style="gap:8px" id="rcBulk"><b>${en ? `${ids.length} selected` : `${ids.length} seleccionados`} · ${fM(total)}</b>
+      ${hasPhases() ? `<label class="f">${en ? "Phase" : "Fase"}<select class="in" id="rbP"><option value="">${en ? "Keep as is" : "Dejar igual"}</option>${phaseNums().slice().reverse().map((n) => `<option value="${n}">${esc(phaseTtl(n))}</option>`).join("")}</select></label>` : ""}
+      ${estReady() ? `<label class="f">${en ? "Estimate line" : "Línea del presupuesto"}<select class="in" id="rbL">${rcLineOpts("", true)}</select></label>` : ""}
+      <label class="f">${en ? "Work" : "Trabajo"}<select class="in" id="rbW"><option value="">${en ? "Keep as is" : "Dejar igual"}</option>${(S.D.activities || []).map((a) => `<option value="${a.id}">${esc(actLabel(a))}</option>`).join("")}</select></label>
+      ${cs.some(rcBilled) ? `<span class="small">${en ? "Billed receipts keep their phase and estimate line." : "Los cobrados mantienen su fase y línea."}</span>` : ""}
+      <button class="btn primary" data-act="rc-bulk">${en ? `Sort ${ids.length} receipts` : `Ordenar ${ids.length} recibos`}</button></section>`;
+  }
+  async function rcSave(id, row) { // the phase / not_dup columns come with the 2026-12-21 receipts SQL; without it, save the rest
+    let r = await sb.from("costs").update(row).eq("id", id);
+    if (r.error && /phase|not_dup/.test(r.error.message || "") && ("phase" in row || "not_dup" in row)) { const x = Object.assign({}, row); delete x.phase; delete x.not_dup; r = await sb.from("costs").update(x).eq("id", id); if (!r.error) toast(L() === "en" ? "Saved. Setting a phase needs the receipts database update (2026-12-21)." : "Guardado. La fase necesita la actualización de la base de datos."); }
+    if (r.error) throw r.error;
+  }
+  async function rcBulk() {
+    const en = L() === "en", box = document.getElementById("rcBulk"); if (!box) return;
+    const P = box.querySelector("#rbP") ? box.querySelector("#rbP").value : "", Ln = box.querySelector("#rbL") ? box.querySelector("#rbL").value : "", W = box.querySelector("#rbW").value;
+    if (!P && !Ln && !W) { toast(en ? "Pick a phase, line or work first." : "Escoge fase, línea o trabajo."); return; }
+    const btn = box.querySelector("[data-act=rc-bulk]"); btn.disabled = true;
+    try {
+      for (const c of rcLive().filter((x) => (S.rcSel || new Set()).has(x.id))) {
+        const row = {}; if (W) row.activity_id = W;
+        if (!rcBilled(c)) { if (P) row.phase = Number(P); if (Ln) row.estimate_line_id = Ln === "__none" ? null : Ln; if (Ln && Ln !== "__none" && isExp(c)) row.category = "materials"; }
+        if (Object.keys(row).length) await rcSave(c.id, row);
+      }
+      S.rcSel = new Set(); S.rcSelOn = false; toast("✓ " + (en ? "Sorted" : "Ordenados")); await loadAll();
+    } catch (e) { console.warn(e); btn.disabled = false; toast(t("not_saved")); }
+  }
+  function modalReceipt(id) {
+    const en = L() === "en", c = rcLive().find((x) => x.id === id); if (!c) { toast(t("not_saved")); return; }
+    const billed = rcBilled(c), lines = (S.D.costLines || []).filter((l) => l.cost_id === c.id).sort((a, b) => (a.n || 0) - (b.n || 0)), dup = rcDupOf(c);
+    const lock = (on) => (on ? "disabled" : "");
+    const kindOpts = `<option value="materials" ${!isExp(c) && c.category !== "subs" && c.category !== "other" ? "selected" : ""}>${catName("materials")}</option><option value="other" ${c.category === "other" ? "selected" : ""}>${catName("other")}</option>${c.category === "subs" ? `<option value="subs" selected>${catName("subs")}</option>` : ""}<optgroup label="${en ? "Job expense (never billed)" : "Gasto de la obra (no se cobra)"}">${expOptions(c.category)}</optgroup>`;
+    openModal(`${c.vendor || (en ? "Receipt" : "Recibo")} · ${rcM(c.total_cents)}`, `${rcThumb(c, true)}
+      ${dup ? `<section class="card warnc" style="gap:6px;padding:10px 12px"><b>⚠ ${en ? "Possible duplicate" : "Posible duplicado"}</b><span class="small" style="color:var(--ink)">${esc(dup.vendor || "")} · ${fMoney(Number(dup.total_cents))} · ${esc(fDate(costDay(dup) || today()))}</span><div class="chips"><button type="button" class="pill" id="rNd">${en ? "Not a duplicate" : "No es duplicado"}</button><button type="button" class="pill" id="rOd">${en ? "Open the other one" : "Abrir el otro"}</button></div></section>` : ""}
+      ${billed ? `<section class="card" style="padding:10px 12px;gap:4px"><b>✓ ${en ? "Billed to the family" : "Cobrado a la familia"}</b><span class="small">${en ? "Amount, estimate line and phase are locked. To fix a billed amount, add a credit or a return." : "Monto, línea y fase bloqueados. Para corregir, agrega un crédito o devolución."}</span></section>` : ""}
+      <div class="grid2"><label class="f">${en ? "Store" : "Tienda"}<input class="in" id="rV" value="${esc(c.vendor || "")}"></label><label class="f">${en ? "Total ($)" : "Total ($)"}<input class="in" id="rT" inputmode="decimal" value="${(Number(c.total_cents || 0) / 100).toFixed(2)}" ${lock(billed)}></label></div>
+      <div class="grid2"><label class="f">${t("date")}<input class="in" type="date" id="rD" value="${esc(c.spent_on || "")}"></label><label class="f">${en ? "Kind" : "Tipo"}<select class="in" id="rK" ${lock(billed)}>${kindOpts}</select></label></div>
+      <label class="check" style="border:0;padding:0">${en ? "This is a return (money back)" : "Es devolución (reembolso)"}<input type="checkbox" id="rRet" ${c.is_return ? "checked" : ""} ${lock(billed)}></label>
+      <div class="f" style="font-size:13px;font-weight:600">${en ? "Where it counts" : "Dónde cuenta"}</div>
+      ${hasPhases() ? `<label class="f">${en ? "Phase" : "Fase"}<select class="in" id="rP" ${lock(billed || !!c.estimate_line_id)}><option value="">${en ? "By date" : "Por fecha"} (${esc(phaseTtl(phaseOfDay(costDay(c) || today())))})</option>${phaseNums().slice().reverse().map((n) => `<option value="${n}" ${Number(c.phase) === n ? "selected" : ""}>${esc(phaseTtl(n))}</option>`).join("")}</select></label>
+        <span class="small" id="rPs">${esc(phaseTtl(phaseOfCost(c)))} · ${esc(phaseSrc(c))}</span>` : ""}
+      ${estReady() ? `<label class="f">${en ? "Estimate line" : "Línea del presupuesto"}<select class="in" id="rL" ${lock(billed)}>${rcLineOpts(c.estimate_line_id || "")}</select></label>` : ""}
+      <label class="f">${en ? "Work" : "Trabajo"}<select class="in" id="rW">${workOptions(rcActOk(c.activity_id) ? c.activity_id : "")}</select></label>
+      <label class="f" id="rPctW" ${c.category === "exp_tools" ? "" : "hidden"}>${en ? "Share of this tool that counts against this job (%)" : "Parte de esta herramienta para esta obra (%)"}<input class="in" id="rPct" inputmode="numeric" value="${jobPct(c)}"></label>
+      ${lines.length ? `<div class="f" style="font-size:13px;font-weight:600">${en ? "Read from the receipt" : "Leído del recibo"}</div><div class="list">${lines.map((l) => `<div class="item" style="cursor:default;flex-wrap:wrap;gap:6px"><div class="grow"><span class="ttl">${esc(l.name)}</span><span class="small">${esc(workLabel(l.trade || c.trade || "other"))}${l.is_rest ? (en ? " · couldn't read this part" : " · no se leyó") : ""}</span></div><b class="tnum">${rcM(l.share_cents || l.amount_cents)}</b>
+        <select class="in rLw" data-id="${l.id}" style="flex-basis:100%"><option value="">${en ? "Same work as the receipt" : "Mismo trabajo que el recibo"}</option>${(S.D.activities || []).map((a) => `<option value="${a.id}" ${a.id === l.activity_id ? "selected" : ""}>${esc(actLabel(a))}</option>`).join("")}</select></div>`).join("")}</div>` : `<span class="small">${en ? "No items were read off this receipt." : "No se leyeron artículos de este recibo."}</span>`}
+      <label class="f">${en ? "Note" : "Nota"}<textarea class="in grow" id="rN" rows="2">${esc(c.note || "")}</textarea></label>
+      <button class="btn primary" id="save">${t("save")}</button>
+      ${billed ? "" : `<button class="btn ghost" id="rRm" style="color:var(--err);border-color:var(--err)">${en ? "Remove this receipt" : "Quitar este recibo"}</button><span class="small">${en ? "It comes off the job's costs. Nothing is deleted; it stays in the history." : "Sale de los gastos. No se borra nada."}</span>`}`, (m) => {
+      const k = m.querySelector("#rK"); if (k) k.onchange = () => { m.querySelector("#rPctW").hidden = k.value !== "exp_tools"; if (EXP[k.value] && m.querySelector("#rL")) m.querySelector("#rL").value = ""; };
+      const rl = m.querySelector("#rL"), rp = m.querySelector("#rP");
+      if (rl && rp && !billed) rl.onchange = () => { rp.disabled = !!rl.value; const l = (S.D.estLines || S.D.estScope || []).find((x) => x.id === rl.value); const ps = m.querySelector("#rPs"); if (ps) ps.textContent = l ? `${phaseTtl(Number(l.phase) || 1)} · ${en ? "from its estimate line" : "por su línea"}` : ""; };
+      const nd = m.querySelector("#rNd"); if (nd) nd.onclick = (e) => saving(e.target, () => rcSave(c.id, { not_dup: true }));
+      const od = m.querySelector("#rOd"); if (od) od.onclick = () => modalReceipt(dup.id);
+      const rm = m.querySelector("#rRm");
+      if (rm) rm.onclick = () => openModal(en ? "Remove this receipt?" : "¿Quitar este recibo?", `<span>${esc(c.vendor || "")} · ${fMoney(Number(c.total_cents || 0))} · ${esc(fDate(costDay(c) || today()))}</span>
+        <label class="f">${en ? "Why? (optional)" : "¿Por qué? (opcional)"}<textarea class="in grow oneline" id="rmWhy" rows="1" placeholder="${en ? "Entered twice" : "Se capturó dos veces"}"></textarea></label>
+        <span class="small">${en ? "It comes off the job's costs and Job money. Nothing is deleted; it stays in the history." : "Sale de los gastos. No se borra nada."}</span><button class="btn primary" id="rmY">${en ? "Remove the receipt" : "Quitar el recibo"}</button>`, (m2) => {
+        m2.querySelector("#rmY").onclick = (e) => saving(e.target, () => rcSave(c.id, { archived_at: new Date().toISOString(), note: [c.note, val(m2, "rmWhy") ? (en ? "Removed: " : "Quitado: ") + val(m2, "rmWhy") : ""].filter(Boolean).join("\n") || null }));
+      });
+      m.querySelector("#save").onclick = (e) => saving(e.target, async () => {
+        const row = { vendor: val(m, "rV") || null, spent_on: val(m, "rD") || null, activity_id: m.querySelector("#rW").value || null, note: val(m, "rN") || null };
+        if (!billed) {
+          const tc = toCents(val(m, "rT")); if (!(tc > 0)) throw new Error(en ? "Enter the total." : "Escribe el total.");
+          Object.assign(row, { total_cents: tc, category: m.querySelector("#rK").value, is_return: m.querySelector("#rRet").checked });
+          if (rl) row.estimate_line_id = rl.value || null;
+          if (row.estimate_line_id && EXP[row.category]) row.category = "materials";
+          if (rp) row.phase = row.estimate_line_id ? null : (rp.value ? Number(rp.value) : null);
+          if (row.category === "exp_tools") row.job_pct = Math.max(0, Math.min(100, Number(val(m, "rPct")) || 100));
+        }
+        await rcSave(c.id, row);
+        for (const el of m.querySelectorAll(".rLw")) { const l = lines.find((x) => x.id === el.dataset.id); if (l && (l.activity_id || "") !== el.value) { const r = await sb.from("cost_lines").update({ activity_id: el.value || null }).eq("id", l.id); if (r.error) throw r.error; } }
+      });
+    });
+  }
+  function rcBudgets(en) {
+    const n = S.rcPhase == null || S.rcPhase === "all" ? curPhaseN() : Number(S.rcPhase), cs = rcLive().filter((c) => phaseOfCost(c) === n), logs = liveLogs();
+    const tot = (xs) => xs.reduce((s2, c) => s2 + jobAmt(c), 0), row = (k, v2, st) => `<div class="rowh"><span${st ? ` style="${st}"` : ""}>${k}</span><b class="tnum">${v2}</b></div>`;
+    const open = (f, key) => `data-act="rc-open-f" data-f="${f}" data-k="${key}"`;
+    const lines = (S.D.estLines || []).filter((l) => !l.archived_at && l.section === "base" && l.status !== "declined" && (Number(l.phase) || 1) === n);
+    lines.sort((x, y) => (y.unit === "at_cost") - (x.unit === "at_cost"));
+    const cards = lines.map((l) => {
+      const rec = cs.filter((c) => c.estimate_line_id === l.id), r$ = tot(rec);
+      if (l.unit === "at_cost") { const b = tot(rec.filter(rcBilled));
+        return `<button class="card" ${open("line", l.id)} style="gap:4px;text-align:left"><h2>${esc(l.title)}</h2>${row(en ? "Spent" : "Gastado", fM(r$))}${row(en ? "Billed to the family" : "Cobrado a la familia", fM(b))}${r$ - b ? row(en ? "Not billed yet" : "Sin cobrar", fM(r$ - b), "color:#8A5A00;font-weight:600") : ""}<span class="small">${en ? nOf(rec.length, "receipt", "receipts") : nOf(rec.length, "recibo", "recibos")}</span></button>`; }
+      const crew = l.activity_id ? logs.filter((g) => g.activity_id === l.activity_id && phaseOfDay(g.work_day) === n).reduce((s2, g) => s2 + Number(g.cost_cents || 0), 0) : 0;
+      const price = lineTotal(l) || lineEarned(l), cost = r$ + crew, mg = price && cost ? Math.round(((price - cost) / price) * 100) : null;
+      if (!cost && !price) return "";
+      return `<button class="card${n === curPhaseN() && l.unit === "lump" ? " gold" : ""}" ${open("line", l.id)} style="gap:4px;text-align:left"><h2>${esc(l.title)}</h2><span class="small">${esc(priceTxt(l))}</span>
+        ${row(en ? "Receipts" : "Recibos", fM(r$))}${crew ? row(en ? "Crew" : "Equipo", fM(crew)) : ""}${price && cost ? `<div style="height:8px;border-radius:4px;background:var(--line2);margin-top:4px"><i style="display:block;height:8px;border-radius:4px;background:var(--primary);width:${Math.min(100, Math.round((cost / price) * 100))}%"></i></div>` : ""}
+        <span class="small">${mg != null ? `${mg}% ${en ? "margin so far" : "margen hasta hoy"} · ` : ""}${en ? nOf(rec.length, "receipt", "receipts") : nOf(rec.length, "recibo", "recibos")}${!cost ? (en ? " · nothing spent yet" : " · nada gastado aún") : ""}</span></button>`;
+    }).join("");
+    const wb = (S.D.workBudgets || []), byWork = {};
+    cs.filter((c) => !c.estimate_line_id && rcActOk(c.activity_id) && !isExp(c)).forEach((c) => (byWork[c.activity_id] = (byWork[c.activity_id] || []).concat(c)));
+    const other = Object.entries(byWork).map(([aid, xs]) => { const a = S.D.activities.find((x) => x.id === aid), b = wb.find((x) => x.activity_id === aid), bud = b ? Number(b.materials_cents || 0) : 0, sp = tot(xs);
+      return `<button class="item" ${open("work", aid)}><div class="grow"><span class="ttl">${esc(actLabel(a))}</span><span class="small">${bud ? `${fM(sp)} ${en ? "of" : "de"} ${fM(bud)} ${en ? "materials budget" : "presupuesto de materiales"}${sp > bud ? (en ? " · over" : " · pasado") : ""}` : `${fM(sp)} · ${en ? "no budget set" : "sin presupuesto"}`}</span></div>${ic("chev", 18)}</button>`; }).join("");
+    const exp = cs.filter(isExp), expBy = {}; exp.forEach((c) => (expBy[c.category] = (expBy[c.category] || 0) + jobAmt(c)));
+    const subs = cs.filter((c) => c.agreement_id || c.category === "subs"), uns = cs.filter(rcUnsorted);
+    return (cards || `<section class="card"><div class="empty">${en ? "No estimate lines in this phase yet." : "Aún no hay líneas en esta fase."}</div></section>`)
+      + (other ? `<section class="card" style="gap:6px"><h2>${en ? "Other budgets (work items)" : "Otros presupuestos (trabajos)"}</h2><div class="list">${other}</div></section>` : "")
+      + (subs.length ? `<button class="card" data-act="rc-f" data-f="subs" style="gap:4px;text-align:left"><div class="rowh"><h2>${en ? "Subcontractors" : "Subcontratistas"}</h2><b class="tnum">${fM(tot(subs))}</b></div></button>` : "")
+      + `<button class="card" data-act="rc-f" data-f="exp" style="gap:4px;text-align:left"><div class="rowh"><h2>${en ? "Job expenses" : "Gastos de la obra"}</h2><b class="tnum">${fM(tot(exp))}</b></div><span class="small">${Object.entries(expBy).map(([k, v2]) => `${esc(catName(k))} ${fM(v2)}`).join(" · ") || (en ? "None this phase" : "Ninguno")}</span></button>`
+      + `<button class="card${uns.length ? " warnc" : ""}" data-act="rc-f" data-f="unsorted" style="gap:4px;text-align:left"><div class="rowh"><h2>${en ? "Not sorted" : "Sin ordenar"}</h2><b class="tnum">${uns.length} · ${fM(tot(uns))}</b></div>${uns.length ? `<span class="small">${en ? "Tap to sort them" : "Toca para ordenarlos"}</span>` : `<span class="small">✓ ${en ? "Everything is sorted" : "Todo ordenado"}</span>`}</button>`
+      + `<span class="small" style="padding:0 4px">${en ? "Receipts count toward a phase by their estimate line, the phase you set, or their date. Crew labor comes from Crew hours." : "Los recibos cuentan por su línea, la fase puesta o la fecha."}</span>`;
+  }
   /* --------------------------- Phases and close-out: each phase ends with a final bill and a saved report; the job closes after the last one.
      Full money only (owners, a lead with full money). The family sees the final bill as a recorded agreement they confirm. */
   function phaseReport(n = curPhaseN()) {
     const lines = estBase(), lineIds = new Set(estLinesAll().map((l) => l.id)), x = MX();
-    const costsIn = (x.costs || []).filter((c) => !c.archived_at && inPhase(costDay(c), n));
+    const costsIn = (x.costs || []).filter((c) => !c.archived_at && phaseOfCost(c) === n);
     const logsIn = (x.logs || []).filter((l) => inPhase(l.work_day, n));
     const useRows = (S.D.estUsage || []).filter((u) => !u.archived_at && lineIds.has(u.line_id));
     const schedIds = new Set([...useRows.map((u) => u.billed_schedule_id), ...costsIn.map((c) => c.billed_schedule_id)].filter(Boolean));
@@ -3143,6 +3335,7 @@
     const tiles = `<div class="otiles">
       ${officeTile("cam", "+ " + (en ? "Cost" : "Gasto"), en ? "Receipt photo or just type it" : "Foto del recibo o escríbelo", 'data-act="add-cost"', true)}
       ${ready ? officeTile("clock", en ? "Crew hours" : "Horas del equipo", hrs.label, 'data-go="crewhours"') : ""}
+      ${Array.isArray(S.D.costs) ? (() => { const u = rcLive().filter(rcUnsorted).length; return officeTile("file", en ? "Receipts" : "Recibos", u ? (en ? `${u} not sorted` : `${u} sin ordenar`) : (en ? "All sorted" : "Todo ordenado"), 'data-go="receipts"'); })() : ""}
       ${ready ? officeTile("cart", en ? "Shopping list" : "Lista de compras", toBuy.length ? `${toBuy.length} ${en ? "to buy" : "por comprar"}${stores.length ? " · " + stores.slice(0, 2).join(", ") : ""}` : (en ? "Nothing to buy" : "Nada por comprar"), 'data-go="compras"') : ""}
       ${officeTile("tag", en ? "Price or change" : "Precio o cambio", quotes.length ? (en ? nOf(quotes.length, "request waiting", "requests waiting") : nOf(quotes.length, "pedido esperando", "pedidos esperando")) : (en ? "New change order" : "Nuevo cambio"), 'data-act="office-price"')}</div>`;
     const SHOW = 5;
@@ -4214,6 +4407,8 @@
     $app.querySelectorAll("[data-go]").forEach((b) => (b.onclick = (e) => { e.preventDefault(); go(b.dataset.go); }));
     $app.querySelectorAll("[data-sched]").forEach((b) => (b.onclick = (e) => { e.preventDefault(); S.schedView = b.dataset.sched; LS.set("ra-sched-view", S.schedView); go("schedule"); }));
     $app.querySelectorAll("[data-act]").forEach((b) => (b.onclick = (e) => { e.preventDefault(); act(b.dataset.act, b); }));
+    const rq = document.getElementById("rcQ"); // Receipts search filters the list in place (keeps the keyboard up)
+    if (rq) { const run = () => { const q = rq.value.trim().toLowerCase(); S.rcQ = rq.value; document.querySelectorAll("#rcList .rcrow").forEach((r) => (r.hidden = !!q && !(r.dataset.text || "").includes(q))); }; rq.oninput = run; run(); }
     const inp = document.getElementById("msg"); if (inp) inp.onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendText(); } }; // the keyboard's Send key sends; Shift+Enter makes a new line
     const pick = document.getElementById("pick"); if (pick) pick.onchange = () => { const f = [...pick.files]; pick.value = ""; if (f.length) pickAndSend(f.slice(0, 10)); };
   }
@@ -4413,6 +4608,14 @@
       case "hrs-person": modalHrsPerson(el.dataset.k); break;
       case "hrs-miss": { const x = hrsMissing()[0]; if (x) modalHours({ day: x.day, actId: x.act.id }); break; }
       case "crew-pay": modalCrewPay(); break;
+      case "rc-view": S.rcView = el.dataset.v; if (S.rcView === "budgets" && (S.rcPhase == null || S.rcPhase === "all")) S.rcPhase = String(curPhaseN()); render(); break;
+      case "rc-phase": S.rcPhase = el.dataset.n; render(); break;
+      case "rc-f": S.rcF = el.dataset.f; S.rcKey = null; S.rcView = "list"; render(); window.scrollTo(0, 0); break;
+      case "rc-open-f": S.rcF = el.dataset.f; S.rcKey = el.dataset.k; S.rcView = "list"; render(); window.scrollTo(0, 0); break;
+      case "rc-open": modalReceipt(id); break;
+      case "rc-selon": S.rcSelOn = !S.rcSelOn; S.rcSel = new Set(); render(); break;
+      case "rc-sel": { const st = S.rcSel || (S.rcSel = new Set()); st.has(id) ? st.delete(id) : st.add(id); render(); break; }
+      case "rc-bulk": rcBulk(); break;
       case "hrs-csv": payrollCsv(el.dataset.from, el.dataset.to); break;
       case "hrs-range": modalPayrollRange(); break;
       case "final-bill": modalFinalBill(Number(el.dataset.n) || undefined); break;
@@ -4651,7 +4854,7 @@
   const overCents = () => estBase().filter(lineOver).reduce((s2, l) => s2 + Math.round(overQty(l) * Number(l.unit_price_cents || 0)), 0);
   const flatUnbilled = () => estBase().filter((l) => l.unit === "lump" && !flatBilled(l));
   const atCostUnbilled = () => (S.D.costs || []).filter((c) => !c.archived_at && !c.billed_schedule_id && c.estimate_line_id && (estBase().find((l) => l.id === c.estimate_line_id) || {}).unit === "at_cost");
-  const looseReceipts = () => (S.D.costs || []).filter((c) => !c.archived_at && !c.estimate_line_id && !c.agreement_id && !isExp(c) && c.category !== "subs" && inPhase(costDay(c)));
+  const looseReceipts = () => (S.D.costs || []).filter((c) => !c.archived_at && !c.estimate_line_id && !c.agreement_id && !isExp(c) && c.category !== "subs" && phaseOfCost(c) === curPhaseN());
   const usageTime = (u) => { const d = u.logged_at ? new Date(u.logged_at) : null; return `${fDate(u.day)}${d ? " · " + d.toLocaleTimeString(locale(), { hour: "numeric", minute: "2-digit" }) : ""}`; };
   const openNotices = () => (S.D.estNotices || []).filter((n) => { if (n.archived_at || n.acknowledged_at) return false; const l = estLinesAll().find((x) => x.id === n.line_id); return !!l && !asNeeded(l); }); // only this phase's lines
   // Guess the estimate line from the store name: dump/landfill -> the per-load line, restroom rental -> the restroom line, stores -> at cost.

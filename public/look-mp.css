@@ -297,3 +297,5 @@ html[data-look="mp"] .hrsflag{color:#B54708;font-weight:700;margin-left:1px}
 html[data-look="mp"] .payhow{display:flex;flex-direction:column;gap:6px;background:#F4F6F8;border-radius:12px;padding:12px}
 html[data-look="mp"] .hrsrow .hrscell{border:0;background:transparent;font:inherit;color:inherit;min-height:40px;padding:0;border-radius:6px;cursor:pointer;line-height:1.1}
 html[data-look="mp"] .hrsrow .hrscell:active,html[data-look="mp"] .hrsrow .hrscell:focus-visible{background:var(--line2,#EEF1F4)}
+html[data-look="mp"] .rcck{width:28px;height:28px;min-width:28px;border:2px solid var(--primary,#0B1F3A);border-radius:6px;background:#fff;color:#fff;font-weight:700;margin:12px 8px 0 0;padding:0}
+html[data-look="mp"] .rcck[aria-pressed=true]{background:var(--primary,#0B1F3A)}

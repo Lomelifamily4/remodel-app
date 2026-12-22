@@ -152,6 +152,16 @@
     DB.agreements.push({ id: "agc1", project_id: P2, number: 3, sent_at: new Date(Date.now() - 5 * 864e5).toISOString(), level: 2, kind: "contract", audience: "money", title: "Contract: Backyard demo", summary: "x", body: { estimate: true, contract: { title: "Backyard demo" } }, amount_cents: 300000, status: "complete", content_hash: "h", signed_on: d(-4), completed_at: new Date().toISOString(), rules: "california", owner_signers: 1, created_at: new Date().toISOString() });
   }
   // window.__CREWPAY = {overtime, pay} on the main job. window.__HRS_PHASES = Phase 1 closed 5 days ago, Phase 2 open (main job).
+  // window.__RCP = receipts on the Smith job (MULTI + __EST): one at cost not billed (photo + 3 read items), one billed, its duplicate, gas, one not sorted.
+  if (window.__RCP && MULTI && DB.costs) {
+    DB.costs.push({ id: "r1", project_id: P2, vendor: "Dixieline", total_cents: 51240, spent_on: d(-1), trade: "other", category: "materials", estimate_line_id: "el5", attachment_id: "att-r1" },
+      { id: "r2", project_id: P2, vendor: "Home Depot", total_cents: 29800, spent_on: d(-2), trade: "other", category: "materials", estimate_line_id: "el5", billed_schedule_id: "ps-b1" },
+      { id: "r3", project_id: P2, vendor: "Home Depot", total_cents: 29800, spent_on: d(-2), trade: "other", category: "materials" },
+      { id: "r4", project_id: P2, vendor: "Chevron", total_cents: 6400, spent_on: d(-2), trade: "other", category: "exp_gas" },
+      { id: "r5", project_id: P2, vendor: "Lowe's", total_cents: 16400, spent_on: d(0), trade: "other", category: "materials" });
+    (DB.cost_lines = DB.cost_lines || []).push({ id: "rl1", project_id: P2, cost_id: "r1", n: 0, name: "2x6x12 pressure treated x18", amount_cents: 34200, share_cents: 34200, trade: null, activity_id: null }, { id: "rl2", project_id: P2, cost_id: "r1", n: 1, name: "Deck screws 5 lb x2", amount_cents: 8990, share_cents: 8990, trade: null, activity_id: null }, { id: "rl3", project_id: P2, cost_id: "r1", n: 2, name: "Post base x6", amount_cents: 8050, share_cents: 8050, trade: null, activity_id: null });
+    DB.attachments.push({ id: "att-r1", project_id: P2, parent_kind: "cost", parent_id: "r1", kind: "photo", mime: "image/png", created_at: new Date().toISOString() });
+  }
   if (window.__CREWPAY) DB.projects[0].settings = Object.assign({}, DB.projects[0].settings, { crew_pay: window.__CREWPAY });
   if (window.__HRS_PHASES && DB.job_phases) DB.job_phases.push({ id: "hp1", project_id: P, n: 1, name: "Demo", status: "closed", started_on: null, closed_on: d(-5), closed_at: new Date().toISOString(), report: {} }, { id: "hp2", project_id: P, n: 2, name: "Backyard", status: "open", started_on: d(-4), closed_on: null  }), DB.activities.push({ id: "act-deck", project_id: P, title: "Deck labor", trade: "other", done_by: "crew", room_ids: [], start_date: d(-4), end_date: d(2), status: "in_progress", progress: 0 });
   if (window.__HRS_DUP && DB.costs) DB.costs.push({ id: "c-deck", project_id: P, vendor: "Dixieline", total_cents: 51200, spent_on: d(-2), trade: "other", activity_id: "act-deck", category: "materials" });

@@ -42,3 +42,4 @@
 - 2026-12-18 `2026-12-18-work-translations.sql`: adds `activities.tr` (jsonb). Additive only.
 - 2026-12-19 `2026-12-19-flat-days.sql`: adds `estimate_lines.est_days` (numeric, 0–365, flat lines only). Additive only. Same file adds function `estimate_scope_days(p)` (new, additive). Safe to run again.
 - 2026-12-21 `2026-12-21-crew-pay.sql`: new function `set_crew_pay(p, overtime, pay)` (owners; merges `crew_pay` into `projects.settings`, other keys kept); replaces `log_crew_day` with a version that behaves the same on hourly jobs, prices a person's day at one rate on a flat day rate job, refuses non-owners on a closed phase's days, and makes no row for an empty new day. Functions only; no table or data changes. Safe to run again.
+- 2026-12-21 `2026-12-21-receipts.sql`: two new columns on `costs`: `phase` (integer, blank = from its estimate line or its date) and `not_dup` (boolean, default false). Additive only. Safe to run again.

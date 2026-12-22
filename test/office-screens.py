@@ -56,7 +56,7 @@ with sync_playwright() as p:
         assert ("Office" if en else "Oficina") in label, label
         assert tab.locator(".dot").count() == 1, "no count on Office tab"
         tab.click(); pg.wait_for_timeout(400)
-        assert pg.locator(".otiles .otile").count() == 4, "quick buttons missing"
+        assert pg.locator(".otiles .otile").count() == 5, "quick buttons missing (Cost, Crew hours, Receipts, Shopping list, Price or change)"
         body = pg.locator("main").inner_text()
         for w in (["Waiting on you", "Price it", "Got it", "Josh: “What time", "Everything else", "Job money", "Still to collect"] if en else ["Te toca", "Dar precio", "Recibido", "Todo lo demás", "Dinero de la obra"]):
             assert w in body, f"{role}: missing {w}"
