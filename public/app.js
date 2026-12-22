@@ -304,6 +304,7 @@
     else if (role === "lead" || role === "admin") optional.estScope = sb.rpc("estimate_scope_days", { p: P }).then((r) => (r.error || !Array.isArray(r.data) ? sb.rpc("estimate_scope_phased", { p: P }) : r)).then((r) => (r.error || !Array.isArray(r.data) ? sb.rpc("estimate_scope", { p: P }) : r)); // office team and no-money leads: scope, no prices
     // Phases: names and dates for everyone but subs; the saved close-out reports only for full money.
     if (role !== "sub") optional.phaseList = sb.rpc("job_phase_list", { p: P });
+    if (role === "decision") optional.famReceipts = sb.rpc("family_receipts", { p: P }); // only receipts the team shared (none until the 2026-12-21 sharing SQL)
     optional.projClosed = sb.from("projects").select("id,closed_at").eq("id", P).maybeSingle();
     if ((role === "owner" && seesMoney) || leadFullFlag) optional.phaseRows = q("job_phases", "*", (x) => x.order("n"));
     if ((["owner", "admin"].includes(role) && seesMoney) || leadFullFlag) optional.estCosts = q("estimate_line_costs");
@@ -2874,6 +2875,11 @@
   function phaseOfCost(c) { const l = rcLine(c); if (l) return Number(l.phase) || 1; if (c.phase) return Number(c.phase); return phaseOfDay(costDay(c) || today()); }
   const phaseSrc = (c) => { const en = L() === "en"; return rcLine(c) ? (en ? "from its estimate line" : "por su línea del presupuesto") : c.phase ? (en ? "set by you" : "puesta a mano") : (en ? "by date" : "por fecha"); };
   const rcLive = () => (S.D.costs || []).filter((c) => !c.archived_at);
+  // Sharing with the family (2026-12-21): job setting projects.settings.receipts_share none | pick (default) | at_cost; costs.share shown | hidden.
+  const rcShareMode = () => ((S.project && S.project.settings) || {}).receipts_share || "pick";
+  const rcAtCost = (c) => { const l = rcLine(c); return !!(l && l.unit === "at_cost"); };
+  const rcShared = (c) => { const m = rcShareMode(); return m !== "none" && (c.share === "shown" || (m === "at_cost" && rcAtCost(c) && c.share !== "hidden")); };
+  const rcShareVal = (c, on) => (rcShareMode() === "at_cost" && rcAtCost(c) ? (on ? null : "hidden") : (on ? "shown" : null));
   const rcActOk = (id) => !!id && (S.D.activities || []).some((a) => a.id === id);
   const rcUnsorted = (c) => !c.estimate_line_id && !rcActOk(c.activity_id) && !c.agreement_id && !isExp(c) && !(S.D.costLines || []).some((l) => l.cost_id === c.id && rcActOk(l.activity_id));
   const rcBilled = (c) => !!c.billed_schedule_id;
@@ -2897,6 +2903,7 @@
     else if (l && l.unit === "at_cost") out.push(`<span class="small" style="color:#8A5A00;font-weight:600">${en ? "Not billed yet" : "Sin cobrar"}</span>`);
     if (c.is_return) out.push(`<span class="small">${en ? "Return" : "Devolución"}</span>`);
     if (c.exported_at) out.push(`<span class="small">${en ? "Sent to bookkeeper" : "Enviado a contabilidad"}</span>`);
+    if (rcShareMode() !== "none") out.push(rcShared(c) ? `<span class="small" style="font-weight:600">👁 ${esc(famName())} ${en ? "can see" : "lo ve"}</span>` : `<span class="small">🔒 ${en ? "Team only" : "Solo el equipo"}</span>`);
     return out.join("");
   }
   const rcThumb = (c, big) => { const a = rcAtt(c), st = big ? "width:100%;max-height:320px;object-fit:contain;border-radius:10px;background:var(--line2)" : "width:44px;height:54px;object-fit:cover;border-radius:6px;flex:none;background:var(--line2)";
@@ -2907,7 +2914,7 @@
     const ph = S.rcPhase == null ? "all" : S.rcPhase, f = S.rcF || "";
     return rcLive().filter((c) => (ph === "all" || phaseOfCost(c) === Number(ph))
       && (!f || (f === "unsorted" && rcUnsorted(c)) || (f === "materials" && !isExp(c) && c.category !== "subs") || (f === "exp" && isExp(c)) || (f === "subs" && (c.category === "subs" || c.agreement_id))
-        || (f === "returns" && c.is_return) || (f === "billed" && rcBilled(c)) || (f === "dup" && rcDupOf(c)) || (f === "line" && c.estimate_line_id === S.rcKey) || (f === "work" && c.activity_id === S.rcKey && !c.estimate_line_id)))
+        || (f === "returns" && c.is_return) || (f === "billed" && rcBilled(c)) || (f === "shared" && rcShared(c)) || (f === "unshared" && !rcShared(c)) || (f === "dup" && rcDupOf(c)) || (f === "line" && c.estimate_line_id === S.rcKey) || (f === "work" && c.activity_id === S.rcKey && !c.estimate_line_id)))
       .sort((x, y) => String(costDay(y) || "").localeCompare(String(costDay(x) || "")));
   }
   function pageReceipts() {
@@ -2918,14 +2925,16 @@
     const seg = `<div class="seg" role="group" aria-label="${en ? "View" : "Vista"}"><button data-act="rc-view" data-v="list" aria-pressed="${v === "list"}" style="flex:1">${en ? "List" : "Lista"}</button>${money ? `<button data-act="rc-view" data-v="budgets" aria-pressed="${v === "budgets"}" style="flex:1">${en ? "Budgets" : "Presupuestos"}</button>` : ""}</div>`;
     const ph = S.rcPhase == null ? "all" : S.rcPhase;
     const chips = `<div class="chips">${v === "list" ? `<button type="button" class="pill" data-act="rc-phase" data-n="all" aria-pressed="${ph === "all"}">${en ? "All" : "Todas"}</button>` : ""}${phaseNums().slice().reverse().map((n) => `<button type="button" class="pill" data-act="rc-phase" data-n="${n}" aria-pressed="${String(ph) === String(n) || (v === "budgets" && ph === "all" && n === curPhaseN())}">${hasPhases() ? (en ? "Phase " : "Fase ") + n : (en ? "This job" : "Esta obra")}</button>`).join("")}</div>`;
-    const top = `<section class="card" style="gap:10px">${seg}${hasPhases() ? chips : ""}<div class="row" style="gap:8px"><button class="btn primary" data-act="add-cost" style="flex:1">+ ${en ? "Receipt or cost" : "Recibo o gasto"}</button><button class="btn ghost" data-act="export-csv" style="flex:1">${en ? "Spreadsheet" : "Hoja (CSV)"}</button></div></section>`;
+    const sm = rcShareMode(), smTxt = sm === "none" ? (en ? "none (set price)" : "ninguno") : sm === "at_cost" ? (en ? "every at-cost receipt" : "todos los al costo") : (en ? "only the ones you share" : "solo los que compartes");
+    const shareLine = isOwner() ? `<button class="btn small ghost" data-act="rc-sharemode" style="align-self:flex-start;text-align:left">${en ? "Receipts the family sees" : "Recibos que ve la familia"}: ${smTxt} · ${en ? "Change" : "Cambiar"}</button>` : "";
+    const top = `<section class="card" style="gap:10px">${seg}${hasPhases() ? chips : ""}${shareLine}<div class="row" style="gap:8px"><button class="btn primary" data-act="add-cost" style="flex:1">+ ${en ? "Receipt or cost" : "Recibo o gasto"}</button><button class="btn ghost" data-act="export-csv" style="flex:1">${en ? "Spreadsheet" : "Hoja (CSV)"}</button></div></section>`;
     return top + (v === "budgets" ? rcBudgets(en) : rcList(en, money));
   }
   function rcList(en, money) {
     const f = S.rcF || "", all = rcFiltered(), base = rcLive().filter((c) => (S.rcPhase == null || S.rcPhase === "all") || phaseOfCost(c) === Number(S.rcPhase));
     const nUns = base.filter(rcUnsorted).length, nDup = base.filter(rcDupOf).length;
     const fchip = (k, lb, n) => `<button type="button" class="pill" data-act="rc-f" data-f="${k}" aria-pressed="${f === k}">${lb}${n != null ? " · " + n : ""}</button>`;
-    const filters = `<div class="chips">${fchip("", en ? "Everything" : "Todo")}${fchip("unsorted", en ? "Not sorted" : "Sin ordenar", nUns)}${nDup ? fchip("dup", en ? "Possible duplicates" : "Posibles duplicados", nDup) : ""}${fchip("materials", en ? "Materials" : "Materiales")}${fchip("exp", en ? "Job expenses" : "Gastos")}${fchip("subs", en ? "Subs" : "Subcontratos")}${fchip("returns", en ? "Returns" : "Devoluciones")}${fchip("billed", en ? "Billed" : "Cobrados")}</div>
+    const filters = `<div class="chips">${fchip("", en ? "Everything" : "Todo")}${fchip("unsorted", en ? "Not sorted" : "Sin ordenar", nUns)}${nDup ? fchip("dup", en ? "Possible duplicates" : "Posibles duplicados", nDup) : ""}${fchip("materials", en ? "Materials" : "Materiales")}${fchip("exp", en ? "Job expenses" : "Gastos")}${fchip("subs", en ? "Subs" : "Subcontratos")}${fchip("returns", en ? "Returns" : "Devoluciones")}${fchip("billed", en ? "Billed" : "Cobrados")}${rcShareMode() !== "none" ? fchip("shared", en ? "Shared" : "Compartidos", base.filter(rcShared).length) + fchip("unshared", en ? "Not shared" : "Sin compartir") : ""}</div>
       ${["line", "work"].includes(f) ? `<button class="btn small ghost" data-act="rc-f" data-f="" style="align-self:flex-start">✕ ${en ? "Showing one budget · show all" : "Un presupuesto · ver todo"}</button>` : ""}
       <input class="in" id="rcQ" type="search" placeholder="${en ? "Search store, item or amount" : "Buscar tienda, artículo o monto"}" value="${esc(S.rcQ || "")}" aria-label="${en ? "Search receipts" : "Buscar recibos"}">`;
     const tot = (xs) => xs.reduce((s2, c) => s2 + jobAmt(c), 0);
@@ -2941,6 +2950,7 @@
         <button type="button" data-act="rc-open" data-id="${c.id}" style="all:unset;display:flex;gap:10px;flex:1;min-width:0;cursor:pointer">${rcThumb(c)}<div class="grow" style="min-width:0"><span class="ttl">${esc(c.vendor || (en ? "No store" : "Sin tienda"))} <span class="small" style="font-weight:400">· ${esc(costDay(c) ? fDate(costDay(c), { month: "short", day: "numeric" }) : "—")}</span></span>
         <span class="small">${esc(rcTags(c))}</span>${rcStatus(c)}</div><b class="tnum">${c.is_return ? "−" : ""}${rcM(c.total_cents)}</b></button></div>`; };
     const list = `<section class="card" style="gap:6px"><div class="list" id="rcList">${all.map(row).join("") || `<div class="empty">${f === "unsorted" ? (en ? "✓ Everything is sorted." : "✓ Todo está ordenado.") : (en ? "No receipts here." : "Sin recibos aquí.")}</div>`}</div>
+      ${(() => { const left = rcShareMode() === "pick" ? base.filter((c) => rcAtCost(c) && !rcShared(c)).length : 0; return left ? `<button class="btn ghost" data-act="rc-shareall">👁 ${en ? `Share all at-cost receipts with ${esc(famName())} (${left} more)` : `Compartir todos los recibos al costo (${left})`}</button>` : ""; })()}
       ${all.length ? `<button class="btn ghost" data-act="rc-selon">${selOn ? (en ? "Done selecting" : "Listo") : (en ? "Select several" : "Seleccionar varios")}</button>` : ""}</section>`;
     const bar = selOn && sel.size ? rcBulkBar(en, sel) : "";
     return `<section class="card" style="gap:8px">${filters}</section>` + sum + bar + list;
@@ -2953,23 +2963,28 @@
       ${hasPhases() ? `<label class="f">${en ? "Phase" : "Fase"}<select class="in" id="rbP"><option value="">${en ? "Keep as is" : "Dejar igual"}</option>${phaseNums().slice().reverse().map((n) => `<option value="${n}">${esc(phaseTtl(n))}</option>`).join("")}</select></label>` : ""}
       ${estReady() ? `<label class="f">${en ? "Estimate line" : "Línea del presupuesto"}<select class="in" id="rbL">${rcLineOpts("", true)}</select></label>` : ""}
       <label class="f">${en ? "Work" : "Trabajo"}<select class="in" id="rbW"><option value="">${en ? "Keep as is" : "Dejar igual"}</option>${(S.D.activities || []).map((a) => `<option value="${a.id}">${esc(actLabel(a))}</option>`).join("")}</select></label>
+      ${rcShareMode() !== "none" ? `<label class="f">${en ? "Family can see" : "La familia los ve"}<select class="in" id="rbS"><option value="">${en ? "Keep as is" : "Dejar igual"}</option><option value="on">👁 ${en ? `Share with ${esc(famName())}` : "Compartir"}</option><option value="off">🔒 ${en ? "Team only" : "Solo el equipo"}</option></select></label>` : ""}
       ${cs.some(rcBilled) ? `<span class="small">${en ? "Billed receipts keep their phase and estimate line." : "Los cobrados mantienen su fase y línea."}</span>` : ""}
       <button class="btn primary" data-act="rc-bulk">${en ? `Sort ${ids.length} receipts` : `Ordenar ${ids.length} recibos`}</button></section>`;
   }
+  const rcShareRow = (c, on) => { const v = rcShareVal(c, on); return v === (c.share || null) ? {} : { share: v, shared_at: on ? new Date().toISOString() : null, shared_by: on ? S.email : null }; };
   async function rcSave(id, row) { // the phase / not_dup columns come with the 2026-12-21 receipts SQL; without it, save the rest
     let r = await sb.from("costs").update(row).eq("id", id);
+    if (r.error && /share/.test(r.error.message || "") && "share" in row) throw new Error(L() === "en" ? "Sharing receipts needs the receipt sharing database update (2026-12-21) first." : "Compartir recibos necesita la actualización de la base de datos.");
     if (r.error && /phase|not_dup/.test(r.error.message || "") && ("phase" in row || "not_dup" in row)) { const x = Object.assign({}, row); delete x.phase; delete x.not_dup; r = await sb.from("costs").update(x).eq("id", id); if (!r.error) toast(L() === "en" ? "Saved. Setting a phase needs the receipts database update (2026-12-21)." : "Guardado. La fase necesita la actualización de la base de datos."); }
     if (r.error) throw r.error;
   }
   async function rcBulk() {
     const en = L() === "en", box = document.getElementById("rcBulk"); if (!box) return;
     const P = box.querySelector("#rbP") ? box.querySelector("#rbP").value : "", Ln = box.querySelector("#rbL") ? box.querySelector("#rbL").value : "", W = box.querySelector("#rbW").value;
-    if (!P && !Ln && !W) { toast(en ? "Pick a phase, line or work first." : "Escoge fase, línea o trabajo."); return; }
+    const SH = box.querySelector("#rbS") ? box.querySelector("#rbS").value : "";
+    if (!P && !Ln && !W && !SH) { toast(en ? "Pick a phase, line, work or sharing first." : "Escoge fase, línea, trabajo o compartir."); return; }
     const btn = box.querySelector("[data-act=rc-bulk]"); btn.disabled = true;
     try {
       for (const c of rcLive().filter((x) => (S.rcSel || new Set()).has(x.id))) {
         const row = {}; if (W) row.activity_id = W;
         if (!rcBilled(c)) { if (P) row.phase = Number(P); if (Ln) row.estimate_line_id = Ln === "__none" ? null : Ln; if (Ln && Ln !== "__none" && isExp(c)) row.category = "materials"; }
+        if (SH) Object.assign(row, rcShareRow(c, SH === "on"));
         if (Object.keys(row).length) await rcSave(c.id, row);
       }
       S.rcSel = new Set(); S.rcSelOn = false; toast("✓ " + (en ? "Sorted" : "Ordenados")); await loadAll();
@@ -2982,6 +2997,8 @@
     const kindOpts = `<option value="materials" ${!isExp(c) && c.category !== "subs" && c.category !== "other" ? "selected" : ""}>${catName("materials")}</option><option value="other" ${c.category === "other" ? "selected" : ""}>${catName("other")}</option>${c.category === "subs" ? `<option value="subs" selected>${catName("subs")}</option>` : ""}<optgroup label="${en ? "Job expense (never billed)" : "Gasto de la obra (no se cobra)"}">${expOptions(c.category)}</optgroup>`;
     openModal(`${c.vendor || (en ? "Receipt" : "Recibo")} · ${rcM(c.total_cents)}`, `${rcThumb(c, true)}
       ${dup ? `<section class="card warnc" style="gap:6px;padding:10px 12px"><b>⚠ ${en ? "Possible duplicate" : "Posible duplicado"}</b><span class="small" style="color:var(--ink)">${esc(dup.vendor || "")} · ${fMoney(Number(dup.total_cents))} · ${esc(fDate(costDay(dup) || today()))}</span><div class="chips"><button type="button" class="pill" id="rNd">${en ? "Not a duplicate" : "No es duplicado"}</button><button type="button" class="pill" id="rOd">${en ? "Open the other one" : "Abrir el otro"}</button></div></section>` : ""}
+      ${rcShareMode() === "none" ? `<section class="card" style="padding:10px 12px;gap:4px"><span class="small">🔒 ${en ? "Sharing receipts with the family is off for this job (set price)." : "Compartir recibos está apagado en esta obra."}</span>${isOwner() ? `<button type="button" class="btn small ghost" id="rSm" style="align-self:flex-start">${en ? "Change" : "Cambiar"}</button>` : ""}</section>`
+        : `<section class="card${rcShared(c) ? " gold" : ""}" style="padding:4px 14px;gap:0"><label class="check" style="border:0"><span><b>${esc(famName())} ${en ? "can see this receipt" : "puede ver este recibo"}</b><br><span class="small">${en ? "Photo, store, date, total and items. Never your notes, margin or crew." : "Foto, tienda, fecha, total y artículos. Nunca tus notas, margen ni equipo."}</span></span><input type="checkbox" id="rSh" ${rcShared(c) ? "checked" : ""}></label></section>`}
       ${billed ? `<section class="card" style="padding:10px 12px;gap:4px"><b>✓ ${en ? "Billed to the family" : "Cobrado a la familia"}</b><span class="small">${en ? "Amount, estimate line and phase are locked. To fix a billed amount, add a credit or a return." : "Monto, línea y fase bloqueados. Para corregir, agrega un crédito o devolución."}</span></section>` : ""}
       <div class="grid2"><label class="f">${en ? "Store" : "Tienda"}<input class="in" id="rV" value="${esc(c.vendor || "")}"></label><label class="f">${en ? "Total ($)" : "Total ($)"}<input class="in" id="rT" inputmode="decimal" value="${(Number(c.total_cents || 0) / 100).toFixed(2)}" ${lock(billed)}></label></div>
       <div class="grid2"><label class="f">${t("date")}<input class="in" type="date" id="rD" value="${esc(c.spent_on || "")}"></label><label class="f">${en ? "Kind" : "Tipo"}<select class="in" id="rK" ${lock(billed)}>${kindOpts}</select></label></div>
@@ -3000,6 +3017,7 @@
       const k = m.querySelector("#rK"); if (k) k.onchange = () => { m.querySelector("#rPctW").hidden = k.value !== "exp_tools"; if (EXP[k.value] && m.querySelector("#rL")) m.querySelector("#rL").value = ""; };
       const rl = m.querySelector("#rL"), rp = m.querySelector("#rP");
       if (rl && rp && !billed) rl.onchange = () => { rp.disabled = !!rl.value; const l = (S.D.estLines || S.D.estScope || []).find((x) => x.id === rl.value); const ps = m.querySelector("#rPs"); if (ps) ps.textContent = l ? `${phaseTtl(Number(l.phase) || 1)} · ${en ? "from its estimate line" : "por su línea"}` : ""; };
+      const sm2 = m.querySelector("#rSm"); if (sm2) sm2.onclick = () => modalReceiptShare();
       const nd = m.querySelector("#rNd"); if (nd) nd.onclick = (e) => saving(e.target, () => rcSave(c.id, { not_dup: true }));
       const od = m.querySelector("#rOd"); if (od) od.onclick = () => modalReceipt(dup.id);
       const rm = m.querySelector("#rRm");
@@ -3018,10 +3036,48 @@
           if (rp) row.phase = row.estimate_line_id ? null : (rp.value ? Number(rp.value) : null);
           if (row.category === "exp_tools") row.job_pct = Math.max(0, Math.min(100, Number(val(m, "rPct")) || 100));
         }
+        const sh = m.querySelector("#rSh"); if (sh) { const after = Object.assign({}, c, row); Object.assign(row, rcShareRow(after, sh.checked)); }
         await rcSave(c.id, row);
         for (const el of m.querySelectorAll(".rLw")) { const l = lines.find((x) => x.id === el.dataset.id); if (l && (l.activity_id || "") !== el.value) { const r = await sb.from("cost_lines").update({ activity_id: el.value || null }).eq("id", l.id); if (r.error) throw r.error; } }
       });
     });
+  }
+  function modalReceiptShare() {
+    const en = L() === "en", cur = rcShareMode();
+    const opt = (k, t1, t2) => `<label class="item" style="cursor:pointer;gap:10px"><input type="radio" name="rsm" value="${k}" ${cur === k ? "checked" : ""} style="width:22px;height:22px;flex:none"><div class="grow"><span class="ttl">${t1}</span><span class="small">${t2}</span></div></label>`;
+    openModal(en ? "Receipts the family sees" : "Recibos que ve la familia", `<span class="small">${esc(S.project.name || "")}. ${en ? "Only decision-makers who see money. Never viewers, the designer or subs." : "Solo los responsables que ven dinero."}</span>
+      <div class="list">${opt("none", en ? "None" : "Ninguno", en ? "Set price job. The family never sees a Receipts section." : "Precio fijo. La familia no ve recibos.")}${opt("pick", en ? "Only the ones I share" : "Solo los que comparto", en ? "Recommended. You turn on each receipt." : "Recomendado. Tú prendes cada recibo.")}${opt("at_cost", en ? "Every at-cost receipt" : "Todos los al costo", en ? "Receipts on at-cost lines show by themselves. You can still hide one." : "Los recibos en líneas al costo se ven solos. Puedes ocultar uno.")}</div>
+      <button class="btn primary" id="save">${t("save")}</button>`, (m) => {
+      m.querySelector("#save").onclick = (e) => saving(e.target, async () => {
+        const v = (m.querySelector("input[name=rsm]:checked") || {}).value || "pick", r = await sb.rpc("set_receipt_share", { p: S.project.id, mode: v });
+        if (r.error) throw new Error(/set_receipt_share|function/i.test(r.error.message || "") ? (en ? "This needs the receipt sharing database update (2026-12-21) first." : "Primero hay que correr la actualización.") : t("not_saved"));
+        if (r.data !== "ok") throw new Error(t("not_saved"));
+        S.project.settings = Object.assign({}, S.project.settings || {}, { receipts_share: v }); LS.set("ra-proj-" + S.project.id, { settings: S.project.settings });
+      });
+    });
+  }
+  async function rcShareAll() {
+    const en = L() === "en", base = rcLive().filter((c) => (S.rcPhase == null || S.rcPhase === "all") || phaseOfCost(c) === Number(S.rcPhase)), list = base.filter((c) => rcAtCost(c) && !rcShared(c));
+    try { for (const c of list) await rcSave(c.id, rcShareRow(c, true)); toast("✓ " + (en ? `Shared ${list.length} with ${famName()}` : `Compartidos ${list.length}`)); await loadAll(); }
+    catch (e) { console.warn(e); toast(e.message && e.message.length < 140 ? e.message : t("not_saved")); }
+  }
+  // The family's Binder: only receipts the team shared (family_receipts()). Never notes, kind, work, margins or crew.
+  function familyReceiptsCard() {
+    const en = L() === "en", list = Array.isArray(S.D.famReceipts) ? S.D.famReceipts : [];
+    if (!list.length) return "";
+    const ph = (r) => Number(r.line_phase) || Number(r.phase) || phaseOfDay(r.spent_on || today());
+    const total = list.reduce((s2, r) => s2 + (r.is_return ? -1 : 1) * Number(r.total_cents || 0), 0);
+    const thumb = (r) => r.attachment_id && (!r.attachment_mime || /^image\//.test(r.attachment_mime)) ? `<img class="rcimg" src="${fileUrl(r.attachment_id)}" alt="" loading="lazy" style="width:44px;height:54px;object-fit:cover;border-radius:6px;flex:none;background:var(--line2)">` : `<span style="width:44px;height:54px;border-radius:6px;flex:none;background:var(--line2);display:flex;align-items:center;justify-content:center;font-size:11px;color:#46586B">${r.attachment_id ? "PDF" : "—"}</span>`;
+    return `<section class="card" style="gap:6px"><div class="rowh"><h2>${en ? "Receipts" : "Recibos"}</h2><b class="tnum">${rcM(total)}</b></div><span class="small">${en ? "Shared with you by the project lead" : "Compartidos contigo por el encargado"}</span>
+      <div class="list">${list.map((r) => `<button class="item" data-act="fam-rc" data-id="${r.id}" style="align-items:flex-start">${thumb(r)}<div class="grow" style="margin-left:10px"><span class="ttl">${esc(r.vendor || (en ? "Receipt" : "Recibo"))} <span class="small" style="font-weight:400">· ${esc(r.spent_on ? fDate(r.spent_on, { month: "short", day: "numeric" }) : "—")}</span></span>
+        <span class="small">${hasPhases() ? esc(phaseTtl(ph(r))) + " · " : ""}${esc(r.line_title || (en ? "Materials" : "Materiales"))}</span><span class="small">${r.billed ? (en ? "✓ On a bill" : "✓ En una factura") : (en ? "Not billed yet" : "Sin cobrar aún")}</span></div><b class="tnum">${r.is_return ? "−" : ""}${rcM(r.total_cents)}</b></button>`).join("")}</div></section>`;
+  }
+  function modalFamReceipt(id) {
+    const en = L() === "en", r = (S.D.famReceipts || []).find((x) => x.id === id); if (!r) return;
+    const img = r.attachment_id ? (!r.attachment_mime || /^image\//.test(r.attachment_mime) ? `<img class="rcimg" src="${fileUrl(r.attachment_id)}" alt="${en ? "Receipt photo" : "Foto del recibo"}" style="width:100%;max-height:360px;object-fit:contain;border-radius:10px;background:var(--line2)">` : `<a class="btn ghost" href="${fileUrl(r.attachment_id)}" target="_blank" rel="noopener">${en ? "Open the receipt (PDF)" : "Abrir el recibo (PDF)"}</a>`) : "";
+    const items = Array.isArray(r.items) ? r.items : [];
+    openModal(`${r.vendor || (en ? "Receipt" : "Recibo")} · ${rcM(r.total_cents)}`, `${img}<span class="small">${esc(r.spent_on ? fDate(r.spent_on) : "")}${r.line_title ? " · " + esc(r.line_title) : ""} · ${r.billed ? (en ? "On a bill" : "En una factura") : (en ? "Not billed yet" : "Sin cobrar aún")}</span>
+      ${items.length ? `<div class="list">${items.map((x) => `<div class="item" style="cursor:default"><span class="grow">${esc(x.name || "")}</span><b class="tnum">${rcM(x.cents)}</b></div>`).join("")}</div>` : ""}`);
   }
   function rcBudgets(en) {
     const n = S.rcPhase == null || S.rcPhase === "all" ? curPhaseN() : Number(S.rcPhase), cs = rcLive().filter((c) => phaseOfCost(c) === n), logs = liveLogs();
@@ -3498,7 +3554,7 @@
     // hero first, then anything waiting, then how it works / the list, then money details, history and documents
     const heroEnd = pay.indexOf("</section>") + "</section>".length;
     const hero = S.seesMoney ? pay.slice(0, heroEnd) : "", rest = S.seesMoney ? pay.slice(heroEnd) : "";
-    return hero + agreementsSection("wait") + contractWindowCard() + familyEstimateCard() + agreementsSection("rest") + calm + sendRamonCard() + how + rest + act + filesDocs();
+    return hero + agreementsSection("wait") + contractWindowCard() + familyEstimateCard() + (S.seesMoney ? familyReceiptsCard() : "") + agreementsSection("rest") + calm + sendRamonCard() + how + rest + act + filesDocs();
   }
   function filesPayments() {
     let money = "";
@@ -4113,6 +4169,7 @@
       <div class="small">${L() === "en" ? "Urgent items always reach you: crew problems, payments, changes waiting for approval, and questions asked to you. Everything still shows in the app." : "Lo urgente siempre te llega: problemas del equipo, pagos, cambios por aprobar y preguntas para ti. Todo sigue en la app."}</div>
       <button class="btn primary" id="save">${t("save")}</button>
       ${isOwner() && jobRow(S.project.id) && S.jobs[0] && "is_pilot" in S.jobs[0] && S.co === "owner" ? `<button class="btn ghost" data-act="job-details">${ic("pencil", 20)} ${L() === "en" ? "Job details and logo" : "Datos y logo de la obra"}</button>` : ""}
+      ${isOwner() && Array.isArray(S.D.costs) ? `<button class="btn ghost" data-act="rc-sharemode">${ic("file", 20)} ${L() === "en" ? "Receipts the family sees" : "Recibos que ve la familia"}</button>` : ""}
       ${isOwner() && moneyReady() ? `<button class="btn ghost" data-act="crew-pay">${ic("people", 20)} ${L() === "en" ? "Crew pay and overtime alerts" : "Pago del equipo y tiempo extra"}</button>` : ""}
       ${isOwner() ? `<button class="btn ghost" id="people">${ic("people", 20)} ${t("people")}</button>` : leadSubs() ? `<button class="btn ghost" id="people">${ic("people", 20)} ${L() === "en" ? "Subcontractors" : "Subcontratistas"}</button>` : ""}
       <button class="btn ghost" id="push">${L() === "en" ? "Turn on alerts on this phone" : "Activar avisos en este teléfono"}</button>
@@ -4616,6 +4673,9 @@
       case "rc-selon": S.rcSelOn = !S.rcSelOn; S.rcSel = new Set(); render(); break;
       case "rc-sel": { const st = S.rcSel || (S.rcSel = new Set()); st.has(id) ? st.delete(id) : st.add(id); render(); break; }
       case "rc-bulk": rcBulk(); break;
+      case "rc-sharemode": modalReceiptShare(); break;
+      case "rc-shareall": rcShareAll(); break;
+      case "fam-rc": modalFamReceipt(id); break;
       case "hrs-csv": payrollCsv(el.dataset.from, el.dataset.to); break;
       case "hrs-range": modalPayrollRange(); break;
       case "final-bill": modalFinalBill(Number(el.dataset.n) || undefined); break;

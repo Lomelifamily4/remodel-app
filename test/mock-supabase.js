@@ -154,7 +154,7 @@
   // window.__CREWPAY = {overtime, pay} on the main job. window.__HRS_PHASES = Phase 1 closed 5 days ago, Phase 2 open (main job).
   // window.__RCP = receipts on the Smith job (MULTI + __EST): one at cost not billed (photo + 3 read items), one billed, its duplicate, gas, one not sorted.
   if (window.__RCP && MULTI && DB.costs) {
-    DB.costs.push({ id: "r1", project_id: P2, vendor: "Dixieline", total_cents: 51240, spent_on: d(-1), trade: "other", category: "materials", estimate_line_id: "el5", attachment_id: "att-r1" },
+    DB.costs.push({ id: "r1", project_id: P2, vendor: "Dixieline", total_cents: 51240, spent_on: d(-1), trade: "other", category: "materials", estimate_line_id: "el5", attachment_id: "att-r1", share: window.__RCP_SHARED ? "shown" : null },
       { id: "r2", project_id: P2, vendor: "Home Depot", total_cents: 29800, spent_on: d(-2), trade: "other", category: "materials", estimate_line_id: "el5", billed_schedule_id: "ps-b1" },
       { id: "r3", project_id: P2, vendor: "Home Depot", total_cents: 29800, spent_on: d(-2), trade: "other", category: "materials" },
       { id: "r4", project_id: P2, vendor: "Chevron", total_cents: 6400, spent_on: d(-2), trade: "other", category: "exp_gas" },
@@ -263,6 +263,14 @@
             if (!row) { if (!ents.length) return { data: { ok: true, id: null, hours: 0, cost_cents: 0 } }; row = { id: id(), project_id: args.p_project, activity_id: args.p_activity || null, visit_id: args.p_visit || null, work_day: args.p_day }; DB.crew_logs.push(row); }
             Object.assign(row, { entries: ents, total_hours: hrs, cost_cents: cost, updated_at: new Date(Date.now() + (window.__HRS_LATER || 0)).toISOString() });
             return { data: { ok: true, id: row.id, hours: hrs, cost_cents: cost } };
+          }
+          if (fn === "set_receipt_share") { if (ROLE !== "owner") return { data: "not_allowed" }; const pr = DB.projects.find((x) => x.id === args.p); pr.settings = Object.assign({}, pr.settings, { receipts_share: args.mode }); return { data: "ok" }; }
+          if (fn === "family_receipts") { // same rule as the database: decision-makers who see money, shared receipts only
+            const me = DB.members.find((m) => m.project_id === args.p && m.email === ME), pr = DB.projects.find((x) => x.id === args.p) || {}, mode = (pr.settings || {}).receipts_share || "pick";
+            if (!me || me.role !== "decision" || me.sees_money === false || mode === "none") return { data: [] };
+            const line = (c) => DB.estimate_lines.find((l) => l.id === c.estimate_line_id);
+            return { data: DB.costs.filter((c) => c.project_id === args.p && !c.archived_at && (c.share === "shown" || (mode === "at_cost" && line(c) && line(c).unit === "at_cost" && c.share !== "hidden")))
+              .map((c) => ({ id: c.id, vendor: c.vendor, spent_on: c.spent_on, total_cents: c.total_cents, is_return: !!c.is_return, attachment_id: c.attachment_id || null, attachment_mime: ((DB.attachments.find((a) => a.id === c.attachment_id) || {}).mime) || null, line_title: line(c) ? line(c).title : null, line_phase: line(c) ? line(c).phase || 1 : null, phase: c.phase || null, billed: !!c.billed_schedule_id, items: (DB.cost_lines || []).filter((x) => x.cost_id === c.id).map((x) => ({ name: x.name, cents: x.share_cents })) })) };
           }
           if (fn === "set_crew_pay") { if (ROLE !== "owner") return { data: "not_allowed" }; const pr = DB.projects.find((x) => x.id === args.p); pr.settings = Object.assign({}, pr.settings, { crew_pay: { overtime: !!args.overtime, pay: args.pay } }); return { data: "ok" }; }
           return { data: null, error: null };
