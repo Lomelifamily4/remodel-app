@@ -219,6 +219,42 @@ with sync_playwright() as p:
             if not any(x["p_activity"] == "act-deck" and x["p_entries"] == [] for x in L): errors.append(f"removed work's hours not taken off {L}")
     ctx.close()
 
+    # ---------- Today's work with no crew day: the crew buttons start one (2026-12-22); Set crew times for the rest of its days
+    ctx, pg = page_for("owner", "marc@masonpacificconstruction.com", "en")
+    pg.goto(f"http://127.0.0.1:{PORT}/#home"); pg.wait_for_timeout(900)
+    t = pg.inner_text("main")
+    if "For today's work" not in t: errors.append("home doesn't offer the crew buttons for today's work")
+    q = pg.locator("main [data-act=quick][data-k=arrived]")
+    if q.count() != 1 or not (q.get_attribute("data-id") or "").startswith("new:"): errors.append(f"Arrived isn't tied to today's work: {q.get_attribute('data-id') if q.count() else None}")
+    shot(pg, "13-today-work")
+    pg.evaluate("window.__CALLS.length=0")
+    q.click(); pg.wait_for_timeout(1200)
+    C = pg.evaluate("window.__CALLS")
+    vis = [c for c in C if c[0] == "visits" and c[1] == "insert"]
+    pub = [c for c in C if c[1] == "publish_visit_version"]
+    upd = [c for c in C if c[0] == "visits" and c[1] == "update" and (c[2] or {}).get("crew_status") == "arrived"]
+    if not vis or not pub or not upd: errors.append(f"Arrived didn't make today's crew day: insert {len(vis)} publish {len(pub)} status {len(upd)}")
+    elif pub[0][2].get("p_date") != day(pg, 0) or pub[0][2].get("p_needs_access"): errors.append(f"crew day wrong {pub[0][2]}")
+    # Set crew times for the rest of Deck labor
+    pg.reload(); pg.wait_for_timeout(1300)
+    found = False
+    for h in ["#schedule", "timeline"]:
+        if h == "timeline": pg.click("main >> text=Timeline"); pg.wait_for_timeout(600)
+        else: pg.goto(f"http://127.0.0.1:{PORT}/{h}"); pg.wait_for_timeout(800)
+        el = pg.locator("[data-act=activity][data-id=act-deck]")
+        if el.count(): el.first.click(); found = True; break
+    if found:
+        pg.wait_for_timeout(400)
+        if pg.locator("#modal #aDays").count() != 1: errors.append("no Set crew times button")
+        else:
+            pg.click("#modal #aDays"); pg.wait_for_timeout(300)
+            if "Adds" not in pg.inner_text("#modal #wdL"): errors.append("crew times sheet doesn't list days")
+            shot(pg, "14-set-times")
+            pg.evaluate("window.__CALLS.length=0"); pg.click("#modal #save"); pg.wait_for_timeout(1200)
+            n = len([c for c in pg.evaluate("window.__CALLS") if c[1] == "publish_visit_version"])
+            if n < 1: errors.append("Set crew times made no crew days")
+    ctx.close()
+
     # ---------- Lead in Spanish: hours only, can't touch a closed phase
     ctx, pg = page_for("lead", "ramon@x.com", "es-MX-SON")
     pg.goto(f"http://127.0.0.1:{PORT}/#crewhours"); pg.wait_for_timeout(900)

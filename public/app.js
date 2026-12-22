@@ -598,6 +598,13 @@
   /* --------------------------- Project */
   function heroCard() {
     const row = nextVisit();
+    const tw = isTeam() && !(row && row.cur.visit_date === today()) ? todayWork() : [];
+    if (tw.length) { const a = tw.find((x) => x.id === S.qWork) || tw[0], en = L() === "en";
+      return `<section class="hero">${HOUSE_ART}<div class="lbl">${t("today_visit")}</div>
+        <div class="big">${en ? "Today" : "Hoy"} · ${esc(fDate(today()))}</div><div>${esc(actLabel(a))}${(a.room_ids || []).length ? " · " + esc(roomsText(a.room_ids)) : ""}</div>
+        <div class="muted" style="color:#DCE7EE">${en ? "No crew time set for today. Tap On the way or Arrived and the app starts today's crew day." : "Sin horario para hoy. Toca En camino o Llegamos y la app empieza el día."}</div>
+        <div class="row"><button class="btn outline-light" data-act="activity" data-id="${a.id}">${en ? "Set crew times" : "Poner horario"}</button></div>
+        ${row ? `<div style="font-size:13px;color:#DCE7EE;border-top:1px solid rgba(255,255,255,.2);padding-top:8px">${t("next_visit")}: ${esc(fDate(row.cur.visit_date))} · ${esc(actLabel(row.act))}</div>` : ""}</section>`; }
     if (!row) return `<section class="hero">${HOUSE_ART}<div class="lbl">${t("next_visit")}</div><div class="big">${esc(t("none_scheduled"))}</div></section>`;
     const isToday = row.cur.visit_date === today();
     const acc = accessState(row);
@@ -620,14 +627,24 @@
       <button class="btn small ghost" data-act="open-thread" data-kind="crew" data-ref="${a.id}">${en ? "Chat with the team" : "Chat con el equipo"}</button></div>`).join("") || `<div class="empty">${en ? "Nothing assigned to you yet." : "Todavía no tienes trabajo asignado."}</div>`}</div>
       <div class="small">${en ? "Tap On the way, Arrived and Done for today so the family knows. Questions go to the team chat." : "Toca En camino, Llegamos y Terminamos hoy para que la familia sepa. Las preguntas van al chat con el equipo."}</div></section>`;
   }
+  // Work on the schedule today that has no crew day yet (put on the schedule from the estimate, or without times) (2026-12-22, Marc).
+  function todayWork() {
+    const td = today(), has = new Set(visitRows().filter((r) => r.cur.visit_date === td && r.v.crew_status !== "canceled").map((r) => r.v.activity_id));
+    return (S.D.activities || []).filter((a) => !a.archived_at && a.start_date && a.start_date <= td && (a.end_date || a.start_date) >= td && !["tentative", "canceled", "complete"].includes(a.status) && !(a.sub_emails || []).length && !has.has(a.id))
+      .sort((a, b) => String(a.start_date).localeCompare(String(b.start_date)));
+  }
   function quickButtons() {
-    const row = nextVisit();
-    if (!(isTeam() || isSub()) || !row) return "";
-    return `<section class="grid2">
-      <button class="btn primary quick" data-act="quick" data-k="on_the_way" data-id="${row.v.id}">${t("on_the_way")}</button>
-      <button class="btn amber quick" data-act="quick" data-k="late" data-id="${row.v.id}">${t("running_late")}</button>
-      <button class="btn primary quick" data-act="quick" data-k="arrived" data-id="${row.v.id}">${t("arrived")}</button>
-      <button class="btn green quick" data-act="quick" data-k="done" data-id="${row.v.id}">${t("done_today")}</button></section>
+    let row = nextVisit(), id = row ? row.v.id : null, forTxt = "";
+    // Nothing set up for today but work is on the schedule today: the buttons start today's crew day for that work.
+    const tw = isTeam() && !(row && row.cur.visit_date === today()) ? todayWork() : [];
+    if (tw.length) { const pick = tw.find((a) => a.id === S.qWork) || tw[0]; id = "new:" + pick.id;
+      forTxt = `<div class="small" style="margin-top:-4px">${L() === "en" ? "For today's work" : "Para el trabajo de hoy"}: <b>${esc(actLabel(pick))}</b>${tw.length > 1 ? ` · <button type="button" class="linkbtn" data-act="q-work" style="font-size:inherit">${L() === "en" ? "Change" : "Cambiar"}</button>` : ""}</div>`; }
+    if (!(isTeam() || isSub()) || !id) return "";
+    return forTxt + `<section class="grid2">
+      <button class="btn primary quick" data-act="quick" data-k="on_the_way" data-id="${id}">${t("on_the_way")}</button>
+      <button class="btn amber quick" data-act="quick" data-k="late" data-id="${id}">${t("running_late")}</button>
+      <button class="btn primary quick" data-act="quick" data-k="arrived" data-id="${id}">${t("arrived")}</button>
+      <button class="btn green quick" data-act="quick" data-k="done" data-id="${id}">${t("done_today")}</button></section>
       <div class="small" style="margin-top:-4px">${isSub() ? (L() === "en" ? "The family and the project lead see it in the app." : "La familia y el encargado lo ven en la app.") : L() === "en" ? "The family sees it here and you get a text ready to send." : "La familia lo ve aquí y se abre un texto listo para enviar."}</div>`;
   }
   function flagsCard(limit) {
@@ -3944,10 +3961,11 @@
         <div class="grid2"><label class="f">${t("shutoff")}<select class="in" id="vShut"><option value="">${t("none")}</option><option value="water">${t("water")}</option><option value="power">${t("power")}</option></select></label>
         <label class="check" style="border:0">${t("needs_access")}<input type="checkbox" id="vAccess" checked></label></div>
         <label class="check" style="border:0">${L() === "en" ? "Repeat every day through the end date" : "Repetir cada día hasta la fecha final"}<input type="checkbox" id="vRepeat"></label></section>` : v ? `<button class="btn ghost" data-go-visit="${v.id}">${L() === "en" ? "Open crew visit" : "Abrir visita"}</button>` : ""}
-      <button class="btn primary" id="save">${t("save")}</button>${editing && isTeam() ? `<button class="btn ghost" id="aRm">${L() === "en" ? "Remove this work" : "Quitar este trabajo"}</button><span class="small">${L() === "en" ? "Made it twice or by mistake? Removing takes it off the schedule. Nothing is deleted." : "¿Lo hiciste doble o por error? Quitarlo lo saca de la agenda. No se borra nada."}</span>` : ""}${editing && isTeam() && moneyReady() ? `<button class="btn ghost" id="aMoney">🔒 ${L() === "en" ? "Money & materials for this work" : "Dinero y materiales de este trabajo"} · ${fMoney(workMoney(a).A)} / ${fMoney(workMoney(a).B)}</button>` : ""}`;
+      <button class="btn primary" id="save">${t("save")}</button>${editing && isTeam() ? (() => { const left = workDaysLeft(a); return left.length ? `<button class="btn ghost" id="aDays">${L() === "en" ? `Set crew times for its days (${left.length})` : `Poner horario del equipo (${left.length})`}</button><span class="small">${L() === "en" ? "Days without a crew time don't show On the way, Arrived or Done for today until you set them." : "Los días sin horario no muestran En camino, Llegamos ni Terminamos hoy."}</span>` : ""; })() : ""}${editing && isTeam() ? `<button class="btn ghost" id="aRm">${L() === "en" ? "Remove this work" : "Quitar este trabajo"}</button><span class="small">${L() === "en" ? "Made it twice or by mistake? Removing takes it off the schedule. Nothing is deleted." : "¿Lo hiciste doble o por error? Quitarlo lo saca de la agenda. No se borra nada."}</span>` : ""}${editing && isTeam() && moneyReady() ? `<button class="btn ghost" id="aMoney">🔒 ${L() === "en" ? "Money & materials for this work" : "Dinero y materiales de este trabajo"} · ${fMoney(workMoney(a).A)} / ${fMoney(workMoney(a).B)}</button>` : ""}`;
     openModal(editing ? a.title : t("add_activity").replace("+ ", ""), html, (m) => {
       bindPills(m);
       const arm = m.querySelector("#aRm"); if (arm) arm.onclick = () => modalWorkRemove(a);
+      const ady = m.querySelector("#aDays"); if (ady) ady.onclick = () => modalWorkDays(a);
       const am = m.querySelector("#aMoney"); if (am) am.onclick = () => { closeModal(true); modalWorkMoney(a); };
       const fit = () => { const tr = val(m, "aTrade");
         m.querySelectorAll("[data-imp]").forEach((el) => { el.style.display = IMPACT[el.dataset.imp].includes(tr) ? "" : "none"; });
@@ -3982,6 +4000,34 @@
           if (val(m, "vPrep")) await translateNow({ visit_id: vr.data.id, version: p.data });
         }
         notify("schedule_new", r.data.id);
+      });
+    });
+  }
+  // Days of a work item (today on) that have no crew day yet. Sundays skipped; Saturdays counted only if asked.
+  function workDaysLeft(a, sat = true) {
+    if (!a || !a.start_date) return [];
+    const have = new Set(visitRows().filter((r) => r.v.activity_id === a.id && r.v.crew_status !== "canceled").map((r) => r.cur.visit_date)), out = [];
+    for (let d = a.start_date > today() ? a.start_date : today(); d <= (a.end_date || a.start_date) && out.length < 62; d = addDays(d, 1)) { const wd = parseD(d).getDay(); if (wd === 0 || (wd === 6 && !sat) || have.has(d)) continue; out.push(d); }
+    return out;
+  }
+  // Set crew times for the days of work that has none (2026-12-22, Marc): one crew day per day, so On the way / Arrived / Done for today,
+  // crew hours and the master schedule all work for it.
+  function modalWorkDays(a) {
+    const en = L() === "en", st = ((S.project.settings || {}).day_start || "07:00").slice(0, 5);
+    openModal(en ? `Crew times · ${actLabel(a)}` : `Horario · ${actLabel(a)}`, `<div class="grid2"><label class="f">${en ? "Crew arrives from" : "Llega desde"}<input class="in" type="time" id="wdF" value="${st}"></label><label class="f">${en ? "to" : "hasta"}<input class="in" type="time" id="wdT" value=""></label></div>
+      <label class="f">${en ? "Work until (optional)" : "Trabajan hasta (opcional)"}<input class="in" type="time" id="wdU" value=""></label>
+      <section class="card" style="padding:4px 14px;gap:0"><label class="check">${en ? "Include Saturdays" : "Incluir sábados"}<input type="checkbox" id="wdS" checked></label><label class="check">${en ? "The family needs to confirm access" : "La familia confirma el acceso"}<input type="checkbox" id="wdA"></label></section>
+      <div class="small" id="wdL"></div><button class="btn primary" id="save">${t("save")}</button>`, (m) => {
+      const days = () => workDaysLeft(a, m.querySelector("#wdS").checked);
+      const show = () => { const ds = days(); m.querySelector("#wdL").textContent = ds.length ? `${en ? "Adds" : "Agrega"} ${ds.length} ${en ? (ds.length === 1 ? "day" : "days") : (ds.length === 1 ? "día" : "días")}: ${ds.map((d) => fDate(d, { weekday: "short", month: "short", day: "numeric" })).join(", ")}` : (en ? "Every day already has a crew time." : "Todos los días ya tienen horario."); m.querySelector("#save").disabled = !ds.length; };
+      m.querySelector("#wdS").onchange = show; show();
+      m.querySelector("#save").onclick = (e) => saving(e.target, async () => {
+        for (const d of days()) {
+          const vr = await sb.from("visits").insert({ project_id: S.project.id, activity_id: a.id }).select().single(); if (vr.error) throw vr.error;
+          const p = await sb.rpc("publish_visit_version", { p_visit: vr.data.id, p_date: d, p_from: val(m, "wdF") || null, p_to: val(m, "wdT") || null, p_until: val(m, "wdU") || null, p_rooms: a.room_ids || [], p_prep: null, p_shutoff: null, p_needs_access: m.querySelector("#wdA").checked, p_note: null, p_by_phone: false });
+          if (p.error) throw p.error;
+        }
+        notify("schedule_new", a.id);
       });
     });
   }
@@ -4321,7 +4367,21 @@
   }
 
   /* --------------------------- quick buttons: logged in the chat, plus a prewritten text from the lead's phone */
+  // Start today's crew day for work that has none (team only): a visit for today at the job's start time, no access needed.
+  async function startCrewDay(actId) {
+    const a = (S.D.activities || []).find((x) => x.id === actId); if (!a) throw new Error(t("not_saved"));
+    const vr = await sb.from("visits").insert({ project_id: S.project.id, activity_id: a.id }).select().single(); if (vr.error) throw vr.error;
+    const st = ((S.project.settings || {}).day_start || "07:00").slice(0, 5);
+    const p = await sb.rpc("publish_visit_version", { p_visit: vr.data.id, p_date: today(), p_from: st, p_to: null, p_until: null, p_rooms: a.room_ids || [], p_prep: null, p_shutoff: null, p_needs_access: false, p_note: null, p_by_phone: false });
+    if (p.error) throw p.error;
+    S.D.visits = (S.D.visits || []).concat([Object.assign({}, vr.data, { current_version: p.data || 1 })]);
+    return vr.data.id;
+  }
   async function quick(key, visitId) {
+    if (String(visitId).startsWith("new:")) {
+      try { visitId = await startCrewDay(visitId.slice(4)); await loadAll(); }
+      catch (e) { console.warn(e); toast(t("not_saved")); return; }
+    }
     let eta = "";
     if (key === "late" || key === "on_the_way") {
       eta = await askTime(key === "late" ? t("eta_q") : (L() === "en" ? "Arriving around" : "Llegada aproximada"));
@@ -4674,6 +4734,7 @@
       case "rc-sel": { const st = S.rcSel || (S.rcSel = new Set()); st.has(id) ? st.delete(id) : st.add(id); render(); break; }
       case "rc-bulk": rcBulk(); break;
       case "rc-sharemode": modalReceiptShare(); break;
+      case "q-work": { const tw = todayWork(); openModal(L() === "en" ? "Which work is the crew on today?" : "¿En qué trabajo está el equipo hoy?", `<div class="list">${tw.map((a) => `<button class="item" data-qw="${a.id}"><span class="grow ttl">${esc(actLabel(a))}</span></button>`).join("")}</div>`, (m) => m.querySelectorAll("[data-qw]").forEach((b) => (b.onclick = () => { S.qWork = b.dataset.qw; closeModal(true); render(); }))); break; }
       case "rc-shareall": rcShareAll(); break;
       case "fam-rc": modalFamReceipt(id); break;
       case "hrs-csv": payrollCsv(el.dataset.from, el.dataset.to); break;
