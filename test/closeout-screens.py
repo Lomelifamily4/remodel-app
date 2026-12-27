@@ -226,6 +226,16 @@ with sync_playwright() as p:
     t = pg.inner_text("main")
     if "Send as a change order" not in t or "contract A-3" not in t: errors.append("change order step not ready after copying: " + t[t.find("2. "):t.find("2. ")+200])
     shot(pg, "13-hub-priced")
+    # Extra labor (2026-12-27): charge the days you choose as a flat line on this phase; more days worked keep the price
+    pg.click("main [data-act=extra-labor]"); pg.wait_for_timeout(300); mt = pg.inner_text("#modal")
+    if "Extra labor" not in mt or "price stays the same" not in mt or pg.input_value("#modal #xlP") != "1500": errors.append(f"extra labor sheet: rate {pg.input_value('#modal #xlP')!r} {mt[:160]!r}")
+    pg.fill("#modal #xlT", "Extra labor: grading the back yard"); pg.fill("#modal #xlN", "2"); pg.wait_for_timeout(100)
+    if "$3,000" not in pg.inner_text("#modal #xlTot"): errors.append("extra labor total: " + pg.inner_text("#modal #xlTot"))
+    shot(pg, "13b-extra-labor", False)
+    pg.evaluate("window.__CALLS.length=0"); pg.click("#modal #xlS"); pg.wait_for_timeout(1000)
+    xl = [r for r in ins(pg, "estimate_lines") if not isinstance(r, list)]
+    if not xl or not (xl[-1].get("unit") == "lump" and xl[-1].get("est_days") == 2 and xl[-1].get("unit_price_cents") == 300000 and xl[-1].get("phase") == 2 and xl[-1].get("section") == "base"): errors.append(f"extra labor line wrong: {xl}")
+    if "Extra labor: grading the back yard" not in pg.inner_text("main"): errors.append("extra labor not listed in the phase prices")
     pg.click("main [data-act=phase-co]"); pg.wait_for_timeout(300); mt = pg.inner_text("#modal")
     if "Adds this work to Kim" not in mt or "contract A-3" not in mt: errors.append("change order sheet text: " + mt[:200])
     pg.fill("#modal #coW", "Demolish and haul off the front yard hardscape")

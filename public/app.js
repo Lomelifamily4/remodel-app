@@ -3190,7 +3190,7 @@
     const card = (k, title, state, inner) => `<div class="card" style="gap:8px;${state === "now" ? "border:2px solid var(--primary)" : ""}"><div class="rowh"><b style="font-size:16px">${k}. ${title}</b>${st(state)}</div>${inner}</div>`;
     const kv = (a, b) => `<div class="rowh small"><span>${a}</span><b style="color:var(--ink);text-align:right">${b}</b></div>`;
     const p1 = card(1, en ? "Prices for this phase" : "Precios de esta fase", lines.length ? "done" : "now", lines.length
-      ? lines.map((l) => kv(esc(l.title), esc(priceTxt(l)))).join("") + `<button class="btn small ghost" data-go="estimate">${en ? "Edit prices" : "Editar precios"}</button>`
+      ? lines.map((l) => kv(esc(l.title), esc(priceTxt(l)))).join("") + `<div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn small ghost" data-go="estimate">${en ? "Edit prices" : "Editar precios"}</button>${signed ? "" : `<button class="btn small ghost" data-act="extra-labor">+ ${en ? "Extra labor" : "Mano de obra extra"}</button>`}</div>`
       : `${prev.length ? `<button class="btn primary" data-act="phase-copy">${en ? `Copy Phase ${n - 1}'s prices` : `Copiar precios de la Fase ${n - 1}`}</button><span class="small">${prev.map((l) => `${esc(l.title)} ${esc(priceTxt(l))}`).join(" · ")}. ${en ? "Change or remove any after." : "Puedes cambiarlos después."}</span>` : ""}
          <button class="btn ${prev.length ? "small ghost" : "primary"}" data-act="est-line" data-id="">+ ${en ? "Add a line" : "Agregar línea"}</button>`);
     const p2 = card(2, en ? `${esc(famName())} signs` : `${esc(famName())} firma`, signed ? "done" : !lines.length ? "later" : ag && ag.status !== "draft" ? "wait" : "now",
@@ -3205,6 +3205,43 @@
       : `${used.length ? used.map((l) => kv(esc(l.title), `${qtyTxt(lineUsed(l), l.unit)} · ${fMoney(lineEarned(l))}`)).join("") : kv(en ? "So far" : "Hasta ahora", en ? "nothing logged" : "nada registrado")}<button class="btn ${used.length ? "small ghost" : "primary"}" data-act="est-log">${en ? "Log today" : "Registrar hoy"}</button>`);
     const p4 = card(4, en ? "Final bill and close" : "Factura final y cierre", "later", `<span class="small">${en ? "When this phase is done: the checklist and buttons below." : "Al terminar: abajo."}</span>`);
     return `<section class="card" style="gap:10px"><div class="rowh"><h2>${en ? "This phase" : "Esta fase"}</h2><button class="btn small ghost" data-act="phase-rename">${en ? "Rename" : "Renombrar"}</button></div>${p1}${p2}${p3}${p4}</section>`;
+  }
+  // Extra labor (2026-12-27, Marc: "add an extra labor item to the phases. It may be less than the actual days."):
+  // a flat line for the days you choose to charge. If the crew works more days, the price stays the same
+  // (same rule as any flat line with days); their hours still count in your labor cost. Goes on this phase's change order.
+  function extraLaborRate() {
+    const ls = estBase(), f = ls.find((l) => l.unit === "lump" && flatDays(l) > 0 && Number(l.unit_price_cents) > 0), d = ls.find((l) => l.unit === "day" && Number(l.unit_price_cents) > 0);
+    return f ? Math.round(Number(f.unit_price_cents) / flatDays(f)) : d ? Number(d.unit_price_cents) : 0;
+  }
+  function modalExtraLabor() {
+    const en = L() === "en", n = curPhaseN(), nm = phaseName(n), ag = phaseAgreement(n), rate = extraLaborRate();
+    if (estStatus() === "accepted" || (ag && ag.status === "complete")) { toast(en ? `${nm} is already signed.` : "Ya está firmada."); return; }
+    const sent = ag && !["draft", "void", "declined"].includes(ag.status);
+    openModal(en ? `Extra labor · ${nm}` : `Mano de obra extra · ${nm}`, `<span class="small">${en ? `Charge for the days you choose. If the crew ends up working more days, the price stays the same. Their hours still count in your labor cost.` : "Cobra los días que elijas. Si trabajan más días, el precio no cambia."}</span>
+      <label class="f">${en ? "What the extra labor is" : "Qué es"}<textarea class="in grow oneline" id="xlT" rows="1" maxlength="300" placeholder="${en ? "Extra labor: grading and leveling the back yard" : "Mano de obra extra: nivelar el patio"}"></textarea></label>
+      <label class="f">${en ? `Details ${esc(famName())} sees (optional)` : "Detalles (opcional)"}<textarea class="in grow" id="xlD" rows="3" placeholder="${en ? "What the crew did or will do" : "Qué hizo o hará el equipo"}"></textarea></label>
+      <div class="grid2"><label class="f">${en ? "Days to charge" : "Días a cobrar"}<input class="in" id="xlN" inputmode="decimal" value="1"></label><label class="f">${en ? "Price per day ($)" : "Precio por día ($)"}<input class="in" id="xlP" inputmode="decimal" value="${rate ? rate / 100 : ""}"></label></div>
+      ${rate ? `<span class="small" style="margin-top:-6px">${en ? `Filled in from this phase's day rate (${fMoney(rate)}). Change it if you like.` : `Tarifa de la fase: ${fMoney(rate)}.`}</span>` : ""}
+      <div class="card quiet" style="gap:4px"><div class="rowh"><b>${en ? "Adds" : "Agrega"}</b><b class="num" id="xlTot">—</b></div><span class="small" id="xlSub"></span></div>
+      ${sent ? `<div class="card warnc"><span class="small" style="color:var(--ink)">${en ? `Change order A-${ag.number} was already sent without this. After adding it, send ${esc(famName())} a new change order for ${esc(nm)}.` : "La orden de cambio ya se mandó sin esto."}</span></div>` : ""}
+      <button class="btn primary" id="xlS">${en ? `Add it to ${esc(nm)}` : `Agregar a ${esc(nm)}`}</button>`, (m) => {
+      const read = () => { const d = Number(val(m, "xlN") || 0), p = toCents(val(m, "xlP") || "0"); return { d, p, tot: Math.round(d * p) }; };
+      const upd = () => { const { d, p, tot } = read(); m.querySelector("#xlTot").textContent = d > 0 && p > 0 ? fMoney(tot) : "—";
+        m.querySelector("#xlSub").textContent = d > 0 && p > 0 ? (en ? `${qtyTxt(d, "day")} × ${fMoney(p)} · flat price, on the change order with the other ${nm} prices` : `${qtyTxt(d, "day")} × ${fMoney(p)} · precio fijo`) : (en ? "Enter the days and the price per day." : "Escribe días y precio."); };
+      ["xlN", "xlP"].forEach((k) => (m.querySelector("#" + k).oninput = upd)); upd();
+      m.querySelector("#xlS").onclick = (e) => saving(e.target, async () => {
+        const title = (val(m, "xlT") || "").replace(/\s*\n+\s*/g, " ").trim(), { d, p, tot } = read();
+        if (!title) throw new Error(en ? "Say what the extra labor is." : "Escribe qué es.");
+        if (!(d > 0 && d <= 365)) throw new Error(en ? "Days to charge: more than 0, up to 365." : "Días: más de 0, hasta 365.");
+        if (!(p > 0)) throw new Error(en ? "Enter the price per day." : "Escribe el precio por día.");
+        await ensureEstimate();
+        const row = { project_id: S.project.id, section: "base", title, details: val(m, "xlD") || null, unit: "lump", unit_price_cents: tot, est_qty: 1, est_days: d, updated_at: new Date().toISOString(),
+          n: estLinesAll().filter((x) => x.section === "base").reduce((mx, x) => Math.max(mx, x.n), 0) + 1 };
+        if (n > 1) row.phase = n;
+        const r = await sb.from("estimate_lines").insert(row); if (r.error) throw r.error;
+        await loadAll(); toast("✓ " + (en ? `Added ${fMoney(tot)} to ${nm}` : `Agregado a ${nm}`));
+      });
+    });
   }
   async function phaseCopy() {
     const en = L() === "en", n = curPhaseN(), prev = prevPhaseLines(n);
@@ -4776,6 +4813,7 @@
       case "final-bill": modalFinalBill(Number(el.dataset.n) || undefined); break;
       case "phase-copy": await phaseCopy(); break;
       case "phase-co": modalPhaseCO(); break;
+      case "extra-labor": modalExtraLabor(); break;
       case "phase-rename": modalPhaseRename(); break;
       case "phase-close": modalPhaseClose(); break;
       case "phase-start": modalPhaseStart(); break;
