@@ -62,6 +62,9 @@ with sync_playwright() as p:
     for want in ["Phase 1", "Before you close it", "Every receipt sorted", "All work billed", "Final bill confirmed", "How it did", "Profit", "Close out Phase 1"]:
         if want not in t: errors.append(f"close-out page missing {want!r}")
     shot(pg, "1-checklist")
+    hd = t[t.find("How it did"):t.find("How it did")+900]
+    open(f"{OUT}/how-it-did.txt", "w").write(hd)
+    if "at cost" in hd and ("passed straight through" not in hd or "Materials and receipts" in hd): errors.append("at-cost materials still shown as a cost: " + hd[:300])
     # Sort the Chevron receipt into Gas
     pg.click("main [data-act=est-link]"); pg.wait_for_timeout(400)
     sel = pg.locator("#modal .lk2[data-id=cl1]")

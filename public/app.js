@@ -3157,20 +3157,29 @@
     const materials = costsIn.filter((c) => !isExp(c) && c.category !== "subs").reduce((s2, c) => s2 + costAmt(c), 0);
     const expTotal = Object.values(exp).reduce((s2, v) => s2 + v, 0), cost = labor + materials + subs + expTotal;
     const revenue = Math.max(billed, earned), profit = revenue - cost;
+    // Materials billed at cost pass straight through to the family (2026-12-27, Marc): shown apart, not as a cost or as earnings,
+    // and left out of the margin. Profit is the same either way.
+    const acIds = new Set(lines.filter((l) => l.unit === "at_cost").map((l) => l.id));
+    const passCost = costsIn.filter((c) => !isExp(c) && c.category !== "subs" && acIds.has(c.estimate_line_id)).reduce((s2, c) => s2 + costAmt(c), 0);
+    const passEarned = items.filter((it) => it.unit === "at_cost").reduce((s2, it) => s2 + it.earned, 0);
+    const workRev = revenue - passEarned;
     const T = estTotals();
     return { n, name: (phaseRow(n) || {}).name || "", range: phaseRange(n), billed, received, earned, owed: Math.max(0, billed - received), unbilled: Math.max(0, earned - billed),
-      labor, hours: Math.round(hours * 10) / 10, days: logsIn.length, noRate, materials, subs, exp, expTotal, cost, revenue, profit, margin: revenue ? Math.round((profit / revenue) * 100) : null,
+      labor, hours: Math.round(hours * 10) / 10, days: logsIn.length, noRate, materials, subs, exp, expTotal, cost, revenue, profit, passCost, passEarned, margin: workRev > 0 ? Math.round((profit / workRev) * 100) : revenue ? Math.round((profit / revenue) * 100) : null,
       estTotal: T.total, estMargin: T.hasCost && T.total ? Math.round(((T.total - T.cost) / T.total) * 100) : null, items, at: new Date().toISOString() };
   }
   const finalBillOf = (n) => (S.D.agreements || []).filter((a) => a.kind === "final_signoff" && ((a.body || {}).final_bill || {}).phase === n && !["void", "declined"].includes(a.status)).sort((a, b) => b.number - a.number)[0] || null;
   function reportHtml(r, en) {
     const row = (k, v, b) => `<div class="kvrow"><span>${k}</span>${b ? `<b class="num">${v}</b>` : `<span class="num">${v}</span>`}</div>`;
     const neg = (c) => (c ? "−" + fMoney(c) : fMoney(0)), sm = (c) => (c < 0 ? "−" + fMoney(-c) : fMoney(c));
+    const pass = r.passCost != null && (r.passCost || r.passEarned) ? true : false;
     return `<div class="kgrid"><div class="kpi"><span class="lbl">${en ? "Profit" : "Ganancia"}</span><b class="kbig">${sm(r.profit)}</b><span class="small">${r.margin == null ? "—" : r.margin + "%"}${r.estMargin != null ? ` · ${en ? "estimate said" : "el presupuesto decía"} ${r.estMargin}%` : ""}</span></div>
       <div class="kpi"><span class="lbl">${en ? "Billed" : "Cobrado"}</span><b class="kbig">${fMoney(r.billed)}</b><span class="small">${en ? "paid" : "pagado"} ${fMoney(r.received)}</span></div></div>
-      ${row(en ? "Work done at contract prices" : "Trabajo hecho a precio de contrato", fMoney(r.earned))}
+      ${pass ? `<div class="card quiet" style="gap:2px;margin:4px 0"><div class="kvrow"><span>${en ? `Materials billed to ${esc(famName())} at cost` : "Materiales cobrados al costo"}</span><b class="num">${fMoney(r.passEarned || r.passCost)}</b></div><span class="small">${en ? `${fMoney(r.passCost)} in receipts, passed straight through. Not a cost to you and not profit.` : "Pasan directo al cliente. No es costo ni ganancia."}</span>${r.passEarned - r.passCost > 99 || r.passCost - r.passEarned > 99 ? `<span class="small" style="color:var(--ink)">⚠ ${en ? `Billed ${fMoney(r.passEarned)} vs receipts ${fMoney(r.passCost)}` : "No coinciden"}</span>` : ""}</div>` : ""}
+      ${row(pass ? (en ? "Work done at contract prices (labor, loads)" : "Trabajo a precio de contrato") : (en ? "Work done at contract prices" : "Trabajo hecho a precio de contrato"), fMoney(r.earned - (pass ? r.passEarned : 0)))}
       ${row(en ? `Crew labor (${r.hours} h, ${r.days} ${r.days === 1 ? "day" : "days"})` : `Mano de obra (${r.hours} h, ${r.days} días)`, neg(r.labor))}
-      ${row(en ? "Materials and receipts" : "Materiales y recibos", neg(r.materials))}
+      ${pass ? (r.materials - r.passCost > 0 ? row(en ? "Materials not billed (your cost)" : "Materiales no cobrados", neg(r.materials - r.passCost)) : "") : row(en ? "Materials and receipts" : "Materiales y recibos", neg(r.materials))}
+      ${pass && (r.passEarned - r.passCost) ? row(en ? "Materials billed vs receipts" : "Diferencia en materiales", sm(r.passEarned - r.passCost)) : ""}
       ${r.subs ? row(en ? "Subcontractors" : "Subcontratistas", neg(r.subs)) : ""}
       ${row(en ? "Job expenses" : "Gastos de la obra", neg(r.expTotal))}
       ${Object.keys(r.exp || {}).map((k) => `<div class="kvrow small" style="padding-left:12px"><span>${esc(catName(k))}</span><span class="num">−${fMoney(r.exp[k])}</span></div>`).join("")}
