@@ -118,7 +118,16 @@ async function finalBillPdf(env, a, sigs, project, members) {
   const contractRef = ct ? `A-${ct.number}, signed ${new Date((ct.signed_on ? ct.signed_on + "T12:00:00Z" : ct.completed_at)).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: ct.signed_on ? "UTC" : "America/Los_Angeles" })}` : "";
   let logoPng = null;
   try { const r = env.ASSETS ? await env.ASSETS.fetch(new Request("https://assets.local/brand/mp-logo-pdf.png")) : null; if (r && r.ok) logoPng = new Uint8Array(await r.arrayBuffer()); } catch (e) {}
-  return buildFinalBillPdf(a, { co, owners: fam.map((m) => m.name || m.email), ownerEmail: (fam[0] || {}).email || "", address: project.address || (project.settings || {}).address || "", jobTitle: (a.body.final_bill || {}).job_title || "", contractRef, logoPng, sigs });
+  // Copies of the receipts billed at cost (2026-12-26): photos from storage, this job's only, JPEG/PNG, up to 40.
+  const fbx = (a.body || {}).final_bill || {}, receiptPhotos = {};
+  if (fbx.attach_receipts !== false && Array.isArray(fbx.receipts)) {
+    for (const r of fbx.receipts.slice(0, 40)) {
+      if (!isUuid(r.attachment_id)) continue;
+      try { const att = (await db(env, "GET", `attachments?id=eq.${r.attachment_id}&project_id=eq.${a.project_id}&select=storage_key,mime`))[0]; const obj = att && (await env.FILES.get(att.storage_key));
+        if (obj && /jpe?g|png/.test(att.mime || "")) receiptPhotos[r.attachment_id] = { bytes: new Uint8Array(await obj.arrayBuffer()), mime: att.mime }; } catch (e) {}
+    }
+  }
+  return buildFinalBillPdf(a, { co, owners: fam.map((m) => m.name || m.email), ownerEmail: (fam[0] || {}).email || "", address: project.address || (project.settings || {}).address || "", jobTitle: (a.body.final_bill || {}).job_title || "", contractRef, logoPng, sigs, receiptPhotos });
 }
 
 // The full California contract: signature images from storage, consents, any cancellation, the MP logo.
@@ -161,7 +170,9 @@ export async function onRequestPost({ request, env }) {
     const a = { project_id: body.project_id, number: Number(body.number) || 0, title: String(fb.name || "Final bill").slice(0, 120), status: "draft", sent_at: new Date().toISOString(),
       body: { final_bill: { name: String(fb.name || "").slice(0, 80), job_title: String(fb.job_title || "").slice(0, 120), from: fb.from || null, to: fb.to || null,
         items: (Array.isArray(fb.items) ? fb.items : []).slice(0, 60).map((it) => ({ title: String(it.title || "").slice(0, 120), qty_txt: String(it.qty_txt || "").slice(0, 40), price_txt: String(it.price_txt || "").slice(0, 60), amount_cents: Math.round(Number(it.amount_cents) || 0) })),
-        total_cents: Math.round(Number(fb.total_cents) || 0), paid_cents: Math.round(Number(fb.paid_cents) || 0), balance_cents: Math.round(Number(fb.balance_cents) || 0) } } };
+        total_cents: Math.round(Number(fb.total_cents) || 0), paid_cents: Math.round(Number(fb.paid_cents) || 0), balance_cents: Math.round(Number(fb.balance_cents) || 0),
+        receipts: (Array.isArray(fb.receipts) ? fb.receipts : []).slice(0, 80).map((r) => ({ vendor: String(r.vendor || "").slice(0, 80), date: /^\d{4}-\d{2}-\d{2}$/.test(r.date || "") ? r.date : "", cents: Math.round(Number(r.cents) || 0), attachment_id: isUuid(r.attachment_id) ? r.attachment_id : null })),
+        attach_receipts: fb.attach_receipts !== false } } };
     const pdf = await finalBillPdf(env, a, [], project, members);
     return new Response(pdf, { headers: { "content-type": "application/pdf", "content-disposition": 'inline; filename="Final-bill-preview.pdf"', "cache-control": "no-store" } });
   }

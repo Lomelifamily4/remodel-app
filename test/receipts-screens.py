@@ -112,6 +112,31 @@ with sync_playwright() as p:
     pg.click("main [data-act=rc-open-f][data-k=el5]"); pg.wait_for_timeout(500)
     if pg.locator("main .rcrow").count() < 1 or "Showing one budget" not in pg.inner_text("main"): errors.append("budget row doesn't open its receipts")
     ctx.close()
+    # Final bill (2026-12-26): at-cost receipts listed, copies attached, shared with the family when sent
+    ctx, pg = ctx_for("owner", "owner", "marc@masonpacificconstruction.com", extra=RC); into_smith(pg)
+    pg.goto(f"http://127.0.0.1:{PORT}/#closeout"); pg.wait_for_timeout(1000)
+    fb = pg.locator("main [data-act=final-bill]")
+    if fb.count() < 1: errors.append("no final bill button")
+    else:
+        fb.first.click(); pg.wait_for_timeout(500); mt = pg.inner_text("#modal")
+        for w in ["Receipts on this bill · 2", "Dixieline", "Home Depot", "Attach copies of the receipts", "Binder", "2 receipts listed on the bill"]:
+            if w not in mt: errors.append(f"final bill sheet missing {w!r}")
+        if "Chevron" in mt: errors.append("job expense receipt on the final bill")
+        shot(pg, "8-final-bill", False)
+        sent = []
+        pg.on("request", lambda r: sent.append(r.post_data) if "/api/agreement-pdf" in r.url and r.method == "POST" else None)
+        pg.uncheck("#modal #fbRc"); pg.evaluate("window.open=()=>null")
+        pg.click("#modal #fbP"); pg.wait_for_timeout(800)
+        body = json.loads(sent[-1]) if sent else {}
+        pf = body.get("preview_final_bill", {})
+        if len(pf.get("receipts", [])) != 2 or pf.get("attach_receipts") is not False: errors.append(f"preview payload receipts {pf.get('receipts')} attach {pf.get('attach_receipts')}")
+        pg.check("#modal #fbRc"); pg.evaluate("window.__CALLS.length=0"); pg.click("#modal #fbS"); pg.wait_for_timeout(1500)
+        ins = calls(pg, "agreements", "insert")
+        fbb = ((ins[-1] if ins else {}).get("body") or {}).get("final_bill", {})
+        if len(fbb.get("receipts", [])) != 2 or fbb.get("attach_receipts") is not True: errors.append(f"sent bill receipts {fbb.get('receipts')}")
+        shares = [x for x in calls(pg, "costs", "update") if x.get("share") == "shown"]
+        if len(shares) != 2: errors.append(f"bill receipts not shared with the family: {calls(pg, 'costs', 'update')}")
+    ctx.close()
     # Lead without full money on the Smith job: list yes, budgets no
     ctx, pg = ctx_for("lead2", "lead", "ramon@x.com", extra=RC); into_smith(pg)
     pg.goto(f"http://127.0.0.1:{PORT}/#receipts"); pg.wait_for_timeout(900)

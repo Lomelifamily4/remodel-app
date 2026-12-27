@@ -49,7 +49,8 @@
     return d.toLocaleTimeString(locale(), { hour: "numeric", minute: m ? "2-digit" : undefined });
   }
   const fWin = (a, b) => (a ? fTime(a) + (b ? "–" + fTime(b) : "") : "");
-  const fMoney = (c) => (c == null ? "—" : "$" + (Number(c) / 100).toLocaleString("en-US", { minimumFractionDigits: 0, maximumFractionDigits: 2 }));
+  // Whole dollars stay short ($298); anything with cents always shows two digits ($512.40, never $512.4).
+  const fMoney = (c) => { if (c == null) return "—"; const v = Number(c) / 100, cents = Math.round(Math.abs(Number(c))) % 100 !== 0; return (v < 0 ? "-$" : "$") + Math.abs(v).toLocaleString("en-US", { minimumFractionDigits: cents ? 2 : 0, maximumFractionDigits: 2 }); };
   const toCents = (v) => Math.round(parseFloat(String(v).replace(/[^0-9.]/g, "")) * 100) || 0;
   const fAgo = (iso) => new Date(iso).toLocaleString(locale(), { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
   const nameOf = (email) => { const m = S.D.members.find((x) => x.email === email); return m ? (m.name || email.split("@")[0]) : (email || "").split("@")[0]; };
@@ -3319,9 +3320,17 @@
     // A closed phase bills from its saved report (its own lines and dates); paid so far is live while no later phase has started.
     const r = closedRep ? Object.assign({}, closedRep, { received: curPhaseN() === n ? phaseReport(n).received : closedRep.received || 0, range: closedRep.range || phaseRange(n) }) : phaseReport(n);
     const bill = closedRep ? { rows: [], days: [] } : billableRows();
+    // Receipts billed at cost in this phase (2026-12-26, Marc): listed on the bill, with copies of the photos at the end.
+    const acLines = (S.D.estLines || []).filter((l) => l.unit === "at_cost" && (Number(l.phase) || 1) === n);
+    const recs = (S.D.costs || []).filter((c) => !c.archived_at && acLines.some((l) => l.id === c.estimate_line_id)).sort((x, y) => String(costDay(x) || "").localeCompare(String(costDay(y) || "")))
+      .map((c) => { const a2 = (S.D.attachments || []).find((x) => x.id === c.attachment_id); return { id: c.id, line_id: c.estimate_line_id, vendor: c.vendor || "", date: costDay(c) || "", cents: costAmt(c), attachment_id: c.attachment_id || null, mime: (a2 && a2.mime) || "" }; });
+    const recFor = (title) => { const l = acLines.find((x) => x.title === title); return l ? recs.filter((x) => x.line_id === l.id) : []; };
+    // Estimated loads or days not logged yet aren't billed: say so before sending.
+    const short = closedRep ? [] : (S.D.estLines || []).filter((l) => !l.archived_at && l.section === "base" && l.status !== "declined" && (Number(l.phase) || 1) === n && estCounts(l.unit) && !asNeeded(l) && lineUsed(l) < Number(l.est_qty || 0) - 1e-9);
     const items = r.items.filter((it) => it.earned).map((it) => { const cnt = estCounts(it.unit);
       return { title: it.title, qty_txt: cnt ? qtyTxt(it.used, it.unit) : it.unit === "at_cost" ? "" : "1", price_txt: cnt ? `${fMoney(it.price)} ${unitTxt(it.unit)}` : it.unit === "at_cost" ? "at cost, with receipts" : "flat",
-        detail: cnt ? `${qtyTxt(it.used, it.unit)} × ${fMoney(it.price)}` : it.unit === "at_cost" ? "at cost, receipts in the app" : "flat price", amount_cents: it.earned }; });
+        detail: cnt ? `${qtyTxt(it.used, it.unit)} × ${fMoney(it.price)}` : it.unit === "at_cost" ? (recFor(it.title).length ? `at cost, ${recFor(it.title).length} receipts listed on the bill` : "at cost, receipts in the app") : "flat price", amount_cents: it.earned }; });
+    items.forEach((it) => { if (it.price_txt === "at cost, with receipts" && recFor(it.title).length) it.price_txt = `at cost, ${recFor(it.title).length} receipts`; });
     // Flat items (like the restroom) only count as earned once billed; ones not billed yet go on the bill too, so it matches the request.
     bill.rows.filter((x) => x.kind === "flat").forEach((x) => { const it = items.find((i2) => i2.title === x.l.title && i2.price_txt === "flat");
       if (!it) items.push({ title: x.l.title, qty_txt: "1", price_txt: "flat", detail: "flat price", amount_cents: x.cents }); else it.amount_cents = Number(it.amount_cents || 0) + x.cents; });
@@ -3333,13 +3342,20 @@
       <div class="card" style="gap:6px">${items.map((it) => `<div class="kvrow"><span>${esc(it.title)}<br><span class="small">${esc(it.detail)}</span></span><b class="num">${fMoney(it.amount_cents)}</b></div>`).join("") || `<span class="muted">${en ? "No work logged in this phase yet." : "Nada registrado aún."}</span>`}
         <div class="kvrow"><span>${en ? `Total for ${nm}` : `Total de ${nm}`}</span><b class="num">${fMoney(total)}</b></div><div class="kvrow"><span>${en ? "Paid so far" : "Pagado"}</span><span class="num">${fMoney(paid)}</span></div><div class="kvrow"><b>${en ? "Balance due" : "Saldo"}</b><b class="num" style="font-size:17px">${fMoney(bal)}</b></div></div>
       ${unb ? `<div class="card warnc" style="gap:4px"><b>${fMoney(unb)} ${en ? "of work isn't billed yet." : "sin cobrar."}</b><span class="small" style="color:var(--ink)">${en ? "It's billed and requested when you send. Nothing is billed twice." : "Se cobra al mandar. Nada se cobra dos veces."}</span></div>` : ""}
+      ${short.length ? `<div class="card warnc" style="gap:6px"><b>${en ? "Check before sending: not everything estimated is logged" : "Revisa: no todo está registrado"}</b>${short.map((l) => `<span class="small" style="color:var(--ink)">${esc(l.title)}: ${qtyTxt(lineUsed(l), l.unit)} ${en ? "of" : "de"} ${qtyTxt(Number(l.est_qty), l.unit)} ${en ? "logged" : "registrados"}</span>`).join("")}<span class="small" style="color:var(--ink)">${en ? "Only what's logged is billed. Log the rest first if it was done." : "Solo se cobra lo registrado."}</span><button type="button" class="btn small ghost" id="fbLog" style="align-self:flex-start">${en ? "Log the work done" : "Registrar lo trabajado"}</button></div>` : ""}
+      ${recs.length ? `<div class="card" style="gap:6px"><div class="kvrow"><b>${en ? `Receipts on this bill · ${recs.length}` : `Recibos en la factura · ${recs.length}`}</b><b class="num">${fMoney(recs.reduce((s2, x) => s2 + x.cents, 0))}</b></div>
+        ${recs.map((x) => `<div class="kvrow"><span class="small">${esc(x.date ? fDate(x.date, { month: "short", day: "numeric" }) : "—")} · ${esc(x.vendor || "—")}${x.attachment_id ? "" : (en ? " · no photo" : " · sin foto")}</span><span class="num small">${fMoney(x.cents)}</span></div>`).join("")}
+        <label class="check" style="border:0;padding:4px 0">${en ? "Attach copies of the receipts at the end of the PDF" : "Agregar copias de los recibos al final del PDF"}<input type="checkbox" id="fbRc" checked></label>
+        ${rcShareMode() !== "none" ? `<label class="check" style="border:0;padding:4px 0">${en ? `Also show these receipts in ${esc(famName())}'s Binder` : "También mostrarlos en su Binder"}<input type="checkbox" id="fbSh" checked></label>` : ""}
+        <span class="small">${en ? "Only receipts on the at-cost line are billed. Job expenses (gas, food, tools) never are. Move a receipt in Office > Receipts if it's in the wrong place." : "Solo se cobran los recibos de la línea al costo."}</span></div>` : ""}
       <span class="small">${en ? `How to pay on the bill: Zelle is currently the suggested payment method (${esc(coDetails().zelle || coDetails().phone || "")}).` : "Forma de pago: Zelle es el método sugerido."}${coOwner() ? ` <a href="#" id="fbZ">${en ? "Change" : "Cambiar"}</a>` : ""}</span>
       <button class="btn ghost" id="fbP">${ic("file", 18, 2)} ${en ? "Preview the final bill" : "Vista previa"}</button>
       <button class="btn primary" id="fbS">${unb ? (en ? `Send and request ${fMoney(unb)}` : `Mandar y pedir ${fMoney(unb)}`) : (en ? "Send the final bill" : "Mandar la factura final")}</button>`, (m) => {
+      const lg = m.querySelector("#fbLog"); if (lg) lg.onclick = () => { closeModal(true); modalEstLog(); };
       const z = m.querySelector("#fbZ"); if (z) z.onclick = (e) => { e.preventDefault(); closeModal(true); modalContractDetails(() => modalFinalBill()); };
       const row = () => { const num = ((S.D.agreements || []).reduce((mx, a) => Math.max(mx, a.number), 0) || 0) + 1;
         return { project_id: S.project.id, number: num, level: 1, kind: "final_signoff", audience: "money", title: `${nm}: final bill`.slice(0, 120), summary, amount_cents: 0,
-          body: { final_bill: { phase: n, name: nm, job_title: S.project.name, pay: { zelle: coDetails().zelle || coDetails().phone || "", venmo: coDetails().venmo || "", legal_name: coDetails().legal_name || "" }, items, total_cents: total, paid_cents: paid, balance_cents: bal, from: r.range.from, to: today() } }, rules: (S.project.settings || {}).agreement_rules || "california" }; };
+          body: { final_bill: { phase: n, name: nm, job_title: S.project.name, pay: { zelle: coDetails().zelle || coDetails().phone || "", venmo: coDetails().venmo || "", legal_name: coDetails().legal_name || "" }, items, total_cents: total, paid_cents: paid, balance_cents: bal, from: r.range.from, to: today(), receipts: recs.map(({ id, vendor, date, cents, attachment_id, mime }) => ({ id, vendor, date, cents, attachment_id, mime })), attach_receipts: !(m.querySelector("#fbRc") && !m.querySelector("#fbRc").checked) } }, rules: (S.project.settings || {}).agreement_rules || "california" }; };
       // Preview: built on the server from what would be sent; nothing is saved.
       m.querySelector("#fbP").onclick = async (e) => { const b = e.currentTarget, old = b.innerHTML; b.disabled = true; b.textContent = "…";
         try { const { data } = await sb.auth.getSession(); const tok = data && data.session && data.session.access_token, rw = row();
@@ -3351,6 +3367,7 @@
       m.querySelector("#fbS").onclick = (e) => saving(e.target, async () => {
         if (!items.length) throw new Error(en ? "Nothing to put on the bill yet." : "Nada que facturar.");
         if (bill.rows.length) await billRows(bill.rows, bill.days);
+        const fsh = m.querySelector("#fbSh"); if (fsh && fsh.checked) for (const x of recs) { const c = (S.D.costs || []).find((y) => y.id === x.id); const ch = c ? rcShareRow(c, true) : {}; if (Object.keys(ch).length) await sb.from("costs").update(ch).eq("id", x.id); }
         const ins = await sb.from("agreements").insert(row()).select().single(); if (ins.error) throw ins.error; const id = ins.data.id;
         const s2 = await sb.rpc("send_agreement", { p_id: id, p_name: S.myName || S.email, p_signature: null, p_device: navigator.userAgent.slice(0, 180) });
         if (s2.error || !(s2.data || {}).ok) throw s2.error || new Error(t("not_saved"));

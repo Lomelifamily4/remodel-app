@@ -19,5 +19,21 @@ writeFileSync("/tmp/final-bill-z.pdf", z);
 if (!execSync("pdftotext -raw /tmp/final-bill-z.pdf -").toString().replace(/\s+/g, " ").includes("send to pay@masonpacific.com")) bad.push("Zelle field not used");
 if (!execSync("pdftotext -raw /tmp/final-bill-z.pdf -").toString().replace(/\s+/g, " ").includes("Or Venmo: @MasonPacific")) bad.push("Venmo line missing");
 if (T.includes("Venmo")) bad.push("Venmo shown without a handle");
+// Receipts billed at cost (2026-12-26): listed with a total, copies at the end (two per page); no photo = a note.
+const rx = { ...a, body: { final_bill: { ...a.body.final_bill, items: [...items, { title: "Materials", qty_txt: "", price_txt: "at cost, 3 receipts", amount_cents: 103320 }],
+  receipts: [{ vendor: "Dixieline", date: "2026-12-20", cents: 51240, attachment_id: "11111111-1111-4111-8111-111111111111" }, { vendor: "Home Depot", date: "2026-12-21", cents: 29800, attachment_id: null }, { vendor: "Lowe's", date: "2026-12-22", cents: 22280, attachment_id: "22222222-2222-4222-8222-222222222222" }], attach_receipts: true } } };
+const jpg = readFileSync("test/fixtures-receipt.jpg");
+const rp = await buildFinalBillPdf(rx, { co, owners: ["Adam"], receiptPhotos: { "11111111-1111-4111-8111-111111111111": { bytes: jpg, mime: "image/jpeg" }, "22222222-2222-4222-8222-222222222222": { bytes: jpg, mime: "image/jpeg" } } });
+writeFileSync("/tmp/final-bill-receipts.pdf", rp);
+const RT = execSync("pdftotext -raw /tmp/final-bill-receipts.pdf -").toString().replace(/\s+/g, " ");
+for (const w of ["Materials at cost: receipts", "1. Dixieline", "2. Home Depot", "3. Lowe's", "$512.40", "Receipts total", "$1,033.20", "Receipt copies", "No photo of this receipt on file", "Copies of these receipts are attached"]) if (!RT.includes(w)) bad.push("receipts: missing " + w);
+const pagesR = Number((execSync("pdfinfo /tmp/final-bill-receipts.pdf").toString().match(/Pages:\s+(\d+)/) || [])[1]);
+const imgs = execSync("pdfimages -list /tmp/final-bill-receipts.pdf").toString().split("\n").filter((l) => /jpeg|image/.test(l)).length;
+if (imgs < 2) bad.push(`receipt photos not embedded (${imgs})`);
+const nope = await buildFinalBillPdf({ ...rx, body: { final_bill: { ...rx.body.final_bill, attach_receipts: false } } }, { co, owners: ["Adam"] });
+writeFileSync("/tmp/final-bill-nocopies.pdf", nope);
+const NT = execSync("pdftotext -raw /tmp/final-bill-nocopies.pdf -").toString();
+if (NT.includes("Receipt copies") || !NT.includes("Dixieline")) bad.push("attach off: copies still added or list missing");
+console.log(`receipts bill: ${pagesR} pages`);
 if (miss.length || bad.length) { console.log("FINAL BILL PDF FAIL:", miss.join(" | "), bad.join(" | ")); process.exit(1); }
 console.log(`FINAL BILL PDF OK (${pdf.length} bytes)`);
