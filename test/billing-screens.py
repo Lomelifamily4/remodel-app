@@ -22,7 +22,8 @@ with sync_playwright() as p:
     def ctx_for(multi, role, me, extra=""):
         ctx = b.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2, timezone_id="UTC")
         ctx.add_init_script(f"window.__MULTI={json.dumps(multi)};window.__ROLE='{role}';window.__ME='{me}';window.__LANG='en';window.__EST='accepted';{extra}localStorage.clear();")
-        ctx.route("**/api/**", lambda r: r.fulfill(status=200, content_type="application/json", body='{"ok":true}'))
+        PDF = open(os.path.join(ROOT, "test", "fixtures-final-bill.pdf"), "rb").read()
+        ctx.route("**/api/**", lambda r: r.fulfill(status=200, content_type="application/pdf", body=PDF) if "agreement-pdf" in r.request.url else r.fulfill(status=200, content_type="application/json", body='{"ok":true}'))
         ctx.route("https://fonts.googleapis.com/**", lambda r: r.fulfill(status=200, content_type="text/css", body=""))
         pg = ctx.new_page(); tag = multi
         pg.on("console", lambda m, tag=tag: errors.append(f"{tag} console: {m.text}") if m.type == "error" else None)
@@ -66,6 +67,21 @@ with sync_playwright() as p:
     else: errors.append("no bills to open")
     if not pg.locator("main [data-act=pay-received]").count(): errors.append("no I received it on waiting bills")
     pg.evaluate("document.querySelector('details.card') && (document.querySelector('details.card').open = true)"); shot(pg, "3-billing-earlier")
+    # PDFs open inside the app (a home-screen app blocks new tabs): the sent final bill, then the preview
+    pg.click("main [data-act=bill-pdf]"); pg.wait_for_timeout(2500)
+    if not pg.locator("#pdfLayer #pdfBox canvas").count(): errors.append("final bill PDF didn't show in the app: " + (pg.inner_text("#pdfLayer")[:200] if pg.locator("#pdfLayer").count() else "no layer"))
+    shot(pg, "6-pdf-sheet", False); pg.click("#pdfLayer [data-px]"); pg.wait_for_timeout(300)
+    ctx.close()
+    ctx, pg = ctx_for("owner", "owner", "marc@masonpacificconstruction.com", "window.__FLAT_DAYS=true;window.__RCP=true;"); into_smith(pg)
+    t = go(pg, "billing")
+    if "Make the final bill" not in t: errors.append("no Make the final bill on Billing")
+    pg.click("main [data-act=final-bill]"); pg.wait_for_timeout(600)
+    pg.click("#modal #fbP"); pg.wait_for_timeout(2500)
+    if not pg.locator("#pdfLayer #pdfBox canvas").count(): errors.append("preview didn't show in the app: " + (pg.inner_text("#pdfLayer")[:200] if pg.locator("#pdfLayer").count() else "no layer"))
+    shot(pg, "7-preview", False)
+    pg.click("#pdfLayer [data-px]"); pg.wait_for_timeout(400)
+    if not pg.locator("#modal #fbS").count(): errors.append("closing the preview didn't leave the final bill sheet open")
+    if not pg.locator("#modal #fbS").count(): errors.append("closing the preview didn't go back to the final bill")
     ctx.close()
 
     # Family: Your money first, one Pay card on home

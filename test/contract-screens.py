@@ -93,6 +93,7 @@ with sync_playwright() as p:
         if pg.input_value("#modal #phc_0") != "After demolition": errors.append("caption lost when un-picking")
     else: errors.append("mock has no job photos to pick")
     pg.click("#modal #ctPrev"); pg.wait_for_timeout(900)
+    if pg.locator("#pdfLayer").count(): pg.click("#pdfLayer [data-px]"); pg.wait_for_timeout(200)
     ins = pg.evaluate("window.__CALLS.filter(c => c[0]==='agreements' && c[1]==='insert').map(c => c[2])")
     if not ins: errors.append("preview didn't save a draft")
     else:

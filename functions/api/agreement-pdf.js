@@ -1,7 +1,7 @@
 // POST /api/agreement-pdf {agreement_id, email?}
 // Makes the agreement's PDF from its locked content (so every copy is identical). Only people who can see the agreement get it.
 // With email: true and a complete agreement, it emails the PDF to the family and the team.
-import { json, bearer, db, asUser, isUuid, configured, sendEmail, emailHtml, rpcAsUser, escHtml } from "../../lib/server.js";
+import { json, bearer, db, asUser, isUuid, configured, sendEmail, emailHtml, rpcAsUser, escHtml, photoForPdf } from "../../lib/server.js";
 import { PDFDocument, StandardFonts, rgb } from "../../lib/vendor/pdf-lib.esm.min.js";
 import { buildContractPdf } from "../../lib/contract-pdf.js";
 import { buildFinalBillPdf } from "../../lib/final-bill-pdf.js";
@@ -121,11 +121,12 @@ async function finalBillPdf(env, a, sigs, project, members) {
   // Copies of the receipts billed at cost (2026-12-26): photos from storage, this job's only, JPEG/PNG, up to 40.
   const fbx = (a.body || {}).final_bill || {}, receiptPhotos = {};
   if (fbx.attach_receipts !== false && Array.isArray(fbx.receipts)) {
-    for (const r of fbx.receipts.slice(0, 40)) {
-      if (!isUuid(r.attachment_id)) continue;
+    // All at once (not one by one), each made PDF-sized, so a bill with many receipts builds in seconds.
+    await Promise.all(fbx.receipts.slice(0, 40).filter((r) => isUuid(r.attachment_id)).map(async (r) => {
       try { const att = (await db(env, "GET", `attachments?id=eq.${r.attachment_id}&project_id=eq.${a.project_id}&select=storage_key,mime`))[0]; const obj = att && (await env.FILES.get(att.storage_key));
-        if (obj && /jpe?g|png/.test(att.mime || "")) receiptPhotos[r.attachment_id] = { bytes: new Uint8Array(await obj.arrayBuffer()), mime: att.mime }; } catch (e) {}
-    }
+        if (!obj || !/^image\//.test(att.mime || "")) return;
+        const ph = await photoForPdf(env, new Uint8Array(await obj.arrayBuffer()), att.mime); if (ph) receiptPhotos[r.attachment_id] = ph; } catch (e) {}
+    }));
   }
   return buildFinalBillPdf(a, { co, owners: fam.map((m) => m.name || m.email), ownerEmail: (fam[0] || {}).email || "", address: project.address || (project.settings || {}).address || "", jobTitle: (a.body.final_bill || {}).job_title || "", contractRef, logoPng, sigs, receiptPhotos });
 }

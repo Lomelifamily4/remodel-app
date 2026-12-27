@@ -2461,16 +2461,43 @@
       box.querySelector("button").onclick = () => { openAgreementPdf(a); end(0); };
     }
   }
+  // PDFs open inside the app (2026-12-27, Marc: "I click but nothing happens"): a phone home-screen app blocks new tabs, so
+  // a sheet shows "Building…", then the pages, with Download / Share. getBytes() returns the PDF's bytes.
+  function pdfSheet(title, getBytes, fileName) {
+    // Its own layer on top of whatever sheet is open (a sign sheet, the final bill, a contract draft), so closing it goes back
+    // to that sheet with nothing lost. Closes with the X at the top right.
+    const en = L() === "en", old = document.getElementById("pdfLayer"); if (old) old.remove();
+    const m = document.createElement("div"); m.className = "modal"; m.id = "pdfLayer"; m.style.zIndex = "1000";
+    m.innerHTML = `<div class="sheet" role="dialog" aria-modal="true" aria-label="${esc(title)}"><header><h2>${esc(title)}</h2><button class="iconbtn" data-px aria-label="${esc(t("close"))}">${ic("x", 22, 2)}</button></header><div class="body" style="display:flex;flex-direction:column;gap:12px">
+      <div id="pdfBox" style="max-height:62vh;overflow:auto;background:#EEF1F4;border-radius:12px;padding:8px"><div class="small" style="padding:18px;text-align:center">${en ? "Building the PDF… With receipt photos this can take up to 30 seconds." : "Haciendo el PDF… Con fotos puede tardar hasta 30 segundos."}</div></div>
+      <div class="grid2"><button class="btn ghost" id="pdfDl" disabled>${en ? "Download" : "Descargar"}</button><button class="btn ghost" id="pdfSh" disabled>${en ? "Share or save" : "Compartir o guardar"}</button></div></div></div>`;
+    document.body.appendChild(m); const prevOv = document.body.style.overflow; document.body.style.overflow = "hidden";
+    let url = null; const close = () => { m.remove(); if (url) setTimeout(() => URL.revokeObjectURL(url), 60000); document.body.style.overflow = document.getElementById("modal") ? "hidden" : prevOv === "hidden" ? "" : prevOv; };
+    m.querySelector("[data-px]").onclick = close;
+    const box = m.querySelector("#pdfBox");
+    (async () => {
+      try {
+        const bytes = await Promise.race([getBytes(), new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), 90000))]);
+        const blob = new Blob([bytes], { type: "application/pdf" }); url = URL.createObjectURL(blob); const file = (() => { try { return new File([blob], fileName, { type: "application/pdf" }); } catch (e) { return null; } })();
+        const dl = m.querySelector("#pdfDl"), sh = m.querySelector("#pdfSh"); dl.disabled = false; sh.disabled = false;
+        dl.onclick = () => { const l = document.createElement("a"); l.href = url; l.download = fileName; document.body.appendChild(l); l.click(); l.remove(); };
+        sh.onclick = async () => { try { if (file && navigator.canShare && navigator.canShare({ files: [file] })) await navigator.share({ files: [file], title: fileName }); else window.open(url, "_blank") || dl.onclick(); } catch (e) {} };
+        try {
+          const lib = await import("/vendor/pdfjs/pdf.min.mjs"); lib.GlobalWorkerOptions.workerSrc = "/vendor/pdfjs/pdf.worker.min.mjs";
+          const pdf = await lib.getDocument({ data: bytes.slice(0), isEvalSupported: false, standardFontDataUrl: "/vendor/pdfjs/standard_fonts/" }).promise;
+          box.innerHTML = ""; const w = Math.max(240, box.clientWidth - 16), dpr = Math.min(2, window.devicePixelRatio || 1);
+          for (let i = 1; i <= pdf.numPages; i++) { if (!box.isConnected) break; const pg = await pdf.getPage(i), v1 = pg.getViewport({ scale: 1 }), v = pg.getViewport({ scale: (w / v1.width) * dpr });
+            const c = document.createElement("canvas"); c.width = v.width; c.height = v.height; c.style.cssText = `width:${w}px;display:block;margin:0 auto 8px;background:#fff`; box.appendChild(c); await pg.render({ canvasContext: c.getContext("2d"), viewport: v }).promise; }
+        } catch (e) { console.warn(e); box.innerHTML = `<div class="small" style="padding:18px;text-align:center">${en ? "The PDF is ready. Tap Download or Share to open it." : "El PDF está listo. Toca Descargar o Compartir."}</div>`; }
+      } catch (e) { console.warn(e); box.innerHTML = `<div class="small" style="padding:18px;text-align:center;color:var(--err)">${en ? (String(e && e.message) === "timeout" ? "It's taking too long. Close this and try again in a minute." : "The PDF couldn't be built. Close this and try again.") : "No se pudo hacer el PDF. Intenta otra vez."}</div>`; }
+    })();
+  }
   async function openAgreementPdf(a) {
     const en = L() === "en"; S.openedPdf = S.openedPdf || {}; S.openedPdf[a.id] = true;
-    try {
-      const { data } = await sb.auth.getSession(); const tok = data && data.session && data.session.access_token;
-      const r = await fetch("/api/agreement-pdf", { method: "POST", headers: { authorization: "Bearer " + tok, "content-type": "application/json" }, body: JSON.stringify({ agreement_id: a.id }) });
-      if (!r.ok) throw new Error();
-      const url = URL.createObjectURL(await r.blob()); const w = window.open(url, "_blank");
-      if (!w) { const l = document.createElement("a"); l.href = url; l.download = `Agreement-A-${a.number}.pdf`; document.body.appendChild(l); l.click(); l.remove(); }
-    } catch (e) { toast(en ? "The PDF didn't open. Try again." : "No se abrió el PDF."); }
+    const fb = a.kind === "final_signoff" && (a.body || {}).final_bill;
+    pdfSheet(fb ? (en ? `Final bill A-${a.number}` : `Factura final A-${a.number}`) : `A-${a.number} · ${a.title || ""}`, () => agreementPdfBytes(a), `${fb ? "Final-bill" : "Agreement"}-A-${a.number}.pdf`);
   }
+
 
   /* --------------------------- Files and money */
   /* --------------------------- Office: the team's hub (owner, admin, lead). The family, designer and subs keep "Agreements". */
@@ -3228,8 +3255,8 @@
         <span class="small">${fMoney(F.total_cents)} ${en ? "total" : "total"}${(F.receipts || []).length ? ` · ${(F.receipts || []).length} ${en ? "receipts attached" : "recibos"}` : ""} · ${en ? "emailed to" : "enviada a"} ${esc(famName())}${fb.sent_at ? " " + esc(fDate(String(fb.sent_at).slice(0, 10), { month: "short", day: "numeric" })) : ""}</span>
         <button class="btn ghost" data-act="bill-pdf" data-id="${fb.id}">${ic("file", 16, 2)} ${en ? "Open or download the PDF" : "Abrir o descargar el PDF"}</button>
         <span class="small">${en ? "Saved for good with the job. It stays here after the phase is closed." : "Se guarda para siempre con la obra."}</span></section>`; }
-    if (!open || !hasPhases()) return "";
-    return `<section class="card" style="gap:6px"><h2>${en ? `Bill the whole ${phaseName(n)}` : `Cobrar toda la ${phaseName(n)}`}</h2><span class="small">${en ? `One step: bills everything not billed yet, emails ${famName()} the letterhead PDF with every receipt, and puts it in their Binder to pay.` : "Un paso: cobra lo que falta y manda el PDF con todos los recibos."}</span>
+    if (!open) return "";
+    return `<section class="card" style="gap:6px"><h2>${hasPhases() ? (en ? `Bill the whole ${phaseName(n)}` : `Cobrar toda la ${phaseName(n)}`) : (en ? "Bill the whole job" : "Cobrar toda la obra")}</h2><span class="small">${en ? `One step: bills everything not billed yet, emails ${famName()} the letterhead PDF with every receipt, and puts it in their Binder to pay.` : "Un paso: cobra lo que falta y manda el PDF con todos los recibos."}</span>
       <button class="btn primary" data-act="final-bill" data-n="${n}">${en ? "Make the final bill" : "Hacer la factura final"}</button></section>`;
   }
   function modalBill(sid) {
@@ -3531,13 +3558,11 @@
         return { project_id: S.project.id, number: num, level: 1, kind: "final_signoff", audience: "money", title: `${nm}: final bill`.slice(0, 120), summary, amount_cents: 0,
           body: { final_bill: { phase: n, name: nm, job_title: S.project.name, pay: { zelle: coDetails().zelle || coDetails().phone || "", venmo: coDetails().venmo || "", legal_name: coDetails().legal_name || "" }, items, total_cents: total, paid_cents: paid, balance_cents: bal, from: r.range.from, to: today(), receipts: recs.map(({ id, vendor, date, cents, attachment_id, mime }) => ({ id, vendor, date, cents, attachment_id, mime })), attach_receipts: !(m.querySelector("#fbRc") && !m.querySelector("#fbRc").checked) } }, rules: (S.project.settings || {}).agreement_rules || "california" }; };
       // Preview: built on the server from what would be sent; nothing is saved.
-      m.querySelector("#fbP").onclick = async (e) => { const b = e.currentTarget, old = b.innerHTML; b.disabled = true; b.textContent = "…";
-        try { const { data } = await sb.auth.getSession(); const tok = data && data.session && data.session.access_token, rw = row();
+      m.querySelector("#fbP").onclick = () => { const rw = row();
+        pdfSheet(en ? "Final bill preview" : "Vista previa", async () => { const { data } = await sb.auth.getSession(); const tok = data && data.session && data.session.access_token;
           const r2 = await fetch("/api/agreement-pdf", { method: "POST", headers: { authorization: "Bearer " + tok, "content-type": "application/json" }, body: JSON.stringify({ project_id: S.project.id, number: rw.number, preview_final_bill: rw.body.final_bill }) });
-          if (!r2.ok) throw new Error(); const url = URL.createObjectURL(await r2.blob()); const w = window.open(url, "_blank");
-          if (!w) { const l = document.createElement("a"); l.href = url; l.download = "Final-bill-preview.pdf"; document.body.appendChild(l); l.click(); l.remove(); }
-        } catch (er) { toast(en ? "The preview didn't open. Try again." : "No se abrió la vista previa."); }
-        b.disabled = false; b.innerHTML = old; };
+          if (!r2.ok) throw new Error("pdf " + r2.status); return new Uint8Array(await r2.arrayBuffer()); }, "Final-bill-preview.pdf");
+      };
       m.querySelector("#fbS").onclick = (e) => saving(e.target, async () => {
         if (!items.length) throw new Error(en ? "Nothing to put on the bill yet." : "Nada que facturar.");
         if (bill.rows.length) await billRows(bill.rows, bill.days);

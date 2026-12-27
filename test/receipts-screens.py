@@ -127,6 +127,7 @@ with sync_playwright() as p:
         pg.on("request", lambda r: sent.append(r.post_data) if "/api/agreement-pdf" in r.url and r.method == "POST" else None)
         pg.uncheck("#modal #fbRc"); pg.evaluate("window.open=()=>null")
         pg.click("#modal #fbP"); pg.wait_for_timeout(800)
+        if pg.locator("#pdfLayer").count(): pg.click("#pdfLayer [data-px]"); pg.wait_for_timeout(200)
         body = json.loads(sent[-1]) if sent else {}
         pf = body.get("preview_final_bill", {})
         if len(pf.get("receipts", [])) != 2 or pf.get("attach_receipts") is not False: errors.append(f"preview payload receipts {pf.get('receipts')} attach {pf.get('attach_receipts')}")

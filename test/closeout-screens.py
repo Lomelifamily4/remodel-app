@@ -207,6 +207,7 @@ with sync_playwright() as p:
     if not tot or not req or tot.group(1) != req.group(1): errors.append(f"bill total and request differ: {tot and tot.group(1)} vs {req and req.group(1)}")
     shot(pg, "3b-final-bill-one-step", False)
     pg.click("#modal #fbP"); pg.wait_for_timeout(700)
+    if pg.locator("#pdfLayer").count(): pg.click("#pdfLayer [data-px]"); pg.wait_for_timeout(200)
     if not PREV or PREV[-1]["preview_final_bill"]["items"] == [] or "qty_txt" not in PREV[-1]["preview_final_bill"]["items"][0]: errors.append(f"preview not asked right: {PREV[-1] if PREV else None}")
     if [a for a in ins(pg, "agreements") if a.get("kind") == "final_signoff"]: errors.append("preview saved an agreement")
     if not pg.locator("#modal #fbS").count(): errors.append("preview closed the sheet")
