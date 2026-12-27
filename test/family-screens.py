@@ -57,7 +57,7 @@ with sync_playwright() as p:
         if en:
             if pg.locator("main details summary").count(): pg.locator("main details summary").first.click(); pg.wait_for_timeout(150)
             pg.locator("main [data-act=agreement]").first.click(); pg.wait_for_timeout(300); assert pg.locator("#modal").count() == 1, "sign didn't open"; pg.click("#modal [data-x]"); pg.wait_for_timeout(200)
-            pg.locator("main [data-act=pay-sent]").first.dispatch_event("click"); pg.wait_for_timeout(300); assert pg.locator("#modal").count() == 1, "pay didn't open"; pg.click("#modal [data-x]"); pg.wait_for_timeout(200)
+            pg.locator("main [data-act=pay-all]").first.dispatch_event("click"); pg.wait_for_timeout(300); assert pg.locator("#modal").count() == 1, "pay didn't open"; pg.click("#modal [data-x]"); pg.wait_for_timeout(200)
             if pg.locator("#modal [data-d=y]").count(): pg.click("#modal [data-d=y]")
             pg.locator("main [data-act=sel]").first.dispatch_event("click"); pg.wait_for_timeout(300); assert pg.locator("#modal").count() == 1, "choose didn't open"; pg.click("#modal [data-x]"); pg.wait_for_timeout(200)
             # schedule: heads-ups live on the home only
@@ -71,9 +71,9 @@ with sync_playwright() as p:
             first_card = pg.locator("main > section:has-text('Waiting for you')").first.inner_text()
             assert "Waiting for you" in first_card and "Deposit" in first_card, "deposit not in Waiting for you"
             assert pg.locator("main [data-act=pay-all]").count() == 1 and pg.locator("main [data-act=pay-sent]").count() == 0, "pay button twice (one Pay card for everything due)"
-            for w in ["Your project", "paid", "left", "Recent activity"]:
+            for w in ["Your money", "Billed", "Paid", "Due now", "Recent activity"]:
                 assert w in t, f"agreements tab missing {w}"
-            assert "REMAINING BALANCE" not in t.upper() or "Your project" in t, "old hero"
+            assert "REMAINING BALANCE" not in t.upper() or "Your money" in t, "old hero"
             shot("agreements"); shot("agreements-full", True)
             # brand-new project: no contract, no plan, no agreements yet
             pg.evaluate("""() => { const D = window.__DB; D.contract = []; D.payment_schedule = []; D.payments = []; D.agreements = []; D.documents = []; D.approvals = []; return window.RA.loadAll(); }""")

@@ -28,7 +28,7 @@ const T = {
     agreement_signed: (x) => [`${x.by} signed agreement A-${x.n}: ${x.what}.`],
     payment_requested: (x) => [`Payment ${x.n} has been requested. Details are in the app.`],
     payment_sent: (x) => [`${x.by} marked payment ${x.n} as sent.`],
-    payment_received: (x) => [`The project lead marked payment ${x.n} as received.`],
+    payment_received: (x) => [`Payment received. Thank you!`, `The project lead confirmed your payment${x.label ? " for " + x.label : " " + x.n} arrived. It shows as Paid in your Binder.`],
     schedule_approved: (x) => [`${x.by} approved the payment schedule.`],
     document_published: () => [`A new document was added to Files.`],
     selection_ready: (x) => [`A finish decision is ready for you: ${x.what}.`],
@@ -57,7 +57,7 @@ const T = {
     agreement_signed: (x) => [`${x.by} firmó el acuerdo A-${x.n}: ${x.what}.`],
     payment_requested: (x) => [`Se pidió el pago ${x.n}.`],
     payment_sent: (x) => [`${x.by} marcó el pago ${x.n} como enviado.`],
-    payment_received: (x) => [`Se marcó el pago ${x.n} como recibido.`],
+    payment_received: (x) => [`Pago recibido. ¡Gracias!`, `El encargado confirmó que llegó tu pago${x.label ? " de " + x.label : " " + x.n}. Aparece como Pagado en tu Carpeta.`],
     schedule_approved: (x) => [`${x.by} aprobó el plan de pagos.`],
     document_published: () => [`Se agregó un documento nuevo.`],
     selection_ready: (x) => [`Hay una decisión de acabados lista: ${x.what}.`],
@@ -103,7 +103,7 @@ async function details(env, P, event, ref) {
     const c = (await db(env, "GET", `changes?id=eq.${ref}&project_id=eq.${P}&select=number`))[0]; x.n = c && c.number; x.link = "#chat";
   } else if (/^payment/.test(event)) {
     const p = (await db(env, "GET", `payments?id=eq.${ref}&project_id=eq.${P}&select=schedule_id`))[0];
-    const s = p && p.schedule_id ? (await db(env, "GET", `payment_schedule?id=eq.${p.schedule_id}&select=n`))[0] : null; x.n = s ? s.n : ""; x.link = "#files";
+    const s = p && p.schedule_id ? (await db(env, "GET", `payment_schedule?id=eq.${p.schedule_id}&select=n,label`))[0] : null; x.n = s ? s.n : ""; x.label = s && s.label ? String(s.label).replace(/:.*$/, "").slice(0, 60) : ""; x.link = "#files";
   } else if (event === "message" || event === "needs_answer") {
     const m = (await db(env, "GET", `messages?id=eq.${ref}&project_id=eq.${P}&select=thread_id,needs_answer_from`))[0]; x.link = m ? `#chat/${m.thread_id}` : "#chat"; x.target = m && m.needs_answer_from;
     const th = m && (await db(env, "GET", `threads?id=eq.${m.thread_id}&select=kind,ref_id`))[0];

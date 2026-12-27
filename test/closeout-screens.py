@@ -78,14 +78,16 @@ with sync_playwright() as p:
     t = pg.inner_text("main")
     if "Gas" not in t or "Job expenses" not in t: errors.append("report doesn't itemize gas under job expenses")
     # Bill the rest
-    if pg.locator("main [data-act=est-bill]").count():
-        pg.click("main [data-act=est-bill]"); pg.wait_for_timeout(400); pg.click("#modal #ebS"); pg.wait_for_timeout(1000)
-    if pg.locator("main [data-act=est-bill]").count(): errors.append("still work to bill after Bill it")
+    if pg.locator("main [data-go=billing]").count():
+        pg.click("main [data-go=billing] >> nth=0"); pg.wait_for_timeout(900)
+        if pg.locator("main [data-act=est-bill]").count(): pg.click("main [data-act=est-bill]"); pg.wait_for_timeout(400); pg.click("#modal #ebS"); pg.wait_for_timeout(1000)
+        if pg.locator("main [data-act=est-bill]").count(): errors.append("still work to bill after Bill it")
+        pg.goto(f"http://127.0.0.1:{PORT}/#closeout"); pg.wait_for_timeout(900)
     # Final bill
     pg.click("main [data-act=final-bill] >> nth=0"); pg.wait_for_timeout(400)
     mt = pg.inner_text("#modal")
     for want in ["Final bill", "Demolition and removal", "Balance due", "Send the final bill"]:
-        if want not in mt: errors.append(f"final bill missing {want!r}")
+        if want not in mt: errors.append(f"final bill missing {want!r}: " + mt[-400:])
     shot(pg, "3-final-bill", False)
     pg.click("#modal #fbS"); pg.wait_for_timeout(1000)
     fb = [a for a in ins(pg, "agreements") if a.get("kind") == "final_signoff"]

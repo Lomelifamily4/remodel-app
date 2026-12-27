@@ -493,6 +493,7 @@
     else if (a === "crewhours" && isTeam()) { S.tab = "files"; S.page = { type: "crewhours" }; }
     else if (a === "receipts" && isTeam()) { S.tab = "files"; S.page = { type: "receipts" }; }
     else if (a === "closeout" && isTeam()) { S.tab = "files"; S.page = { type: "closeout" }; }
+    else if (a === "billing" && isTeam()) { S.tab = "files"; S.page = { type: "billing" }; }
   }
   window.addEventListener("hashchange", () => {
     const h = location.hash.replace(/^#/, "");
@@ -509,7 +510,7 @@
     if (S.page && S.page.type === "print-schedule") { $app.innerHTML = printSchedule(); bind(); return; }
     const tabs = isSub() ? [["project", "home"], ["schedule", "cal"], ["rooms", "grid"], ["chat", "chat"]] : [["project", "home"], ["schedule", "cal"], ["rooms", "grid"], ["chat", "chat"], ["files", isTeam() ? "brief" : "binder"]];
     let officeN = 0; try { officeN = isTeam() ? officeTodo().length : 0; } catch (e) {}
-    let famN = 0, famAg = 0; try { const ft = familyTodo(); famN = ft.length; famAg = ft.filter((x) => ["agreement", "pay-sent"].includes(x.act) || x.go === "files").length; } catch (e) {}
+    let famN = 0, famAg = 0; try { const ft = familyTodo(); famN = ft.length; famAg = ft.filter((x) => ["agreement", "pay-sent", "pay-all"].includes(x.act) || x.go === "files").length; } catch (e) {}
     const unread = unreadCount();
     setBadge(unread + famN);
     let body = "";
@@ -525,6 +526,7 @@
       else if (S.page && S.page.type === "wishlist") body = isSub() ? "" : pageWishlist();
       else if (S.page && S.page.type === "subs") body = isTeam() ? pageSubAgreements() : "";
       else if (S.page && S.page.type === "estimate") body = isTeam() ? pageEstimate() : "";
+      else if (S.page && S.page.type === "billing") body = isTeam() ? pageBilling() : "";
       else if (S.page && S.page.type === "scorecard") body = isTeam() ? pageScorecard(!!S.page.lead) : "";
       else if (S.page && S.page.type === "crewhours") body = isTeam() ? pageCrewHours() : "";
       else if (S.page && S.page.type === "receipts") body = isTeam() ? pageReceipts() : "";
@@ -585,6 +587,7 @@
     if (S.page.type === "estimate") return L() === "en" ? "Estimate" : "Presupuesto";
     if (S.page.type === "scorecard") return S.page.lead || !(isOwner() && S.seesMoney) ? (L() === "en" ? "Job scorecard" : "Reporte de la obra") : (L() === "en" ? "Job scorecard + money" : "Reporte + dinero");
     if (S.page.type === "money") return L() === "en" ? "Job money" : "Dinero de la obra";
+    if (S.page.type === "billing") return L() === "en" ? "Billing" : "Cobros";
     if (S.page.type === "crewhours") return L() === "en" ? "Crew hours" : "Horas del equipo";
     if (S.page.type === "receipts") return L() === "en" ? "Receipts" : "Recibos";
     if (S.page.type === "closeout") return L() === "en" ? "Phases and close-out" : "Fases y cierre";
@@ -686,8 +689,9 @@
       chip: ["c-warn", a.level === 2 ? (en ? "Sign" : "Firmar") : (en ? "Confirm" : "Confirmar")], title: `A-${a.number} · ${a.title}`,
       sub: `${a.amount_cents ? (a.amount_cents > 0 ? "+" : "−") + fMoney(Math.abs(a.amount_cents)) + " · " : ""}${a.level === 2 ? (en ? "Needs your signature" : "Falta tu firma") : (en ? "One tap to confirm" : "Un toque para confirmar")}`,
       act: "agreement", id: a.id, btn: a.level === 2 ? (en ? "Review & sign" : "Revisar y firmar") : (en ? "Review & confirm" : "Revisar y confirmar") }));
-    if (fam) (S.D.payments || []).filter((p) => p.status === "requested").forEach((p) => { const sch = S.D.schedule.find((x) => x.id === p.schedule_id) || {};
-      out.push({ rank: 2, chip: ["c-warn", en ? "Pay" : "Pagar"], title: `${sch.label || t("payments")} · ${fMoney(p.amount_cents)}`, sub: `${en ? "Pay" : "Pagar a"} ${S.project.branding_business || "Mason Pacific Remodeling"} ${en ? "by Zelle, then tap I sent it" : "por Zelle y toca Ya lo mandé"}`, act: "pay-sent", id: p.id, btn: t("i_sent_it") }); });
+    // One Pay card for everything due (2026-12-27 billing review), not one per bill.
+    if (fam) { const due = (S.D.payments || []).filter((p) => p.status === "requested"), tot = due.reduce((s2, p) => s2 + Number(p.amount_cents || 0), 0);
+      if (due.length) out.push({ rank: 2, chip: ["c-warn", en ? "Pay" : "Pagar"], title: `${en ? "Pay" : "Pagar"} ${fMoney(tot)}${due.length > 1 ? ` · ${due.length} ${en ? "bills" : "cobros"}` : ""}`, sub: `${en ? "Zelle, then tap I sent it" : "Zelle y toca Ya lo mandé"}`, act: "pay-all", btn: en ? "Pay" : "Pagar" }); }
     if (fam) (S.D.selections || []).filter((x) => !x.chosen_option && !x.archived_at).sort((a, b) => (a.need_by || "9").localeCompare(b.need_by || "9")).forEach((x) => { const by = x.need_by ? addDays(x.need_by, -(x.lead_days || 0)) : null;
       out.push({ rank: by && by <= addDays(today(), 3) ? 0 : 3, chip: [by && by <= addDays(today(), 3) ? "c-err" : "c-warn", en ? "Choose" : "Elegir"], title: `${en ? "Choose" : "Elige"}: ${x.title}${x.room_id ? " · " + roomName(x.room_id) : ""}`,
         sub: by ? `${en ? "Choose by" : "Elige antes del"} ${fDate(by)}${x.lead_days ? ` · ${x.lead_days} ${en ? "days to arrive" : "días en llegar"}` : ""}` : "", act: "sel", id: x.id, btn: en ? "See options" : "Ver opciones" }); });
@@ -3140,6 +3144,107 @@
   }
   /* --------------------------- Phases and close-out: each phase ends with a final bill and a saved report; the job closes after the last one.
      Full money only (owners, a lead with full money). The family sees the final bill as a recorded agreement they confirm. */
+  /* --------------------------- Billing (2026-12-27, Marc: "make it more clear what's been billed"): one page per job.
+     A phase picker, then a ladder (work done, billed, paid, owed now), what's ready to bill with the only Bill it button,
+     and every bill with one status. Paid counts only when the team taps received (Marc: "only when I say I've received it"). */
+  const billPay = (sid) => (S.D.payments || []).filter((p) => p.schedule_id === sid).sort((a, b) => String(b.created_at || b.requested_at || "").localeCompare(String(a.created_at || a.requested_at || "")))[0] || null;
+  function phaseBillIds(n) {
+    const ids = new Set((S.D.estLines || []).filter((l) => (Number(l.phase) || 1) === n).map((l) => l.id)), out = new Set();
+    (S.D.estUsage || []).forEach((u) => { if (u.billed_schedule_id && ids.has(u.line_id)) out.add(u.billed_schedule_id); });
+    (S.D.costs || []).forEach((c) => { if (!c.archived_at && c.billed_schedule_id && ids.has(c.estimate_line_id)) out.add(c.billed_schedule_id); });
+    return out;
+  }
+  const billPaid = (p) => (p && p.status === "received" ? Number(p.received_amount_cents != null ? p.received_amount_cents : p.amount_cents) || 0 : 0);
+  function billTotals(n) {
+    const ids = phaseBillIds(n), bills = (S.D.schedule || []).filter((r) => ids.has(r.id)).sort((a, b) => (b.n || 0) - (a.n || 0));
+    const billed = bills.reduce((s2, r) => s2 + Number(r.amount_cents || 0), 0), paid = bills.reduce((s2, r) => s2 + billPaid(billPay(r.id)), 0);
+    return { bills, billed, paid, owed: Math.max(0, billed - paid) };
+  }
+  function billStatus(p) {
+    const en = L() === "en";
+    if (!p) return ["c-mute", en ? "Not sent" : "Sin mandar"];
+    if (p.status === "received") return ["c-ok", `✓ ${en ? "Paid" : "Pagado"}${p.received_at ? " " + fDate(String(p.received_at).slice(0, 10), { month: "short", day: "numeric" }) : ""}`];
+    if (p.status === "sent") return ["c-info", en ? `${first(p.sent_by || "") || famName()} sent it · check your Zelle` : "Dice que lo mandó · revisa tu Zelle"];
+    if (p.status === "mismatch") return ["c-err", en ? "Amount doesn't match" : "No coincide el monto"];
+    return ["c-warn", en ? `Waiting for ${famName()}` : `Esperando a ${famName()}`];
+  }
+  function billRowHtml(r) {
+    const en = L() === "en", p = billPay(r.id), [cc, txt] = billStatus(p);
+    return `<div class="item" style="cursor:default;flex-wrap:wrap"><button class="grow" data-act="bill-open" data-id="${r.id}" style="all:unset;cursor:pointer;flex:1;display:flex;flex-direction:column;gap:2px;min-width:0"><span class="ttl">#${r.n} · ${esc(r.label || (en ? "Bill" : "Cobro"))}</span><span class="small">${p && p.created_at ? (en ? "Sent " : "Mandado ") + fDate(String(p.created_at).slice(0, 10), { month: "short", day: "numeric" }) : ""}</span></button>
+      <div style="display:flex;flex-direction:column;align-items:flex-end;gap:4px"><b class="num">${fMoney(r.amount_cents)}</b><span class="chip ${cc}">${esc(txt)}</span>${p && (p.status === "sent" || p.status === "requested" || p.status === "mismatch") ? `<button class="btn small ${p.status === "sent" ? "primary" : "ghost"}" data-act="pay-received" data-id="${p.id}">${en ? "I received it" : "Lo recibí"}</button>` : ""}</div></div>`;
+  }
+  function pageBilling() {
+    const en = L() === "en";
+    if (!(seesProfit() && estSeesPrices())) return `<div class="empty">${en ? "Only owners and full-money office see billing." : "Solo dueños y oficina con dinero ven los cobros."}</div>`;
+    const cur = curPhaseN(), nums = hasPhases() ? phaseList().map((x) => x.n) : [1];
+    if (!nums.includes(cur)) nums.push(cur);
+    const n = nums.includes(Number(S.billPh)) ? Number(S.billPh) : cur, open = n === cur && !phaseClosed(n) && !jobClosed();
+    const T = billTotals(n), ready = open ? readyCents() : 0, rest = open ? flatRestCents() : 0;
+    const chip = (k) => { const t2 = billTotals(k), lbl = phaseClosed(k) ? (t2.owed ? (en ? "owed" : "debe") : (en ? "paid" : "pagado")) : (en ? "in progress" : "en curso"); return `<button class="pill" data-act="bill-ph" data-n="${k}" aria-pressed="${k === n}">${hasPhases() ? `${en ? "Phase" : "Fase"} ${k}` : (en ? "This job" : "Esta obra")} · ${lbl}</button>`; };
+    const step = (dot, lbl, sub, val, strong) => `<div class="kvrow" style="align-items:center;gap:10px;padding:8px 0"><span class="chip ${strong ? "c-warn" : "c-mute"}" style="min-width:26px;justify-content:center">${dot}</span><div style="flex:1;min-width:0;display:flex;flex-direction:column;text-align:left;align-items:flex-start"><span style="font-weight:600">${lbl}</span>${sub ? `<span class="small">${sub}</span>` : ""}</div><b class="num" style="font-size:17px">${fMoney(val)}</b></div>`;
+    const all = new Set(); nums.forEach((k) => phaseBillIds(k).forEach((id) => all.add(id)));
+    const earlier = (S.D.schedule || []).filter((r) => !all.has(r.id)).sort((a, b) => (a.n || 0) - (b.n || 0));
+    const sent = T.bills.map((r) => billPay(r.id)).filter((p) => p && p.status === "sent");
+    return `<div class="small">🔒 ${en ? `Team only. ${famName()} sees what's billed and due in their Binder, never costs or margins.` : "Solo el equipo."}</div>
+      ${nums.length > 1 ? `<div class="chips">${nums.map(chip).join("")}</div>` : ""}
+      <section class="card" style="gap:6px"><h2>${esc(phaseTtl(n))}</h2>
+        ${open ? step("1", en ? "Work done" : "Trabajo hecho", en ? "At contract prices, plus materials at cost" : "A precio de contrato, más materiales al costo", T.billed + ready) : ""}
+        ${step(open ? "2" : "1", en ? `Billed to ${famName()}` : `Cobrado a ${famName()}`, `${T.bills.length} ${en ? (T.bills.length === 1 ? "bill" : "bills") : "cobros"}`, T.billed)}
+        ${step(open ? "3" : "2", en ? "Paid" : "Pagado", en ? "Counts when you tap I received it" : "Cuenta cuando tocas Lo recibí", T.paid)}
+        ${step("!", en ? "Owed now" : "Por pagar", sent.length ? (en ? `${sent.length} marked sent by ${famName()}: check your Zelle` : "Marcado como mandado: revisa tu Zelle") : (en ? "Billed, not paid yet" : "Cobrado, sin pagar"), T.owed, T.owed > 0)}
+        ${open ? `<div class="card quiet" style="gap:4px;margin-top:6px"><div class="rowh"><b>${en ? "Ready to bill" : "Listo para cobrar"}</b><b class="num" style="font-size:19px">${fMoney(ready)}</b></div><span class="small">${ready ? (en ? "Work done and receipts at cost, not billed yet." : "Trabajo hecho y recibos al costo, sin cobrar.") : (en ? "Everything done so far is billed." : "Todo lo hecho ya está cobrado.")}</span></div>
+          ${ready ? `<button class="btn primary" data-act="est-bill">${en ? "Bill it" : "Cobrar"} · ${fMoney(ready)}</button>` : ""}
+          ${rest ? `<span class="small">${en ? `Left on flat prices: ${fMoney(rest)}. The final bill adds it.` : `Falta del precio fijo: ${fMoney(rest)}. La factura final lo agrega.`}</span>` : ""}` : ""}</section>
+      <section class="card"><h2>${en ? "Bills" : "Cobros"}</h2>${T.bills.length ? `<div class="list">${T.bills.map(billRowHtml).join("")}</div><span class="small">${en ? "Tap a bill to see what's on it." : "Toca un cobro para ver qué incluye."}</span>` : `<span class="muted">${en ? "No bills for this phase yet." : "Aún no hay cobros en esta fase."}</span>`}</section>
+      ${billFinalHtml(n, open)}
+      ${billDaysHtml(n)}
+      ${open && hasPhases() && finalBillOf(n) ? `<button class="btn ghost" data-go="closeout">${en ? `Close ${phaseName(n)}` : "Cerrar la fase"}</button>` : ""}
+      ${earlier.length ? `<details class="card"><summary><b>${en ? "Earlier payment plan" : "Plan de pagos anterior"}</b> <span class="small">${earlier.length}</span></summary><div class="list" style="margin-top:8px">${earlier.map(billRowHtml).join("")}</div></details>` : ""}`;
+  }
+  // By day (2026-12-27, Marc: "receipts and all the info from the phases go to that day's work"): every day of the phase with
+  // the work logged, crew hours and the receipts dated that day, and whether each is billed.
+  function billDaysHtml(n) {
+    const en = L() === "en", lines = new Map((S.D.estLines || []).filter((l) => (Number(l.phase) || 1) === n).map((l) => [l.id, l])), D = {};
+    const at = (d) => (D[d] = D[d] || { work: [], recs: [], hrs: 0, crew: 0 });
+    (S.D.estUsage || []).forEach((u) => { const l = lines.get(u.line_id); if (!l || u.archived_at || !u.day || !(Number(u.qty) > 0)) return; if (l.unit === "lump" && u.billed_schedule_id) return; at(u.day).work.push({ u, l }); });
+    (S.D.costs || []).forEach((c) => { if (c.archived_at || phaseOfCost(c) !== n) return; at(costDay(c) || String(c.created_at || "").slice(0, 10)).recs.push(c); });
+    (S.D.crewLogs || []).forEach((g) => { if (!g.work_day || !inPhase(g.work_day, n)) return; const h = Number(g.total_hours) || (g.entries || []).reduce((t2, e) => t2 + (Number(e.hours) || 0), 0); if (!h) return; const d = at(g.work_day); d.hrs += h; d.crew = Math.max(d.crew, (g.entries || []).filter((e) => Number(e.hours) > 0).length); });
+    const days = Object.keys(D).filter(Boolean).sort().reverse(); if (!days.length) return "";
+    const schN = (sid) => ((S.D.schedule || []).find((x) => x.id === sid) || {}).n;
+    const tag = (sid, ready) => (sid ? `<span class="small" style="color:#1E6B35">✓ ${en ? "Billed" : "Cobrado"} #${schN(sid) || ""}</span>` : ready ? `<span class="small" style="color:#8A5A00;font-weight:600">${en ? "Ready to bill" : "Listo para cobrar"}</span>` : "");
+    const dayHtml = (d) => { const x = D[d];
+      return `<div class="item" style="cursor:default;flex-direction:column;align-items:stretch;gap:4px"><b>${esc(fDate(d, { weekday: "short", month: "short", day: "numeric" }))}</b>
+        ${x.work.map(({ u, l }) => `<div class="kvrow small" style="color:var(--ink)"><span>${esc(l.title)} · ${l.unit === "lump" ? (en ? "1 day of the flat price" : "1 día del precio fijo") : esc(qtyTxt(u.qty, l.unit))}</span>${l.unit === "lump" ? "" : tag(u.billed_schedule_id, true)}</div>`).join("")}
+        ${x.hrs ? `<div class="kvrow small"><span>${en ? "Crew" : "Equipo"}${x.crew ? " " + x.crew : ""} · ${Math.round(x.hrs * 10) / 10} h</span><span class="small">${en ? "your cost" : "tu costo"}</span></div>` : ""}
+        ${x.recs.map((c) => { const l = lines.get(c.estimate_line_id), ac = l && l.unit === "at_cost"; return `<button class="kvrow small" data-act="rc-open" data-id="${c.id}" style="all:unset;display:flex;justify-content:space-between;gap:8px;cursor:pointer;color:var(--ink)"><span>🧾 ${esc(c.vendor || "—")} · ${fMoney(costAmt(c))}</span>${ac ? tag(c.billed_schedule_id, true) : `<span class="small">${isExp(c) ? (en ? "job expense" : "gasto") : l ? esc(l.title) : (en ? "not on the bill" : "no va en la factura")}</span>`}</button>`; }).join("")}</div>`; };
+    return `<section class="card"><h2>${en ? "By day" : "Por día"}</h2><div class="list">${days.slice(0, 7).map(dayHtml).join("")}</div>${days.length > 7 ? `<details><summary class="small">${en ? "Earlier days" : "Días anteriores"} (${days.length - 7})</summary><div class="list">${days.slice(7).map(dayHtml).join("")}</div></details>` : ""}</section>`;
+  }
+  // The phase's final bill on the Billing page: send it (emails the family the letterhead PDF with every receipt), or open and
+  // download the one sent. A sent bill is a permanent record, so its PDF is always there.
+  function billFinalHtml(n, open) {
+    const en = L() === "en", fb = finalBillOf(n);
+    if (fb) { const F = (fb.body || {}).final_bill || {}, done = fb.status === "complete";
+      return `<section class="card" style="gap:6px"><div class="rowh"><h2>${en ? "Final bill" : "Factura final"} A-${fb.number}</h2><span class="chip ${done ? "c-ok" : "c-warn"}">${done ? (en ? "✓ Confirmed" : "✓ Confirmada") : (en ? `Sent · waiting for ${famName()}` : "Mandada")}</span></div>
+        <span class="small">${fMoney(F.total_cents)} ${en ? "total" : "total"}${(F.receipts || []).length ? ` · ${(F.receipts || []).length} ${en ? "receipts attached" : "recibos"}` : ""} · ${en ? "emailed to" : "enviada a"} ${esc(famName())}${fb.sent_at ? " " + esc(fDate(String(fb.sent_at).slice(0, 10), { month: "short", day: "numeric" })) : ""}</span>
+        <button class="btn ghost" data-act="bill-pdf" data-id="${fb.id}">${ic("file", 16, 2)} ${en ? "Open or download the PDF" : "Abrir o descargar el PDF"}</button>
+        <span class="small">${en ? "Saved for good with the job. It stays here after the phase is closed." : "Se guarda para siempre con la obra."}</span></section>`; }
+    if (!open || !hasPhases()) return "";
+    return `<section class="card" style="gap:6px"><h2>${en ? `Bill the whole ${phaseName(n)}` : `Cobrar toda la ${phaseName(n)}`}</h2><span class="small">${en ? `One step: bills everything not billed yet, emails ${famName()} the letterhead PDF with every receipt, and puts it in their Binder to pay.` : "Un paso: cobra lo que falta y manda el PDF con todos los recibos."}</span>
+      <button class="btn primary" data-act="final-bill" data-n="${n}">${en ? "Make the final bill" : "Hacer la factura final"}</button></section>`;
+  }
+  function modalBill(sid) {
+    const en = L() === "en", r = (S.D.schedule || []).find((x) => x.id === sid); if (!r) return;
+    const lines = new Map((S.D.estLines || []).map((l) => [l.id, l]));
+    const uses = (S.D.estUsage || []).filter((u) => u.billed_schedule_id === sid && !u.archived_at), cs = (S.D.costs || []).filter((c) => c.billed_schedule_id === sid && !c.archived_at);
+    const g = {}; uses.forEach((u) => { const l = lines.get(u.line_id); if (!l) return; const k = l.id; (g[k] = g[k] || { l, qty: 0 }).qty += Number(u.qty) || 0; });
+    const p = billPay(sid), [cc, txt] = billStatus(p);
+    openModal(`#${r.n} · ${fMoney(r.amount_cents)}`, `<span class="chip ${cc}" style="align-self:flex-start">${esc(txt)}</span><span class="small">${esc(r.label || "")}</span>
+      <div class="list">${Object.values(g).map(({ l, qty }) => `<div class="kvrow"><span>${esc(l.title)}${l.unit === "lump" ? (qty < 0.999 ? ` · ${Math.round(qty * 100)}% ${en ? "of the flat price" : "del precio fijo"}` : ` · ${en ? "flat price" : "precio fijo"}`) : estCounts(l.unit) ? " · " + esc(qtyTxt(qty, l.unit)) : ""}</span></div>`).join("")}
+        ${cs.map((c) => `<div class="kvrow"><span>${en ? "At cost" : "Al costo"}: ${esc(c.vendor || "—")}${c.spent_on ? " · " + fDate(c.spent_on, { month: "short", day: "numeric" }) : ""}</span><span class="num">${fMoney(costAmt(c))}</span></div>`).join("")}
+        ${!Object.keys(g).length && !cs.length ? `<span class="small">${en ? "A payment-plan line (not tied to logged work)." : "Una línea del plan de pagos."}</span>` : ""}</div>
+      ${p && p.sent_ref ? `<span class="small">${en ? "Their note" : "Su nota"}: ${esc(p.sent_ref)}</span>` : ""}
+      ${p && p.status !== "received" ? `<button class="btn primary" data-act="pay-received" data-id="${p.id}">${en ? "I received it" : "Lo recibí"}</button>` : ""}`);
+  }
   function phaseReport(n = curPhaseN()) {
     const lines = estBase(), lineIds = new Set(estLinesAll().map((l) => l.id)), x = MX();
     const costsIn = (x.costs || []).filter((c) => !c.archived_at && phaseOfCost(c) === n);
@@ -3359,7 +3464,7 @@
         step(!miss.length, en ? "Crew hours in for every work day" : "Horas en cada día de trabajo", miss.length ? (en ? nOf(miss.length, "day is missing hours", "days are missing hours") : nOf(miss.length, "día sin horas", "días sin horas")) : "", `<button class="btn small" data-act="labor-day" data-id="${miss.length ? miss[0].v.id : ""}">${en ? "Add" : "Agregar"}</button>`),
         step(!r.noRate, en ? "Crew rates set" : "Tarifas del equipo", r.noRate ? (en ? "Some crew days have hours but no cost, so profit looks too high." : "Hay días sin costo.") : "", canRates() ? `<button class="btn small" data-act="crew-rates">${en ? "Rates" : "Tarifas"}</button>` : ""),
         step(!loose, en ? "Every receipt sorted" : "Recibos ordenados", loose ? (en ? `${loose} not on the estimate: pick a line or mark them job expenses` : `${loose} sin línea`) : "", `<button class="btn small" data-act="est-link">${en ? "Sort" : "Ordenar"}</button>`),
-        step(!toBill, en ? "All work billed" : "Todo cobrado", toBill ? `${fMoney(r.unbilled)} ${en ? "not billed yet" : "sin cobrar"}` : "", `<button class="btn small" data-act="est-bill">${en ? "Bill it" : "Cobrar"}</button>`),
+        step(!toBill, en ? "All work billed" : "Todo cobrado", toBill ? [`${fMoney(readyCents())} ${en ? "ready to bill" : "listo para cobrar"}`, flatRestCents() ? `${fMoney(flatRestCents())} ${en ? "left on flat prices (the final bill adds it)" : "del precio fijo (la factura final lo agrega)"}` : ""].filter(Boolean).join(" · ") : "", `<button class="btn small" data-go="billing">${en ? "Billing" : "Cobros"}</button>`),
         step(!!fb && fb.status === "complete", en ? "Final bill confirmed by the family" : "Factura final confirmada", fb ? (fb.status === "complete" ? "" : (en ? `Sent ${fAgo(fb.sent_at || fb.created_at)} · waiting for ${famName()}` : "Enviada · esperando")) : (en ? "Not sent yet" : "No enviada"), fb ? `<button class="btn small" data-act="agreement" data-id="${fb.id}">${en ? "Open" : "Abrir"}</button>` : `<button class="btn small primary" data-act="final-bill">${en ? "Send" : "Enviar"}</button>`),
         step(!r.owed && !r.unbilled, en ? "Paid in full" : "Pagado completo", r.owed ? `${fMoney(r.owed)} ${en ? "still owed" : "por cobrar"}` : r.unbilled ? (en ? "Bill the work first" : "Cobra primero") : ""),
       ];
@@ -3405,7 +3510,7 @@
     openModal(en ? `Final bill · ${nm}` : `Factura final · ${nm}`, `<span class="small">${en ? `${famName()} gets this on Mason Pacific letterhead, in their Binder and by email${unb ? ", with a payment request for what isn't billed yet" : ""}. Only the budget items: no costs or margins.` : "Le llega con el membrete de Mason Pacific, en su Carpeta y por correo."}</span>
       <div class="card" style="gap:6px">${items.map((it) => `<div class="kvrow"><span>${esc(it.title)}<br><span class="small">${esc(it.detail)}</span></span><b class="num">${fMoney(it.amount_cents)}</b></div>`).join("") || `<span class="muted">${en ? "No work logged in this phase yet." : "Nada registrado aún."}</span>`}
         <div class="kvrow"><span>${en ? `Total for ${nm}` : `Total de ${nm}`}</span><b class="num">${fMoney(total)}</b></div><div class="kvrow"><span>${en ? "Paid so far" : "Pagado"}</span><span class="num">${fMoney(paid)}</span></div><div class="kvrow"><b>${en ? "Balance due" : "Saldo"}</b><b class="num" style="font-size:17px">${fMoney(bal)}</b></div></div>
-      ${unb ? `<div class="card warnc" style="gap:4px"><b>${fMoney(unb)} ${en ? "of work isn't billed yet." : "sin cobrar."}</b><span class="small" style="color:var(--ink)">${en ? "It's billed and requested when you send. Nothing is billed twice." : "Se cobra al mandar. Nada se cobra dos veces."}</span></div>` : ""}
+      ${unb ? `<div class="card warnc" style="gap:4px"><b>${fMoney(unb)} ${en ? "isn't billed yet" : "sin cobrar"}</b>${!closedRep && flatRestCents() ? `<span class="small" style="color:var(--ink)">${en ? `Ready to bill ${fMoney(Math.max(0, unb - flatRestCents()))} + the rest of the flat price ${fMoney(flatRestCents())}.` : `Listo ${fMoney(Math.max(0, unb - flatRestCents()))} + resto del precio fijo ${fMoney(flatRestCents())}.`}</span>` : ""}<span class="small" style="color:var(--ink)">${en ? "It's billed and requested when you send. Nothing is billed twice." : "Se cobra al mandar. Nada se cobra dos veces."}</span></div>` : ""}
       ${short.length ? `<div class="card warnc" style="gap:6px"><b>${en ? "Check before sending: not everything estimated is logged" : "Revisa: no todo está registrado"}</b>${short.map((l) => `<span class="small" style="color:var(--ink)">${esc(l.title)}: ${qtyTxt(lineUsed(l), l.unit)} ${en ? "of" : "de"} ${qtyTxt(Number(l.est_qty), l.unit)} ${en ? "logged" : "registrados"}</span>`).join("")}<span class="small" style="color:var(--ink)">${en ? "Only what's logged is billed. Log the rest first if it was done." : "Solo se cobra lo registrado."}</span><button type="button" class="btn small ghost" id="fbLog" style="align-self:flex-start">${en ? "Log the work done" : "Registrar lo trabajado"}</button></div>` : ""}
       ${off.length ? `<div class="card warnc" style="gap:6px"><div class="kvrow"><b style="text-align:left">${en ? `${off.length} receipt${off.length === 1 ? "" : "s"} from ${esc(nm)} won't be on this bill` : `${off.length} recibos de ${esc(nm)} no van en la factura`}</b><b class="num">${fMoney(off.reduce((s2, c) => s2 + costAmt(c), 0))}</b></div>
         ${off.slice(0, 6).map((c) => { const l = rcLine(c); return `<div class="kvrow"><span class="small" style="color:var(--ink)">${esc(costDay(c) ? fDate(costDay(c), { month: "short", day: "numeric" }) : "—")} · ${esc(c.vendor || "—")} · ${esc(l ? (en ? `on "${l.title}"` : `en "${l.title}"`) : rcActOk(c.activity_id) ? (en ? "on scheduled work" : "en un trabajo") : (en ? "not sorted" : "sin ordenar"))}</span><span class="num small">${fMoney(costAmt(c))}</span></div>`; }).join("")}${off.length > 6 ? `<span class="small">+${off.length - 6} ${en ? "more" : "más"}</span>` : ""}
@@ -3528,9 +3633,10 @@
     const rem = (() => { const total = (S.D.contract && S.D.contract.total_cents) || 0; const r = revenueParts(); return total ? r.revenue - r.received : null; })();
     const eT = estReady() ? estTotals() : null, eSt = estStatus();
     const estArea = estReady() ? area(en ? "Estimate" : "Presupuesto", estBase().length ? `${estSeesPrices() ? fM(eT.total) + " · " : ""}${eT.days ? (en ? "about " : "aprox. ") + qtyTxt(eT.days, "day") + " · " : ""}${eSt === "accepted" ? (en ? "signed" : "firmado") : eSt === "sent" ? (en ? "waiting for signature" : "falta firma") : (en ? "draft" : "borrador")}` : (en ? "Read a proposal PDF or add lines" : "Lee una propuesta o agrega líneas"), 'data-go="estimate"', estAddons().filter((l) => addonState(l) === "requested").length || "") : "";
+    const billArea = seesProfit() && estReady() && estSeesPrices() ? (() => { const rc = readyCents(), ow = billTotals(curPhaseN()).owed; return area(en ? "Billing" : "Cobros", [rc ? `${fM(rc)} ${en ? "ready to bill" : "listo para cobrar"}` : (en ? "Nothing ready to bill" : "Nada listo para cobrar"), ow ? `${fM(ow)} ${en ? "owed" : "por pagar"}` : ""].filter(Boolean).join(" · "), 'data-go="billing"', sentPays || ""); })() : "";
     const phArea = seesProfit() && estReady() && estSeesPrices() ? area(en ? "Phases and close-out" : "Fases y cierre", `${phaseName(curPhaseN())} · ${jobClosed() ? (en ? "job closed" : "obra cerrada") : phaseClosed(curPhaseN()) ? (en ? "closed" : "cerrada") : (en ? "in progress" : "en curso")}`, 'data-go="closeout"') : "";
     const areas = `<section class="card"><h2>${en ? "Everything else" : "Todo lo demás"}</h2><div class="list">
-      ${estArea}${phArea}
+      ${estArea}${billArea}${phArea}
       ${area(en ? "Agreements & payments" : "Acuerdos y pagos", `${ags.filter((a) => a.status !== "draft").length} ${en ? "agreements" : "acuerdos"} · ${en ? "payment plan" : "plan de pagos"}${rem != null ? ` · ${en ? "balance" : "saldo"} ${fMoney(rem)}` : ""}`, 'data-go="agreements"', drafts + sentPays || "")}
       ${ready && seesProfit() ? area(en ? "Subcontractors" : "Subcontratistas", subsList.length ? `${subsList.length} ${en ? "agreements" : "acuerdos"}${owed ? ` · ${fM(owed)} ${en ? "still to pay" : "por pagar"}` : ""}` : (en ? "Sub agreements and payments" : "Acuerdos y pagos a subs"), 'data-go="subs"') : ""}
       ${ready ? area(canRates() ? (en ? "Crew & rates" : "Equipo y tarifas") : (en ? "Crew" : "Equipo"), `${(S.D.crew || []).filter((c) => c.active !== false).length} ${en ? "people" : "personas"}`, 'data-act="crew-rates"') : ""}
@@ -3564,6 +3670,18 @@
   /* --------------------------- Family Agreements tab: their project record */
   function familyHero(total, extras, paid, remaining) {
     const en = L() === "en", ags = (S.D.agreements || []).filter((a) => a.status !== "draft");
+    // Your money (2026-12-27 billing review): once anything is billed, the family sees billed, paid and due now first.
+    // Paid counts only after the project lead confirms it was received.
+    const pays = (S.D.payments || []).filter((p) => (S.D.schedule || []).some((x) => x.id === p.schedule_id));
+    if (pays.length) {
+      const billedC = pays.reduce((s2, p) => s2 + Number(p.amount_cents || 0), 0), paidC = pays.filter((p) => p.status === "received").reduce((s2, p) => s2 + Number(p.received_amount_cents != null ? p.received_amount_cents : p.amount_cents || 0), 0);
+      const dueC = pays.filter((p) => p.status === "requested").reduce((s2, p) => s2 + Number(p.amount_cents || 0), 0), sentC = pays.filter((p) => p.status === "sent").reduce((s2, p) => s2 + Number(p.sent_amount_cents != null ? p.sent_amount_cents : p.amount_cents || 0), 0);
+      const k = (l, v) => `<div>${l}<br><b style="color:#fff;font-size:17px">${fMoney(v)}</b></div>`;
+      return `<section class="hero"><div class="lbl">${en ? "Your money" : "Tu dinero"}</div>
+        <div class="grid2" style="grid-template-columns:repeat(3,minmax(0,1fr));font-size:12px;color:#DCE7EE">${k(en ? "Billed" : "Cobrado", billedC)}${k(en ? "Paid" : "Pagado", paidC)}${k(en ? "Due now" : "Por pagar", dueC)}</div>
+        ${sentC ? `<div style="font-size:13px;color:#fff">${fMoney(sentC)} ${en ? "sent · waiting for the project lead to confirm it arrived" : "mandado · esperando que el encargado confirme"}</div>` : ""}
+        ${total ? `<div style="font-size:12px;color:#DCE7EE;border-top:1px solid rgba(255,255,255,.2);padding-top:8px">${en ? "Contract and changes" : "Contrato y cambios"} ${fMoney(total + (extras || 0))} · ${en ? "you're billed for work done, never ahead" : "se cobra lo hecho, nunca antes"}</div>` : ""}</section>`;
+    }
     const done = ags.filter((a) => a.status === "complete").length, chosen = (S.D.selections || []).filter((x) => x.chosen_option).length;
     const stats = `<div class="grid2" style="grid-template-columns:repeat(3,minmax(0,1fr));font-size:12px;color:#DCE7EE">
       <div>${en ? "Agreements" : "Acuerdos"}<br><b style="color:#fff;font-size:14px">${done}${ags.length > done ? ` <span style="font-weight:500;font-size:12px">+${ags.length - done} ${en ? "open" : "abiertos"}</span>` : ""}</b></div>
@@ -3676,7 +3794,7 @@
         ${pending.map((p) => paymentCard(p)).join("")}
         <section class="card"><div class="rowh"><h2>${t("schedule_payments")}</h2>${isTeam() ? `<button class="btn small ghost" data-act="money-setup">${L() === "en" ? "Set up" : "Configurar"}</button>` : ""}</div>
           <div class="list">${sch.map((x) => { const pay = S.D.payments.filter((p) => p.schedule_id === x.id).slice(-1)[0];
-            const st = !pay ? (isTeam() && x.approved_at ? `<button class="btn small primary" data-act="request-pay" data-id="${x.id}">${t("request_payment")}</button>` : `<span class="chip c-mute">${t("upcoming")}</span>`) : pay.status === "received" ? `<span class="chip c-ok">✓ ${t("reconciled")}</span>` : pay.status === "mismatch" ? `<span class="chip c-err">${t("mismatch")}</span>` : `<span class="chip c-warn">${t(pay.status)}</span>`;
+            const st = !pay ? (isTeam() && x.approved_at ? `<button class="btn small primary" data-act="request-pay" data-id="${x.id}">${t("request_payment")}</button>` : `<span class="chip c-mute">${t("upcoming")}</span>`) : pay.status === "received" ? `<span class="chip c-ok">✓ ${L() === "en" ? "Paid" : "Pagado"}</span>` : pay.status === "mismatch" ? `<span class="chip c-err">${t("mismatch")}</span>` : `<span class="chip c-warn">${t(pay.status)}</span>`;
             return `<div class="item"><div class="grow"><span class="ttl">${x.n}. ${esc(x.label)}</span><span class="small">${fMoney(x.amount_cents)}${x.trigger_note ? " · " + esc(x.trigger_note) : ""}${pay && pay.sent_by ? " · " + t("sent") + ": " + esc(first(pay.sent_by)) : ""}${pay && pay.received_by ? " · " + t("received") + ": " + esc(first(pay.received_by)) : ""}</span></div>${st}</div>`; }).join("") || `<div class="empty">${L() === "en" ? (isTeam() ? "No payment plan yet. Tap Set up." : "The project lead hasn't set up the payment plan yet. You'll see each payment and approve the plan here before anything is due.") : (isTeam() ? "Aún no hay plan de pagos." : "El encargado todavía no arma el plan de pagos. Aquí vas a ver cada pago y aprobar el plan antes de que se deba algo.")}</div>`}</div>
           ${unapproved && canDecide() && !isTeam() ? `<button class="btn primary" data-act="approve-schedule">${t("approve_schedule")}</button><div class="small">${t("decision_note")}</div>` : unapproved ? `<div class="small">${L() === "en" ? "Waiting for the family to approve the schedule." : "Esperando que la familia apruebe el plan."}</div>` : ""}</section>`;
       const aps = S.D.approvals;
@@ -4829,6 +4947,9 @@
       case "phase-copy": await phaseCopy(); break;
       case "phase-co": modalPhaseCO(); break;
       case "extra-labor": modalExtraLabor(); break;
+      case "bill-ph": S.billPh = Number(el.dataset.n); render(); break;
+      case "bill-open": modalBill(id); break;
+      case "bill-pdf": { const a2 = (S.D.agreements || []).find((x) => x.id === id); if (a2) openAgreementPdf(a2); } break;
       case "phase-rename": modalPhaseRename(); break;
       case "phase-close": modalPhaseClose(); break;
       case "phase-start": modalPhaseStart(); break;
@@ -5061,6 +5182,11 @@
   const overQty = (l) => Math.round((lineUsed(l) - Number(l.est_qty || 0)) * 100) / 100;
   const overCents = () => estBase().filter(lineOver).reduce((s2, l) => s2 + Math.round(overQty(l) * Number(l.unit_price_cents || 0)), 0);
   const flatUnbilled = () => estBase().filter((l) => l.unit === "lump" && !flatBilled(l));
+  // One count of what's ready to bill (2026-12-27 billing review): logged days, loads and items not billed, flat-price days done
+  // not billed (a flat line without days counts in full), and at-cost receipts not billed. Office, Estimate, scorecard, close-out
+  // and Billing all show this number. flatRestCents = the rest of flat prices; only the final bill adds it.
+  const readyCents = () => (estSeesPrices() ? unbilled().reduce((s2, x) => s2 + Math.round(Number(x.l.unit_price_cents) * Number(x.u.qty)), 0) + flatUnbilled().reduce((s2, l) => s2 + flatReady(l), 0) + atCostUnbilled().reduce((s2, c) => s2 + costAmt(c), 0) : 0);
+  const flatRestCents = () => (estSeesPrices() ? flatUnbilled().reduce((s2, l) => s2 + Math.max(0, flatLeft(l) - flatReady(l)), 0) : 0);
   const atCostUnbilled = () => (S.D.costs || []).filter((c) => !c.archived_at && !c.billed_schedule_id && c.estimate_line_id && (estBase().find((l) => l.id === c.estimate_line_id) || {}).unit === "at_cost");
   const looseReceipts = () => (S.D.costs || []).filter((c) => !c.archived_at && !c.estimate_line_id && !c.agreement_id && !isExp(c) && c.category !== "subs" && phaseOfCost(c) === curPhaseN());
   const usageTime = (u) => { const d = u.logged_at ? new Date(u.logged_at) : null; return `${fDate(u.day)}${d ? " · " + d.toLocaleTimeString(locale(), { hour: "numeric", minute: "2-digit" }) : ""}`; };
@@ -5120,7 +5246,7 @@
           : `<button class="btn primary" data-act="est-send">${st === "sent" ? (en ? "Send the updated estimate to sign" : "Mandar presupuesto actualizado") : (en ? `Send to ${famName()} to sign` : `Mandar a ${famName()} para firmar`)}</button>`) : ""}
         ${locked ? `<span class="small">${en ? "Signed: base lines are part of the contract. A change to them is a change order." : "Firmado: las líneas base son parte del contrato. Un cambio es una orden de cambio."}</span>` : ""}</section>
       ${isTeam() && base.some((l) => estCounts(l.unit)) ? `<section class="card"><div class="rowh"><div style="display:flex;flex-direction:column;gap:2px"><b>${en ? "Log the work done" : "Registrar lo trabajado"}</b><span class="small">${en ? "Days worked, loads hauled. The family sees it; you bill from it." : "Días trabajados, viajes. La familia lo ve; con eso cobras."}</span></div><button class="btn primary small" data-act="est-log" style="white-space:nowrap">${en ? "Log today" : "Registrar hoy"}</button></div>
-        ${prices && seesProfit() && (ub.length || flatUnbilled().some((l) => flatReady(l) > 0) || atCostUnbilled().length) ? `<div class="rowh"><span>${en ? "Ready to bill" : "Listo para cobrar"}: <b>${fMoney(ubCents + flatUnbilled().reduce((s2, l) => s2 + flatReady(l), 0) + atCostUnbilled().reduce((s2, c) => s2 + costAmt(c), 0))}</b></span><button class="btn small ghost" data-act="est-bill">${en ? "Bill it" : "Cobrar"}</button></div>` : ""}
+        ${prices && seesProfit() && readyCents() ? `<div class="rowh"><span>${en ? "Ready to bill" : "Listo para cobrar"}: <b>${fMoney(readyCents())}</b></span><button class="btn small ghost" data-go="billing">${en ? "Billing ›" : "Cobros ›"}</button></div>` : ""}
         ${loggedRows().length ? `<div class="rowh"><span class="small">${en ? `${loggedRows().length} logged ${loggedRows().length === 1 ? "entry" : "entries"} this phase` : `${loggedRows().length} registros en esta fase`}</span><button class="btn small ghost" data-act="est-logged">${en ? "See and fix" : "Ver y corregir"}</button></div>` : ""}
         ${openNotices().length ? `<span class="small">⏳ ${en ? `Waiting for ${famName()}'s OK on going past the estimate` : `Esperando el OK de ${famName()}`}: ${openNotices().map((n) => esc((estLinesAll().find((l) => l.id === n.line_id) || {}).title || "")).join(", ")}</span>` : ""}</section>` : ""}
       ${prices && seesProfit() && looseReceipts().length && base.length ? `<section class="card"><div class="rowh"><div style="display:flex;flex-direction:column;gap:2px"><b>${en ? "Receipts not on a line" : "Recibos sin línea"}</b><span class="small">${looseReceipts().length} · ${fMoney(looseReceipts().reduce((s2, c) => s2 + costAmt(c), 0))}</span></div><button class="btn small ghost" data-act="est-link">${en ? "Pick lines" : "Escoger"}</button></div></section>` : ""}
@@ -5692,7 +5818,7 @@
   function estTodos(en) {
     const out = []; if (!estReady() || !isTeam()) return out;
     estAddons().filter((l) => addonState(l) === "requested").forEach((l) => out.push({ chip: ["c-warn", en ? "Add-on" : "Extra"], title: `${first(l.requested_by || "")} ${en ? "is interested in" : "quiere"}: ${l.title}`, sub: `${fAgo(l.requested_at)}${estSeesPrices() ? " · " + fMoney(lineTotal(l)) : ""}`, act: "est-addon", id: l.id, btn: seesProfit() ? (en ? "Send it to sign" : "Mandar para firmar") : (en ? "Open" : "Abrir") }));
-    if (estSeesPrices() && seesProfit()) { const ub = unbilled(); if (ub.length) out.push({ chip: ["c-info", en ? "Bill" : "Cobrar"], title: `${en ? "Ready to bill" : "Listo para cobrar"}: ${fMoney(ub.reduce((s, x) => s + Math.round(Number(x.l.unit_price_cents) * Number(x.u.qty)), 0))}`, sub: en ? "Work logged and not billed yet" : "Trabajo registrado sin cobrar", go: "estimate" }); }
+    if (estSeesPrices() && seesProfit()) { const rc = readyCents(); if (rc) out.push({ chip: ["c-info", en ? "Bill" : "Cobrar"], title: `${en ? "Ready to bill" : "Listo para cobrar"}: ${fMoney(rc)}`, sub: en ? "Work done and receipts at cost, not billed yet" : "Trabajo hecho y recibos al costo, sin cobrar", go: "billing", btn: en ? "Billing" : "Cobros" }); }
     // A crew day finished on work that's tied to a per-day line, with nothing logged that day.
     const dayLines = estBase().filter((l) => l.unit === "day" && l.activity_id);
     const miss = (S.D.crewLogs || []).filter((cl) => dayLines.some((l) => l.activity_id === cl.activity_id) && !(S.D.estUsage || (S.D.estScope ? [] : [])).some((u) => !u.archived_at && u.day === cl.work_day && dayLines.some((l) => l.id === u.line_id && l.activity_id === cl.activity_id)));
@@ -6245,7 +6371,7 @@
       <section class="card focal"><div class="rowh"><h2>${en ? "By line" : "Por línea"}</h2>${overN ? `<span class="chip c-warn">! ${overN} ${en ? (overN === 1 ? "line over" : "lines over") : "pasadas"}</span>` : `<span class="chip c-ok">✓ ${en ? "All on estimate" : "Todo en lo estimado"}</span>`}</div>
         <span class="small">${en ? "Bar = used · line = estimate" : "Barra = usado · línea = estimado"}</span>${base.map(row).join("")}</section>
       ${looseReceipts().length ? `<section class="card"><div class="rowh"><div style="display:flex;flex-direction:column;gap:2px"><b>${en ? "Receipts not on a line" : "Recibos sin línea"}</b><span class="small">${looseReceipts().length} · ${en ? "also on your Office to-dos" : "también en pendientes"}</span></div><b class="num">${fMoney(looseReceipts().reduce((s2, c) => s2 + costAmt(c), 0))}</b></div><button class="btn small ghost" data-act="est-link">${en ? "Pick their lines" : "Escoger líneas"}</button></section>` : ""}
-      ${toBill ? `<button class="btn primary" data-act="est-bill">${en ? "Bill it" : "Cobrar"}: ${fMoney(toBill)}</button>` : ""}`;
+      ${toBill ? `<button class="btn ghost" data-go="billing">${fMoney(toBill)} ${en ? "ready to bill · Billing ›" : "listo para cobrar · Cobros ›"}</button>` : ""}`;
   }
   function pageScorecard(asLead) {
     const en = L() === "en"; loadLights();

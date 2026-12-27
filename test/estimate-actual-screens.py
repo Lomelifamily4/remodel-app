@@ -56,11 +56,11 @@ with sync_playwright() as p:
     # ---------- Owner: scorecard Estimate vs actual
     ctx, pg = ctx_for("owner", "owner", "marc@masonpacificconstruction.com", extra=OVER)
     into_smith(pg); pg.goto(f"http://127.0.0.1:{PORT}/#scorecard"); pg.wait_for_timeout(900); t = pg.inner_text("main")
-    for want in ["Estimate vs actual", "Earned so far", "Margin so far", "By line", "1 line over", "3 of 2 loads", "$900", "$360", "2 receipts", "crew days", "Flat", "At cost", "Receipts not on a line", "$48", "waiting for their OK", "Bill it"]:
+    for want in ["Estimate vs actual", "Earned so far", "Margin so far", "By line", "1 line over", "3 of 2 loads", "$900", "$360", "2 receipts", "crew days", "Flat", "At cost", "Receipts not on a line", "$48", "waiting for their OK", "ready to bill · Billing"]:
         assert want in t, f"owner scorecard missing {want!r}: " + t[:900]
     shot(pg, "owner-scorecard-eva")
     # bill it: 1 day ($1,500) + 3 loads ($900) + restroom flat ($150) + HD at cost ($212) = $2,762
-    pg.click("main [data-act=est-bill]"); pg.wait_for_timeout(400); tb = pg.inner_text("#modal")
+    pg.click("main [data-go=billing]"); pg.wait_for_timeout(900); pg.click("main [data-act=est-bill]"); pg.wait_for_timeout(400); tb = pg.inner_text("#modal")
     assert "$2,762.00" in tb or "$2,762" in tb, "bill total: " + tb
     assert "Portable restroom" in tb and "Home Depot" in tb, tb
     shot(pg, "owner-bill-all", False)
