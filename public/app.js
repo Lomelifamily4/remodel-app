@@ -2893,6 +2893,16 @@
   function phaseOfCost(c) { const l = rcLine(c); if (l) return Number(l.phase) || 1; if (c.phase) return Number(c.phase); return phaseOfDay(costDay(c) || today()); }
   const phaseSrc = (c) => { const en = L() === "en"; return rcLine(c) ? (en ? "from its estimate line" : "por su línea del presupuesto") : c.phase ? (en ? "set by you" : "puesta a mano") : (en ? "by date" : "por fecha"); };
   const rcLive = () => (S.D.costs || []).filter((c) => !c.archived_at);
+  // Receipts from phase n that won't be on its final bill (2026-12-27, Marc: "make sure all the receipts are coming up and being billed"):
+  // not on this phase's at-cost line (on work, on another line, or not sorted), or still on an earlier phase's at-cost line though dated in this phase.
+  // Job expenses and sub receipts are never billed, so they're left out.
+  function rcOffBill(c, n) {
+    if (c.archived_at || isExp(c) || c.category === "subs" || c.agreement_id) return false;
+    const l = rcLine(c), lp = l ? Number(l.phase) || 1 : 0;
+    if (l && l.unit === "at_cost" && lp === n) return false;
+    if (l && l.unit === "at_cost" && lp < n) return !c.billed_schedule_id && phaseOfDay(costDay(c) || today()) === n;
+    return phaseOfCost(c) === n;
+  }
   // Sharing with the family (2026-12-21): job setting projects.settings.receipts_share none | pick (default) | at_cost; costs.share shown | hidden.
   const rcShareMode = () => ((S.project && S.project.settings) || {}).receipts_share || "pick";
   const rcAtCost = (c) => { const l = rcLine(c); return !!(l && l.unit === "at_cost"); };
@@ -2932,7 +2942,7 @@
     const ph = S.rcPhase == null ? "all" : S.rcPhase, f = S.rcF || "";
     return rcLive().filter((c) => (ph === "all" || phaseOfCost(c) === Number(ph))
       && (!f || (f === "unsorted" && rcUnsorted(c)) || (f === "materials" && !isExp(c) && c.category !== "subs") || (f === "exp" && isExp(c)) || (f === "subs" && (c.category === "subs" || c.agreement_id))
-        || (f === "returns" && c.is_return) || (f === "billed" && rcBilled(c)) || (f === "shared" && rcShared(c)) || (f === "unshared" && !rcShared(c)) || (f === "dup" && rcDupOf(c)) || (f === "line" && c.estimate_line_id === S.rcKey) || (f === "work" && c.activity_id === S.rcKey && !c.estimate_line_id)))
+        || (f === "returns" && c.is_return) || (f === "billed" && rcBilled(c)) || (f === "shared" && rcShared(c)) || (f === "unshared" && !rcShared(c)) || (f === "dup" && rcDupOf(c)) || (f === "offbill" && rcOffBill(c, Number(S.rcKey)))|| (f === "line" && c.estimate_line_id === S.rcKey) || (f === "work" && c.activity_id === S.rcKey && !c.estimate_line_id)))
       .sort((x, y) => String(costDay(y) || "").localeCompare(String(costDay(x) || "")));
   }
   function pageReceipts() {
@@ -2953,6 +2963,7 @@
     const nUns = base.filter(rcUnsorted).length, nDup = base.filter(rcDupOf).length;
     const fchip = (k, lb, n) => `<button type="button" class="pill" data-act="rc-f" data-f="${k}" aria-pressed="${f === k}">${lb}${n != null ? " · " + n : ""}</button>`;
     const filters = `<div class="chips">${fchip("", en ? "Everything" : "Todo")}${fchip("unsorted", en ? "Not sorted" : "Sin ordenar", nUns)}${nDup ? fchip("dup", en ? "Possible duplicates" : "Posibles duplicados", nDup) : ""}${fchip("materials", en ? "Materials" : "Materiales")}${fchip("exp", en ? "Job expenses" : "Gastos")}${fchip("subs", en ? "Subs" : "Subcontratos")}${fchip("returns", en ? "Returns" : "Devoluciones")}${fchip("billed", en ? "Billed" : "Cobrados")}${rcShareMode() !== "none" ? fchip("shared", en ? "Shared" : "Compartidos", base.filter(rcShared).length) + fchip("unshared", en ? "Not shared" : "Sin compartir") : ""}</div>
+      ${f === "offbill" ? `<button class="btn small ghost" data-act="rc-f" data-f="" style="align-self:flex-start">✕ ${en ? `Not on Phase ${esc(S.rcKey)}'s final bill · show all` : "Fuera de la factura · ver todo"}</button>` : ""}
       ${["line", "work"].includes(f) ? `<button class="btn small ghost" data-act="rc-f" data-f="" style="align-self:flex-start">✕ ${en ? "Showing one budget · show all" : "Un presupuesto · ver todo"}</button>` : ""}
       <input class="in" id="rcQ" type="search" placeholder="${en ? "Search store, item or amount" : "Buscar tienda, artículo o monto"}" value="${esc(S.rcQ || "")}" aria-label="${en ? "Search receipts" : "Buscar recibos"}">`;
     const tot = (xs) => xs.reduce((s2, c) => s2 + jobAmt(c), 0);
@@ -3324,6 +3335,7 @@
     const acLines = (S.D.estLines || []).filter((l) => l.unit === "at_cost" && (Number(l.phase) || 1) === n);
     const recs = (S.D.costs || []).filter((c) => !c.archived_at && acLines.some((l) => l.id === c.estimate_line_id)).sort((x, y) => String(costDay(x) || "").localeCompare(String(costDay(y) || "")))
       .map((c) => { const a2 = (S.D.attachments || []).find((x) => x.id === c.attachment_id); return { id: c.id, line_id: c.estimate_line_id, vendor: c.vendor || "", date: costDay(c) || "", cents: costAmt(c), attachment_id: c.attachment_id || null, mime: (a2 && a2.mime) || "" }; });
+    const off = closedRep ? [] : (S.D.costs || []).filter((c) => rcOffBill(c, n)).sort((x, y) => String(costDay(x) || "").localeCompare(String(costDay(y) || "")));
     const recFor = (title) => { const l = acLines.find((x) => x.title === title); return l ? recs.filter((x) => x.line_id === l.id) : []; };
     // Estimated loads or days not logged yet aren't billed: say so before sending.
     const short = closedRep ? [] : (S.D.estLines || []).filter((l) => !l.archived_at && l.section === "base" && l.status !== "declined" && (Number(l.phase) || 1) === n && estCounts(l.unit) && !asNeeded(l) && lineUsed(l) < Number(l.est_qty || 0) - 1e-9);
@@ -3343,6 +3355,10 @@
         <div class="kvrow"><span>${en ? `Total for ${nm}` : `Total de ${nm}`}</span><b class="num">${fMoney(total)}</b></div><div class="kvrow"><span>${en ? "Paid so far" : "Pagado"}</span><span class="num">${fMoney(paid)}</span></div><div class="kvrow"><b>${en ? "Balance due" : "Saldo"}</b><b class="num" style="font-size:17px">${fMoney(bal)}</b></div></div>
       ${unb ? `<div class="card warnc" style="gap:4px"><b>${fMoney(unb)} ${en ? "of work isn't billed yet." : "sin cobrar."}</b><span class="small" style="color:var(--ink)">${en ? "It's billed and requested when you send. Nothing is billed twice." : "Se cobra al mandar. Nada se cobra dos veces."}</span></div>` : ""}
       ${short.length ? `<div class="card warnc" style="gap:6px"><b>${en ? "Check before sending: not everything estimated is logged" : "Revisa: no todo está registrado"}</b>${short.map((l) => `<span class="small" style="color:var(--ink)">${esc(l.title)}: ${qtyTxt(lineUsed(l), l.unit)} ${en ? "of" : "de"} ${qtyTxt(Number(l.est_qty), l.unit)} ${en ? "logged" : "registrados"}</span>`).join("")}<span class="small" style="color:var(--ink)">${en ? "Only what's logged is billed. Log the rest first if it was done." : "Solo se cobra lo registrado."}</span><button type="button" class="btn small ghost" id="fbLog" style="align-self:flex-start">${en ? "Log the work done" : "Registrar lo trabajado"}</button></div>` : ""}
+      ${off.length ? `<div class="card warnc" style="gap:6px"><div class="kvrow"><b style="text-align:left">${en ? `${off.length} receipt${off.length === 1 ? "" : "s"} from ${esc(nm)} won't be on this bill` : `${off.length} recibos de ${esc(nm)} no van en la factura`}</b><b class="num">${fMoney(off.reduce((s2, c) => s2 + costAmt(c), 0))}</b></div>
+        ${off.slice(0, 6).map((c) => { const l = rcLine(c); return `<div class="kvrow"><span class="small" style="color:var(--ink)">${esc(costDay(c) ? fDate(costDay(c), { month: "short", day: "numeric" }) : "—")} · ${esc(c.vendor || "—")} · ${esc(l ? (en ? `on "${l.title}"` : `en "${l.title}"`) : rcActOk(c.activity_id) ? (en ? "on scheduled work" : "en un trabajo") : (en ? "not sorted" : "sin ordenar"))}</span><span class="num small">${fMoney(costAmt(c))}</span></div>`; }).join("")}${off.length > 6 ? `<span class="small">+${off.length - 6} ${en ? "more" : "más"}</span>` : ""}
+        <span class="small" style="color:var(--ink)">${en ? `If they're materials for ${esc(nm)}, put them on the at-cost line so they're billed and listed.` : "Si son materiales de esta fase, pásalos a la línea al costo."}</span>
+        <button class="btn small ghost" id="fbOff">${en ? "Sort them" : "Ordenarlos"}</button></div>` : ""}
       ${recs.length ? `<div class="card" style="gap:6px"><div class="kvrow"><b>${en ? `Receipts on this bill · ${recs.length}` : `Recibos en la factura · ${recs.length}`}</b><b class="num">${fMoney(recs.reduce((s2, x) => s2 + x.cents, 0))}</b></div>
         ${recs.map((x) => `<div class="kvrow"><span class="small">${esc(x.date ? fDate(x.date, { month: "short", day: "numeric" }) : "—")} · ${esc(x.vendor || "—")}${x.attachment_id ? "" : (en ? " · no photo" : " · sin foto")}</span><span class="num small">${fMoney(x.cents)}</span></div>`).join("")}
         <label class="check" style="border:0;padding:4px 0">${en ? "Attach copies of the receipts at the end of the PDF" : "Agregar copias de los recibos al final del PDF"}<input type="checkbox" id="fbRc" checked></label>
@@ -3351,6 +3367,7 @@
       <span class="small">${en ? `How to pay on the bill: Zelle is currently the suggested payment method (${esc(coDetails().zelle || coDetails().phone || "")}).` : "Forma de pago: Zelle es el método sugerido."}${coOwner() ? ` <a href="#" id="fbZ">${en ? "Change" : "Cambiar"}</a>` : ""}</span>
       <button class="btn ghost" id="fbP">${ic("file", 18, 2)} ${en ? "Preview the final bill" : "Vista previa"}</button>
       <button class="btn primary" id="fbS">${unb ? (en ? `Send and request ${fMoney(unb)}` : `Mandar y pedir ${fMoney(unb)}`) : (en ? "Send the final bill" : "Mandar la factura final")}</button>`, (m) => {
+      const ob = m.querySelector("#fbOff"); if (ob) ob.onclick = () => { closeModal(true); S.rcPhase = "all"; S.rcF = "offbill"; S.rcKey = String(n); S.rcView = "list"; location.hash = "#receipts"; render(); window.scrollTo(0, 0); };
       const lg = m.querySelector("#fbLog"); if (lg) lg.onclick = () => { closeModal(true); modalEstLog(); };
       const z = m.querySelector("#fbZ"); if (z) z.onclick = (e) => { e.preventDefault(); closeModal(true); modalContractDetails(() => modalFinalBill()); };
       const row = () => { const num = ((S.D.agreements || []).reduce((mx, a) => Math.max(mx, a.number), 0) || 0) + 1;

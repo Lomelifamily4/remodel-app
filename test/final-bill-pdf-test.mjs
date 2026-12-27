@@ -9,7 +9,7 @@ const logo = readFileSync("public/brand/mp-logo-pdf.png");
 const pdf = await buildFinalBillPdf(a, { co, owners: ["Adam"], ownerEmail: "adam@x.com", address: "3736 Louisiana Street, San Diego, CA 92104", contractRef: "A-3, signed Dec 14, 2026", logoPng: logo, sigs: [{ party: "owner", name: "Adam", created_at: "2026-12-16T01:00:00Z" }] });
 writeFileSync("/tmp/final-bill.pdf", pdf);
 const T = execSync("pdftotext -raw /tmp/final-bill.pdf -").toString().replace(/\s+/g, " ");
-const must = ["MASON PACIFIC CONSTRUCTION, LLC", "CSLB License #1165129", "FINAL BILL", "Phase 1: Adams Airbnb", "BILL TO", "Adam", "3736 Louisiana Street", "A-7", "Dec 14, 2026 - Dec 15, 2026", "A-3, signed Dec 14, 2026",
+const must = ["MASON PACIFIC CONSTRUCTION, LLC", "CSLB License #1165129", "FINAL BILL", "Phase 1 · Adams Airbnb", "BILL TO", "Adam", "3736 Louisiana Street", "A-7", "Dec 14, 2026 - Dec 15, 2026", "A-3, signed Dec 14, 2026",
   "Debris haul-off", "6.5 loads", "$300.00 per load", "$1,950.00", "3 loads", "$300.00", "$900.00", "Total for Phase 1", "$6,000.00", "Paid so far", "- $900.00", "Balance due", "$5,100.00",
   "Zelle is currently the suggested payment method: send to (760) 505-7766", "unconditional lien release", "Confirmed received by Adam on Dec 15, 2026"];
 const miss = must.filter((m) => !T.includes(m));
@@ -26,7 +26,7 @@ const jpg = readFileSync("test/fixtures-receipt.jpg");
 const rp = await buildFinalBillPdf(rx, { co, owners: ["Adam"], receiptPhotos: { "11111111-1111-4111-8111-111111111111": { bytes: jpg, mime: "image/jpeg" }, "22222222-2222-4222-8222-222222222222": { bytes: jpg, mime: "image/jpeg" } } });
 writeFileSync("/tmp/final-bill-receipts.pdf", rp);
 const RT = execSync("pdftotext -raw /tmp/final-bill-receipts.pdf -").toString().replace(/\s+/g, " ");
-for (const w of ["Materials at cost: receipts", "1. Dixieline", "2. Home Depot", "3. Lowe's", "$512.40", "Receipts total", "$1,033.20", "Receipt copies", "No photo of this receipt on file", "Copies of these receipts are attached"]) if (!RT.includes(w)) bad.push("receipts: missing " + w);
+for (const w of ["Materials at cost", "3 receipts", "Dixieline", "Home Depot", "Lowe's", "$512.40", "Materials total", "$1,033.20", "Receipt copies", "No photo of this receipt on file", "copied in full at the end"]) if (!RT.includes(w)) bad.push("receipts: missing " + w);
 const pagesR = Number((execSync("pdfinfo /tmp/final-bill-receipts.pdf").toString().match(/Pages:\s+(\d+)/) || [])[1]);
 const imgs = execSync("pdfimages -list /tmp/final-bill-receipts.pdf").toString().split("\n").filter((l) => /jpeg|image/.test(l)).length;
 if (imgs < 2) bad.push(`receipt photos not embedded (${imgs})`);

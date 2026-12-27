@@ -137,6 +137,17 @@ with sync_playwright() as p:
         shares = [x for x in calls(pg, "costs", "update") if x.get("share") == "shown"]
         if len(shares) != 2: errors.append(f"bill receipts not shared with the family: {calls(pg, 'costs', 'update')}")
     ctx.close()
+    # Receipts from this phase that won't be billed (2026-12-27): flagged on the final bill sheet, "Sort them" opens just those
+    ctx, pg = ctx_for("owner", "owner", "marc@masonpacificconstruction.com", extra=RC); into_smith(pg)
+    pg.goto(f"http://127.0.0.1:{PORT}/#closeout"); pg.wait_for_timeout(1000)
+    pg.locator("main [data-act=final-bill]").first.click(); pg.wait_for_timeout(500); mt = pg.inner_text("#modal")
+    for w in ["won't be on this bill", "Lowe's", "not sorted", "Sort them"]:
+        if w not in mt: errors.append(f"off-bill check missing {w!r}")
+    if mt.count("Chevron"): errors.append("job expense flagged as off the bill")
+    shot(pg, "9-off-bill", False)
+    pg.click("#modal #fbOff"); pg.wait_for_timeout(800); t = pg.inner_text("main")
+    if "final bill" not in t or "Lowe's" not in t or "Chevron" in t or "Dixieline" in t: errors.append("Sort them didn't open just the off-bill receipts")
+    ctx.close()
     # Lead without full money on the Smith job: list yes, budgets no
     ctx, pg = ctx_for("lead2", "lead", "ramon@x.com", extra=RC); into_smith(pg)
     pg.goto(f"http://127.0.0.1:{PORT}/#receipts"); pg.wait_for_timeout(900)
