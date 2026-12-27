@@ -169,7 +169,7 @@ export async function onRequestPost({ request, env }) {
     const members = (await db(env, "GET", `members?project_id=eq.${body.project_id}&status=eq.active&select=email,name,role,sees_money`)) || [];
     const a = { project_id: body.project_id, number: Number(body.number) || 0, title: String(fb.name || "Final bill").slice(0, 120), status: "draft", sent_at: new Date().toISOString(),
       body: { final_bill: { name: String(fb.name || "").slice(0, 80), job_title: String(fb.job_title || "").slice(0, 120), from: fb.from || null, to: fb.to || null,
-        items: (Array.isArray(fb.items) ? fb.items : []).slice(0, 60).map((it) => ({ title: String(it.title || "").slice(0, 120), qty_txt: String(it.qty_txt || "").slice(0, 40), price_txt: String(it.price_txt || "").slice(0, 60), amount_cents: Math.round(Number(it.amount_cents) || 0) })),
+        items: (Array.isArray(fb.items) ? fb.items : []).slice(0, 60).map((it) => ({ title: String(it.title || "").slice(0, 120), qty_txt: String(it.qty_txt || "").slice(0, 40), price_txt: String(it.price_txt || "").slice(0, 60), ...(it.note ? { note: String(it.note).slice(0, 400) } : {}), amount_cents: Math.round(Number(it.amount_cents) || 0) })),
         total_cents: Math.round(Number(fb.total_cents) || 0), paid_cents: Math.round(Number(fb.paid_cents) || 0), balance_cents: Math.round(Number(fb.balance_cents) || 0),
         receipts: (Array.isArray(fb.receipts) ? fb.receipts : []).slice(0, 80).map((r) => ({ vendor: String(r.vendor || "").slice(0, 80), date: /^\d{4}-\d{2}-\d{2}$/.test(r.date || "") ? r.date : "", cents: Math.round(Number(r.cents) || 0), attachment_id: isUuid(r.attachment_id) ? r.attachment_id : null })),
         attach_receipts: fb.attach_receipts !== false } } };

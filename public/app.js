@@ -3217,26 +3217,30 @@
     const en = L() === "en", n = curPhaseN(), nm = phaseName(n), ag = phaseAgreement(n), rate = extraLaborRate();
     if (estStatus() === "accepted" || (ag && ag.status === "complete")) { toast(en ? `${nm} is already signed.` : "Ya está firmada."); return; }
     const sent = ag && !["draft", "void", "declined"].includes(ag.status);
-    openModal(en ? `Extra labor · ${nm}` : `Mano de obra extra · ${nm}`, `<span class="small">${en ? `Charge for the days you choose. If the crew ends up working more days, the price stays the same. Their hours still count in your labor cost.` : "Cobra los días que elijas. Si trabajan más días, el precio no cambia."}</span>
+    openModal(en ? `Extra labor · ${nm}` : `Mano de obra extra · ${nm}`, `<span class="small">${en ? `Charge any amount you choose. If the crew ends up working more days, the price stays the same. Their hours still count in your labor cost.` : "Cobra la cantidad que elijas. Si trabajan más días, el precio no cambia."}</span>
       <label class="f">${en ? "What the extra labor is" : "Qué es"}<textarea class="in grow oneline" id="xlT" rows="1" maxlength="300" placeholder="${en ? "Extra labor: grading and leveling the back yard" : "Mano de obra extra: nivelar el patio"}"></textarea></label>
-      <label class="f">${en ? `Details ${esc(famName())} sees (optional)` : "Detalles (opcional)"}<textarea class="in grow" id="xlD" rows="3" placeholder="${en ? "What the crew did or will do" : "Qué hizo o hará el equipo"}"></textarea></label>
-      <div class="grid2"><label class="f">${en ? "Days to charge" : "Días a cobrar"}<input class="in" id="xlN" inputmode="decimal" value="1"></label><label class="f">${en ? "Price per day ($)" : "Precio por día ($)"}<input class="in" id="xlP" inputmode="decimal" value="${rate ? rate / 100 : ""}"></label></div>
-      ${rate ? `<span class="small" style="margin-top:-6px">${en ? `Filled in from this phase's day rate (${fMoney(rate)}). Change it if you like.` : `Tarifa de la fase: ${fMoney(rate)}.`}</span>` : ""}
+      <label class="f">${en ? "Amount ($)" : "Cantidad ($)"}<input class="in" id="xlA" inputmode="decimal" placeholder="${en ? "e.g. 1800" : "ej. 1800"}"></label>
+      <label class="f">${en ? `Explanation ${esc(famName())} sees (optional)` : "Explicación (opcional)"}<textarea class="in grow" id="xlD" rows="4" placeholder="${en ? "Why it's extra and what the crew did, e.g. Ground was harder than expected; one extra day of grading. Charging half a day." : "Por qué es extra y qué hizo el equipo"}"></textarea></label>
+      <span class="small" style="margin-top:-6px">${en ? "Shows under the item on the change order, in their budget and on the final bill." : "Sale en la orden de cambio, el presupuesto y la factura final."}</span>
+      <div class="grid2"><label class="f">${en ? "Days it covers (optional)" : "Días que cubre (opcional)"}<input class="in" id="xlN" inputmode="decimal" placeholder="${en ? "e.g. 1" : "ej. 1"}"></label>${rate ? `<button type="button" class="btn ghost" id="xlR" style="align-self:end">${en ? `Days × ${fMoney(rate)}` : `Días × ${fMoney(rate)}`}</button>` : "<span></span>"}</div>
+      <span class="small" style="margin-top:-6px">${en ? `Days are only for the schedule and "about N days" on the change order. The amount is what's charged.${rate ? ` Tap "Days × ${fMoney(rate)}" to fill the amount from this phase's day rate.` : ""}` : "Los días son solo para el calendario. La cantidad es lo que se cobra."}</span>
       <div class="card quiet" style="gap:4px"><div class="rowh"><b>${en ? "Adds" : "Agrega"}</b><b class="num" id="xlTot">—</b></div><span class="small" id="xlSub"></span></div>
       ${sent ? `<div class="card warnc"><span class="small" style="color:var(--ink)">${en ? `Change order A-${ag.number} was already sent without this. After adding it, send ${esc(famName())} a new change order for ${esc(nm)}.` : "La orden de cambio ya se mandó sin esto."}</span></div>` : ""}
       <button class="btn primary" id="xlS">${en ? `Add it to ${esc(nm)}` : `Agregar a ${esc(nm)}`}</button>`, (m) => {
-      const read = () => { const d = Number(val(m, "xlN") || 0), p = toCents(val(m, "xlP") || "0"); return { d, p, tot: Math.round(d * p) }; };
-      const upd = () => { const { d, p, tot } = read(); m.querySelector("#xlTot").textContent = d > 0 && p > 0 ? fMoney(tot) : "—";
-        m.querySelector("#xlSub").textContent = d > 0 && p > 0 ? (en ? `${qtyTxt(d, "day")} × ${fMoney(p)} · flat price, on the change order with the other ${nm} prices` : `${qtyTxt(d, "day")} × ${fMoney(p)} · precio fijo`) : (en ? "Enter the days and the price per day." : "Escribe días y precio."); };
-      ["xlN", "xlP"].forEach((k) => (m.querySelector("#" + k).oninput = upd)); upd();
+      const read = () => ({ d: Number(val(m, "xlN") || 0), tot: toCents(val(m, "xlA") || "0") });
+      const upd = () => { const { d, tot } = read(); m.querySelector("#xlTot").textContent = tot > 0 ? fMoney(tot) : "—";
+        m.querySelector("#xlSub").textContent = tot > 0 ? (en ? `Flat price${d > 0 ? ` · about ${qtyTxt(d, "day")}` : ""} · on the change order with the other ${nm} prices` : `Precio fijo${d > 0 ? ` · aprox. ${qtyTxt(d, "day")}` : ""}`) : (en ? "Enter the amount to charge." : "Escribe la cantidad."); };
+      ["xlA", "xlN"].forEach((k) => (m.querySelector("#" + k).oninput = upd)); upd();
+      const rb = m.querySelector("#xlR"); if (rb) rb.onclick = () => { const d = Number(val(m, "xlN") || 0) || 1; m.querySelector("#xlN").value = String(d); m.querySelector("#xlA").value = String(Math.round(d * rate) / 100); modalDirty = true; upd(); };
       m.querySelector("#xlS").onclick = (e) => saving(e.target, async () => {
-        const title = (val(m, "xlT") || "").replace(/\s*\n+\s*/g, " ").trim(), { d, p, tot } = read();
+        const title = (val(m, "xlT") || "").replace(/\s*\n+\s*/g, " ").trim(), { d, tot } = read();
         if (!title) throw new Error(en ? "Say what the extra labor is." : "Escribe qué es.");
-        if (!(d > 0 && d <= 365)) throw new Error(en ? "Days to charge: more than 0, up to 365." : "Días: más de 0, hasta 365.");
-        if (!(p > 0)) throw new Error(en ? "Enter the price per day." : "Escribe el precio por día.");
+        if (!(tot > 0)) throw new Error(en ? "Enter the amount to charge." : "Escribe la cantidad.");
+        if (d && !(d > 0 && d <= 365)) throw new Error(en ? "Days it covers: more than 0, up to 365." : "Días: más de 0, hasta 365.");
         await ensureEstimate();
-        const row = { project_id: S.project.id, section: "base", title, details: val(m, "xlD") || null, unit: "lump", unit_price_cents: tot, est_qty: 1, est_days: d, updated_at: new Date().toISOString(),
+        const row = { project_id: S.project.id, section: "base", title, details: val(m, "xlD") || null, unit: "lump", unit_price_cents: tot, est_qty: 1, updated_at: new Date().toISOString(),
           n: estLinesAll().filter((x) => x.section === "base").reduce((mx, x) => Math.max(mx, x.n), 0) + 1 };
+        if (d > 0) row.est_days = d;
         if (n > 1) row.phase = n;
         const r = await sb.from("estimate_lines").insert(row); if (r.error) throw r.error;
         await loadAll(); toast("✓ " + (en ? `Added ${fMoney(tot)} to ${nm}` : `Agregado a ${nm}`));
@@ -3378,7 +3382,7 @@
     const short = closedRep ? [] : (S.D.estLines || []).filter((l) => !l.archived_at && l.section === "base" && l.status !== "declined" && (Number(l.phase) || 1) === n && estCounts(l.unit) && !asNeeded(l) && lineUsed(l) < Number(l.est_qty || 0) - 1e-9);
     const items = r.items.filter((it) => it.earned).map((it) => { const cnt = estCounts(it.unit);
       return { title: it.title, qty_txt: cnt ? qtyTxt(it.used, it.unit) : it.unit === "at_cost" ? "" : "1", price_txt: cnt ? `${fMoney(it.price)} ${unitTxt(it.unit)}` : it.unit === "at_cost" ? "at cost, with receipts" : "flat",
-        detail: cnt ? `${qtyTxt(it.used, it.unit)} × ${fMoney(it.price)}` : it.unit === "at_cost" ? (recFor(it.title).length ? `at cost, ${recFor(it.title).length} receipts listed on the bill` : "at cost, receipts in the app") : "flat price", amount_cents: it.earned }; });
+        detail: cnt ? `${qtyTxt(it.used, it.unit)} × ${fMoney(it.price)}` : it.unit === "at_cost" ? (recFor(it.title).length ? `at cost, ${recFor(it.title).length} receipts listed on the bill` : "at cost, receipts in the app") : "flat price", amount_cents: it.earned, ...((() => { const l0 = estLinesAll().find((x) => x.id === it.id); return l0 && l0.details && l0.unit === "lump" ? { note: String(l0.details).slice(0, 400) } : {}; })()) }; });
     items.forEach((it) => { if (it.price_txt === "at cost, with receipts" && recFor(it.title).length) it.price_txt = `at cost, ${recFor(it.title).length} receipts`; });
     // Flat items (like the restroom) only count as earned once billed; ones not billed yet go on the bill too, so it matches the request.
     bill.rows.filter((x) => x.kind === "flat").forEach((x) => { const it = items.find((i2) => i2.title === x.l.title && i2.price_txt === "flat");
