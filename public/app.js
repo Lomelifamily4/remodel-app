@@ -2489,7 +2489,8 @@
           for (let i = 1; i <= pdf.numPages; i++) { if (!box.isConnected) break; const pg = await pdf.getPage(i), v1 = pg.getViewport({ scale: 1 }), v = pg.getViewport({ scale: (w / v1.width) * dpr });
             const c = document.createElement("canvas"); c.width = v.width; c.height = v.height; c.style.cssText = `width:${w}px;display:block;margin:0 auto 8px;background:#fff`; box.appendChild(c); await pg.render({ canvasContext: c.getContext("2d"), viewport: v }).promise; }
         } catch (e) { console.warn(e); box.innerHTML = `<div class="small" style="padding:18px;text-align:center">${en ? "The PDF is ready. Tap Download or Share to open it." : "El PDF está listo. Toca Descargar o Compartir."}</div>`; }
-      } catch (e) { console.warn(e); box.innerHTML = `<div class="small" style="padding:18px;text-align:center;color:var(--err)">${en ? (String(e && e.message) === "timeout" ? "It's taking too long. Close this and try again in a minute." : "The PDF couldn't be built. Close this and try again.") : "No se pudo hacer el PDF. Intenta otra vez."}</div>`; }
+      } catch (e) { console.warn(e); const msg = String((e && e.message) || ""), code = (msg.match(/^pdf (\d+)/) || [])[1];
+        box.innerHTML = `<div class="small" style="padding:18px;text-align:center;color:var(--err)">${en ? (msg === "timeout" ? "It's taking too long. Close this and try again in a minute." : code ? `The PDF couldn't be built (error ${esc(code)}). Close this and try again.` : "No internet connection reached the app. Check your Wi-Fi or signal, then try again.") : code ? `No se pudo hacer el PDF (error ${esc(code)}).` : "Sin conexión. Revisa tu Wi-Fi o señal."}</div>`; }
     })();
   }
   async function openAgreementPdf(a) {

@@ -21,7 +21,7 @@ if (!execSync("pdftotext -raw /tmp/final-bill-z.pdf -").toString().replace(/\s+/
 if (T.includes("Venmo")) bad.push("Venmo shown without a handle");
 // Receipts billed at cost (2026-12-26): listed with a total, copies at the end (two per page); no photo = a note.
 const rx = { ...a, body: { final_bill: { ...a.body.final_bill, items: [...items, { title: "Materials", qty_txt: "", price_txt: "at cost, 3 receipts", amount_cents: 103320 }],
-  receipts: [{ vendor: "Dixieline", date: "2026-12-20", cents: 51240, attachment_id: "11111111-1111-4111-8111-111111111111" }, { vendor: "Home Depot", date: "2026-12-21", cents: 29800, attachment_id: null }, { vendor: "Lowe's", date: "2026-12-22", cents: 22280, attachment_id: "22222222-2222-4222-8222-222222222222" }], attach_receipts: true } } };
+  receipts: [{ vendor: "Dixieline", date: "2026-12-20", cents: 51240, attachment_id: "11111111-1111-4111-8111-111111111111" }, { vendor: "Home\nDepot\t#6676", date: "2026-12-21", cents: 29800, attachment_id: null }, { vendor: "Lowe's", date: "2026-12-22", cents: 22280, attachment_id: "22222222-2222-4222-8222-222222222222" }], attach_receipts: true } } };
 const jpg = readFileSync("test/fixtures-receipt.jpg");
 const rp = await buildFinalBillPdf(rx, { co, owners: ["Adam"], receiptPhotos: { "11111111-1111-4111-8111-111111111111": { bytes: jpg, mime: "image/jpeg" }, "22222222-2222-4222-8222-222222222222": { bytes: jpg, mime: "image/jpeg" } } });
 writeFileSync("/tmp/final-bill-receipts.pdf", rp);
