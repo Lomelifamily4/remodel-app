@@ -3209,9 +3209,11 @@
   // Extra labor (2026-12-27, Marc: "add an extra labor item to the phases. It may be less than the actual days."):
   // a flat line for the days you choose to charge. If the crew works more days, the price stays the same
   // (same rule as any flat line with days); their hours still count in your labor cost. Goes on this phase's change order.
+  // The day rate for extra labor is its own number (Marc: "day labor is more like 1500, different from the contract labor").
+  // Filled in from the last extra labor line with days on this job, else left blank.
   function extraLaborRate() {
-    const ls = estBase(), f = ls.find((l) => l.unit === "lump" && flatDays(l) > 0 && Number(l.unit_price_cents) > 0), d = ls.find((l) => l.unit === "day" && Number(l.unit_price_cents) > 0);
-    return f ? Math.round(Number(f.unit_price_cents) / flatDays(f)) : d ? Number(d.unit_price_cents) : 0;
+    const ls = estLinesAll().filter((l) => l.unit === "lump" && flatDays(l) > 0 && /extra labor/i.test(l.title || "") && Number(l.unit_price_cents) > 0).sort((a, b) => String(b.created_at || "").localeCompare(String(a.created_at || "")));
+    return ls.length ? Math.round(Number(ls[0].unit_price_cents) / flatDays(ls[0])) : 0;
   }
   function modalExtraLabor() {
     const en = L() === "en", n = curPhaseN(), nm = phaseName(n), ag = phaseAgreement(n), rate = extraLaborRate();
@@ -3219,19 +3221,19 @@
     const sent = ag && !["draft", "void", "declined"].includes(ag.status);
     openModal(en ? `Extra labor · ${nm}` : `Mano de obra extra · ${nm}`, `<span class="small">${en ? `Charge any amount you choose. If the crew ends up working more days, the price stays the same. Their hours still count in your labor cost.` : "Cobra la cantidad que elijas. Si trabajan más días, el precio no cambia."}</span>
       <label class="f">${en ? "What the extra labor is" : "Qué es"}<textarea class="in grow oneline" id="xlT" rows="1" maxlength="300" placeholder="${en ? "Extra labor: grading and leveling the back yard" : "Mano de obra extra: nivelar el patio"}"></textarea></label>
-      <label class="f">${en ? "Amount ($)" : "Cantidad ($)"}<input class="in" id="xlA" inputmode="decimal" placeholder="${en ? "e.g. 1800" : "ej. 1800"}"></label>
+      <div class="grid2"><label class="f">${en ? "Days (optional)" : "Días (opcional)"}<input class="in" id="xlN" inputmode="decimal" placeholder="${en ? "e.g. 1" : "ej. 1"}"></label><label class="f">${en ? "Day rate ($, optional)" : "Tarifa por día ($)"}<input class="in" id="xlR" inputmode="decimal" placeholder="1500" value="${rate ? rate / 100 : ""}"></label></div>
+      <span class="small" style="margin-top:-6px">${en ? "Its own day rate, separate from the contract's. Days × day rate fills in the amount; you can still change the amount." : "Tarifa propia, aparte del contrato. Días × tarifa llena la cantidad."}</span>
+      <label class="f">${en ? "Amount to charge ($)" : "Cantidad ($)"}<input class="in" id="xlA" inputmode="decimal" placeholder="${en ? "e.g. 1800" : "ej. 1800"}"></label>
       <label class="f">${en ? `Explanation ${esc(famName())} sees (optional)` : "Explicación (opcional)"}<textarea class="in grow" id="xlD" rows="4" placeholder="${en ? "Why it's extra and what the crew did, e.g. Ground was harder than expected; one extra day of grading. Charging half a day." : "Por qué es extra y qué hizo el equipo"}"></textarea></label>
       <span class="small" style="margin-top:-6px">${en ? "Shows under the item on the change order, in their budget and on the final bill." : "Sale en la orden de cambio, el presupuesto y la factura final."}</span>
-      <div class="grid2"><label class="f">${en ? "Days it covers (optional)" : "Días que cubre (opcional)"}<input class="in" id="xlN" inputmode="decimal" placeholder="${en ? "e.g. 1" : "ej. 1"}"></label>${rate ? `<button type="button" class="btn ghost" id="xlR" style="align-self:end">${en ? `Days × ${fMoney(rate)}` : `Días × ${fMoney(rate)}`}</button>` : "<span></span>"}</div>
-      <span class="small" style="margin-top:-6px">${en ? `Days are only for the schedule and "about N days" on the change order. The amount is what's charged.${rate ? ` Tap "Days × ${fMoney(rate)}" to fill the amount from this phase's day rate.` : ""}` : "Los días son solo para el calendario. La cantidad es lo que se cobra."}</span>
       <div class="card quiet" style="gap:4px"><div class="rowh"><b>${en ? "Adds" : "Agrega"}</b><b class="num" id="xlTot">—</b></div><span class="small" id="xlSub"></span></div>
       ${sent ? `<div class="card warnc"><span class="small" style="color:var(--ink)">${en ? `Change order A-${ag.number} was already sent without this. After adding it, send ${esc(famName())} a new change order for ${esc(nm)}.` : "La orden de cambio ya se mandó sin esto."}</span></div>` : ""}
       <button class="btn primary" id="xlS">${en ? `Add it to ${esc(nm)}` : `Agregar a ${esc(nm)}`}</button>`, (m) => {
       const read = () => ({ d: Number(val(m, "xlN") || 0), tot: toCents(val(m, "xlA") || "0") });
       const upd = () => { const { d, tot } = read(); m.querySelector("#xlTot").textContent = tot > 0 ? fMoney(tot) : "—";
         m.querySelector("#xlSub").textContent = tot > 0 ? (en ? `Flat price${d > 0 ? ` · about ${qtyTxt(d, "day")}` : ""} · on the change order with the other ${nm} prices` : `Precio fijo${d > 0 ? ` · aprox. ${qtyTxt(d, "day")}` : ""}`) : (en ? "Enter the amount to charge." : "Escribe la cantidad."); };
-      ["xlA", "xlN"].forEach((k) => (m.querySelector("#" + k).oninput = upd)); upd();
-      const rb = m.querySelector("#xlR"); if (rb) rb.onclick = () => { const d = Number(val(m, "xlN") || 0) || 1; m.querySelector("#xlN").value = String(d); m.querySelector("#xlA").value = String(Math.round(d * rate) / 100); modalDirty = true; upd(); };
+      const calc = () => { const d = Number(val(m, "xlN") || 0), r = toCents(val(m, "xlR") || "0"); if (d > 0 && r > 0) m.querySelector("#xlA").value = String(Math.round(d * r) / 100); upd(); };
+      m.querySelector("#xlA").oninput = upd; ["xlN", "xlR"].forEach((k) => (m.querySelector("#" + k).oninput = calc)); upd();
       m.querySelector("#xlS").onclick = (e) => saving(e.target, async () => {
         const title = (val(m, "xlT") || "").replace(/\s*\n+\s*/g, " ").trim(), { d, tot } = read();
         if (!title) throw new Error(en ? "Say what the extra labor is." : "Escribe qué es.");

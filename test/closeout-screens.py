@@ -228,8 +228,8 @@ with sync_playwright() as p:
     shot(pg, "13-hub-priced")
     # Extra labor (2026-12-27): charge the days you choose as a flat line on this phase; more days worked keep the price
     pg.click("main [data-act=extra-labor]"); pg.wait_for_timeout(300); mt = pg.inner_text("#modal")
-    if "Extra labor" not in mt or "price stays the same" not in mt or "Explanation Kim sees" not in mt or "Days × $1,500" not in mt: errors.append(f"extra labor sheet: {mt[:220]!r}")
-    pg.fill("#modal #xlT", "Extra labor: grading the back yard"); pg.fill("#modal #xlN", "2"); pg.click("#modal #xlR"); pg.wait_for_timeout(100)
+    if "Extra labor" not in mt or "price stays the same" not in mt or "Explanation Kim sees" not in mt or "separate from the contract" not in mt: errors.append(f"extra labor sheet: {mt[:220]!r}")
+    pg.fill("#modal #xlT", "Extra labor: grading the back yard"); pg.fill("#modal #xlN", "2"); pg.fill("#modal #xlR", "1500"); pg.wait_for_timeout(100)
     if "$3,000" not in pg.inner_text("#modal #xlTot"): errors.append("extra labor day-rate fill: " + pg.inner_text("#modal #xlTot"))
     pg.fill("#modal #xlA", "1800"); pg.fill("#modal #xlD", "Ground was harder than expected. Two days of grading, charging $1,800."); pg.wait_for_timeout(100)
     if "$1,800" not in pg.inner_text("#modal #xlTot") or "about 2 days" not in pg.inner_text("#modal #xlSub"): errors.append("extra labor amount: " + pg.inner_text("#modal #xlTot"))
