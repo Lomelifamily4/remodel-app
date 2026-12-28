@@ -300,20 +300,24 @@ with sync_playwright() as p:
     ups = pg.evaluate("window.__CALLS.filter(c => c[0]==='agreements' && c[1]==='update').map(c => c[2])")
     if not any(x.get("number") == 7 for x in ups): errors.append(f"sent change order not numbered A-7 as typed: {ups}")
     ctx.close()
-    # The family pays: one card for everything due, Zelle with Copy, Venmo with the amount filled in, one "I sent it".
+    # The family pays: one card for the bill (phase + amount), and one sheet with the items, Zelle with Copy, Venmo with the amount filled in, one "I sent it".
     ctx, pg = ctx_for("family", "decision", "kim@x.com", extra="window.__PAYDUE=true;window.__PAYDUE_VENMO=true;")
     into_smith(pg); pg.goto(f"http://127.0.0.1:{PORT}/#files"); pg.wait_for_timeout(1000); t = pg.inner_text("main")
-    for want in ["Phase 1: Demo final bill", "Due now", "$5,100", "Pay with Zelle (suggested)", "(760) 505-7766", "Memo: Smith Kitchen Phase 1", "I sent $5,100", "Or pay with Venmo (@MasonPacific)"]:
-        if want not in t: errors.append(f"pay card missing {want!r}")
-    if pg.locator("main .paycard").count() != 1: errors.append("not exactly one pay card")
+    for want in ["Phase 1 bill", "Due now", "$5,100", "Review and pay"]:
+        if want not in t: errors.append(f"bill card missing {want!r}")
+    if pg.locator("main .paycard").count() != 1: errors.append("not exactly one bill card")
     if pg.locator("main [data-act=pay-sent]").count(): errors.append("old per-request pay buttons still shown")
     if pg.locator("main section:has(.paycard) [data-act=agreement][data-id=agf]").count(): errors.append("final bill still listed separately to confirm in Waiting for you")
-    vh = pg.get_attribute("main .paycard a[href*='venmo.com']", "href") or ""
-    if "amount=5100.00" not in vh or "MasonPacific" not in vh: errors.append("Venmo link wrong: " + vh)
     shot(pg, "10-family-pay")
-    pg.click("main [data-act=pay-all]"); pg.wait_for_timeout(300)
-    if "This also confirms you received the final bill" not in pg.inner_text("#modal"): errors.append("pay sheet doesn't say it confirms the bill")
+    pg.click("main .paycard [data-act=bill-pay]"); pg.wait_for_timeout(400); mt = pg.inner_text("#modal")
+    for want in ["Pay with Zelle (suggested)", "(760) 505-7766", "memo: Smith Kitchen Phase 1", "I sent $5,100", "Or pay with Venmo (@MasonPacific)", "This also confirms you received the bill"]:
+        if want not in mt: errors.append(f"pay sheet missing {want!r}")
+    vh = pg.get_attribute("#modal a[href*='venmo.com']", "href") or ""
+    if "amount=5100.00" not in vh or "MasonPacific" not in vh: errors.append("Venmo link wrong: " + vh)
     shot(pg, "11-pay-sheet", False)
+    pg.click("#modal #paGo"); pg.wait_for_timeout(600)
+    if calls(pg, "mark_payment_sent"): errors.append("paid without agreeing to e-bills")
+    if pg.locator("#modal #paC").count(): pg.check("#modal #paC")
     pg.click("#modal #paGo"); pg.wait_for_timeout(1200)
     ms = calls(pg, "mark_payment_sent")
     if [round(c[2]["p_amount"]) for c in ms] != [300000, 210000]: errors.append(f"payments not each marked sent: {[c[2] for c in ms]}")
@@ -322,7 +326,7 @@ with sync_playwright() as p:
     # From the email's I sent it link: the pay sheet opens by itself; with no Venmo handle, no Venmo button.
     ctx, pg = ctx_for("family", "decision", "kim@x.com", extra="window.__PAYDUE=true;")
     pg.goto(f"http://127.0.0.1:{PORT}/#pay"); pg.wait_for_timeout(1800)
-    if pg.locator(".paycard").count() and "Venmo" in pg.inner_text("main .paycard"): errors.append("Venmo shown without a handle")
+    if pg.locator("#modal").count() and "Venmo" in pg.inner_text("#modal"): errors.append("Venmo shown without a handle")
     if not pg.locator("#modal #paGo").count(): errors.append("#pay link didn't open the pay sheet")
     ctx.close()
     b.close()

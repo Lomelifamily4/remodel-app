@@ -79,7 +79,9 @@ with sync_playwright() as p:
     ctx.close()
     # Family: progress bar on the flat line, no per-day price
     ctx, pg = ctx_for("family", "decision", "kim@x.com", extra=FD); into_smith(pg)
-    pg.click("nav.tabs [data-tab=files]"); pg.wait_for_timeout(800); ft = pg.inner_text("main")
+    pg.click("nav.tabs [data-tab=files]"); pg.wait_for_timeout(800)
+    if pg.locator("main [data-act=bin-tab][data-k=budget]").count(): pg.click("main [data-act=bin-tab][data-k=budget]"); pg.wait_for_timeout(400)
+    ft = pg.inner_text("main")
     if "2 of 4 days done · flat price, never more" not in ft: errors.append("family flat progress missing: " + ft[:600])
     if "/day" in ft: errors.append("family sees a day rate")
     shot(pg, "family-budget")

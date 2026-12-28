@@ -90,7 +90,8 @@ with sync_playwright() as p:
             pg.click("main [data-act=find-ask]"); pg.wait_for_timeout(500)
             assert calls("store_finds", "update")[-1][2]["status"] == "requested"
             pg.click("nav.tabs [data-tab=files]"); pg.wait_for_timeout(300)
-            assert pg.locator("main [data-act=store-find]").count() == 1, "Store find missing from Send Ramon"
+            pg.click(".askfab"); pg.wait_for_timeout(300)
+            assert pg.locator("#modal [data-act=store-find]").count() == 1, "Store find missing from + Ask"; pg.click("#modal [data-x]"); pg.wait_for_timeout(200)
         if role == "lead":
             pg.evaluate("""() => { const D = window.__DB, P = '11111111-1111-4111-8111-111111111111', now = new Date().toISOString();
               D.store_finds.push({ id: 'f1', project_id: P, name: 'Glacier Bay 30 in. Bath Vanity in White', brand: 'Glacier Bay', store: 'Home Depot', price_cents: 29800, qty: 1, internet_no: '318284017', sku: '1006542931', model: '30BVW', note: 'Love this for the guest bath', photo_ids: [], status: 'requested', created_by: 'annabel@x.com', created_at: now, room_id: D.rooms[0].id, list_name: null, archived_at: null },

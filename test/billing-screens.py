@@ -91,7 +91,7 @@ with sync_playwright() as p:
         if w not in t: errors.append(f"family binder missing {w!r}")
     if "MASON" in t: pass
     h = go(pg, "project"); shot(pg, "5-family-home")
-    if "Pay $5,100 · 2 bills" not in h: errors.append("family home doesn't show one Pay card: " + h[h.find("Your turn"):h.find("Your turn")+300])
+    if "Phase 1 bill · $5,100" not in h: errors.append("family home doesn't show one bill card: " + h[h.find("Your turn"):h.find("Your turn")+300])
     if h.count("I sent it") > 1: errors.append("family home still lists each request")
     ctx.close()
     b.close()

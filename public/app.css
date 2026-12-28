@@ -226,3 +226,8 @@ button.dpbox::after{content:"";position:absolute;inset:-8px}
 textarea.in{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.4}
 textarea.in.grow{resize:none;overflow:hidden}
 textarea.in.oneline{min-height:46px}
+
+/* + Ask (2026-12-27 client review): every way the family asks or adds something, one button on every tab */
+.askfab{position:fixed;right:16px;bottom:calc(84px + env(safe-area-inset-bottom));z-index:40;border:0;background:var(--gold,#C9A24B);color:#0B1F3A;font-weight:800;font-size:16px;border-radius:999px;min-height:48px;padding:0 20px;box-shadow:0 4px 14px rgba(11,31,58,.25)}
+.shell:has(.askfab) main{padding-bottom:calc(150px + env(safe-area-inset-bottom))}
+body:has(#modal) .askfab,body:has(#pdfLayer) .askfab{display:none}

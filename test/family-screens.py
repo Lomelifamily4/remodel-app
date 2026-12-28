@@ -43,7 +43,7 @@ with sync_playwright() as p:
         yt = "Your turn" if en else "Te toca"
         assert yt in body, "Your turn missing"
         assert ("My tasks" if en else "Mis tareas") not in body, "My tasks still shown to family"
-        for w in (["A-1 · New LVP flooring", "Review & sign", "A-2", "Review & confirm", "I sent it", "Choose: Guest bath tile", "See options"] if en else ["Revisar y firmar", "Elige: Guest bath tile"]):
+        for w in (["A-1 · New LVP flooring", "Review & sign", "A-2", "Review & confirm", "Review and pay", "Choose: Guest bath tile", "See options"] if en else ["Revisar y firmar", "Elige: Guest bath tile"]):
             if w not in pg.evaluate("document.querySelector('main').textContent"): errors.append(f"{tag}: missing {w}")
         cards = pg.locator("main > section h2").all_inner_texts()
         assert cards[0].startswith(yt) or cards[1].startswith(yt), f"Your turn not near the top: {cards[:3]}"
@@ -57,7 +57,7 @@ with sync_playwright() as p:
         if en:
             if pg.locator("main details summary").count(): pg.locator("main details summary").first.click(); pg.wait_for_timeout(150)
             pg.locator("main [data-act=agreement]").first.click(); pg.wait_for_timeout(300); assert pg.locator("#modal").count() == 1, "sign didn't open"; pg.click("#modal [data-x]"); pg.wait_for_timeout(200)
-            pg.locator("main [data-act=pay-all]").first.dispatch_event("click"); pg.wait_for_timeout(300); assert pg.locator("#modal").count() == 1, "pay didn't open"; pg.click("#modal [data-x]"); pg.wait_for_timeout(200)
+            pg.locator("main [data-act=bill-pay]").first.dispatch_event("click"); pg.wait_for_timeout(300); assert pg.locator("#modal").count() == 1, "pay didn't open"; pg.click("#modal [data-x]"); pg.wait_for_timeout(200)
             if pg.locator("#modal [data-d=y]").count(): pg.click("#modal [data-d=y]")
             pg.locator("main [data-act=sel]").first.dispatch_event("click"); pg.wait_for_timeout(300); assert pg.locator("#modal").count() == 1, "choose didn't open"; pg.click("#modal [data-x]"); pg.wait_for_timeout(200)
             # schedule: heads-ups live on the home only
@@ -66,19 +66,23 @@ with sync_playwright() as p:
             # agreements tab: deposit in Waiting for you, nothing twice
             pg.click("nav.tabs [data-tab=files]"); pg.wait_for_timeout(300)
             t = main()
-            lines = [x.strip() for x in t.split("\n")]
-            assert lines.count("A-1 · New LVP flooring") == 1 and lines.count("A-2 · Crew uses the side gate") == 1, "agreement listed twice"
+            pg.click("main [data-act=bin-tab][data-k=papers]"); pg.wait_for_timeout(300); tp = main(); pg.click("main [data-act=bin-tab][data-k=money]"); pg.wait_for_timeout(300)
+            for tx in (t, tp):  # each tab shows "Waiting for you" on top; the Papers list leaves waiting ones out
+                lines = [x.strip() for x in tx.split("\n")]
+                assert lines.count("A-1 · New LVP flooring") == 1 and lines.count("A-2 · Crew uses the side gate") == 1, "agreement listed twice"
             first_card = pg.locator("main > section:has-text('Waiting for you')").first.inner_text()
             assert "Waiting for you" in first_card and "Deposit" in first_card, "deposit not in Waiting for you"
-            assert pg.locator("main [data-act=pay-all]").count() == 1 and pg.locator("main [data-act=pay-sent]").count() == 0, "pay button twice (one Pay card for everything due)"
-            for w in ["Your money", "Billed", "Paid", "Due now", "Recent activity"]:
+            assert pg.locator("main [data-act=bill-pay]").count() == 1 and pg.locator("main [data-act=pay-sent]").count() == 0, "pay button twice (one bill card)"
+            for w in ["Your money", "Billed", "Paid", "Due now"]:
                 assert w in t, f"agreements tab missing {w}"
+            assert "Recent activity" in tp, "papers tab missing Recent activity"
             assert "REMAINING BALANCE" not in t.upper() or "Your money" in t, "old hero"
             shot("agreements"); shot("agreements-full", True)
             # brand-new project: no contract, no plan, no agreements yet
             pg.evaluate("""() => { const D = window.__DB; D.contract = []; D.payment_schedule = []; D.payments = []; D.agreements = []; D.documents = []; D.approvals = []; return window.RA.loadAll(); }""")
             pg.wait_for_timeout(400); pg.evaluate("window.RA.S.D.contract = null; window.RA.render()"); pg.wait_for_timeout(200)
             t2 = main()
+            if pg.locator("main [data-act=bin-tab][data-k=papers]").count(): pg.click("main [data-act=bin-tab][data-k=papers]"); pg.wait_for_timeout(300); t2 += "\n" + main()
             for w in ["Your project record", "How agreements work", "Nothing to sign or pay right now", "hasn't set up the payment plan"]:
                 assert w in t2, f"empty state missing {w}: {t2[-700:]}"
             assert "$0" not in t2, "still shows $0"
@@ -86,25 +90,25 @@ with sync_playwright() as p:
             pg.goto("http://127.0.0.1:8793/"); pg.wait_for_function("window.RA && window.RA.S.D && window.RA.S.D.visits && window.RA.S.D.visits.length > 0", timeout=10000); pg.wait_for_timeout(500)
             pg.click("nav.tabs [data-tab=files]"); pg.wait_for_timeout(300); t = main()
             assert "Binder" in pg.inner_text("nav.tabs"), "tab not renamed"
-            assert "Send Ramon something" in t, "Send Ramon card missing"
-            pg.locator("main section:has-text('Send Ramon something')").first.scroll_into_view_if_needed(); shot("send-ramon")
+            assert pg.locator(".askfab").count() == 1, "+ Ask button missing"
+            pg.click(".askfab"); pg.wait_for_timeout(300); assert "Ask a question" in pg.inner_text("#modal") and "Ask for a price" in pg.inner_text("#modal"), "+ Ask menu incomplete"; shot("send-ramon"); pg.click("#modal [data-x]"); pg.wait_for_timeout(200)
             # ask a question -> project chat, needs an answer from Ramon
-            pg.click("main [data-act=fam-send][data-k=ask]"); pg.wait_for_timeout(250)
+            pg.click(".askfab"); pg.wait_for_timeout(250); pg.click("#modal [data-act=fam-send][data-k=ask]"); pg.wait_for_timeout(250)
             pg.fill("#modal #fsB", "Can the crew park in the driveway?"); pg.click("#modal #fsSend"); pg.wait_for_timeout(900)
             sent = [c for c in pg.evaluate("window.__CALLS") if c[0] == "messages" and c[1] == "insert"]
             assert sent and sent[-1][2]["needs_answer_from"] == "ramon@x.com" and "driveway" in sent[-1][2]["body"], f"question not sent right: {sent[-1:]}"
             # request a change, with a room
-            pg.click("main [data-act=fam-send][data-k=change]"); pg.wait_for_timeout(250); shot("request-change")
+            pg.click(".askfab"); pg.wait_for_timeout(250); pg.click("#modal [data-act=fam-send][data-k=change]"); pg.wait_for_timeout(250); shot("request-change")
             pg.select_option("#modal #fsR", index=1); pg.fill("#modal #fsB", "Matte black hardware instead of chrome"); pg.click("#modal #fsSend"); pg.wait_for_timeout(900)
             sent = [c for c in pg.evaluate("window.__CALLS") if c[0] == "messages" and c[1] == "insert"]
             assert sent[-1][2]["body"].startswith("Change request · ") and sent[-1][2]["meta"].get("change_request"), f"change not sent right: {sent[-1]}"
             # file: must choose a file
-            pg.click("main [data-act=fam-send][data-k=file]"); pg.wait_for_timeout(250)
+            pg.click(".askfab"); pg.wait_for_timeout(250); pg.click("#modal [data-act=fam-send][data-k=file]"); pg.wait_for_timeout(250)
             pg.set_input_files("#modal #fsF", JPG); pg.fill("#modal #fsB", "HOA approval letter"); pg.click("#modal #fsSend"); pg.wait_for_timeout(1200)
             sent = [c for c in pg.evaluate("window.__CALLS") if c[0] == "messages" and c[1] == "insert"]
             assert sent[-1][2]["body"] == "HOA approval letter" and sent[-1][2]["kind"] == "photo", f"file not sent: {sent[-1]}"
             pg.click("nav.tabs [data-tab=files]"); pg.wait_for_timeout(300)
-            pg.click("main [data-act=quote-request]"); pg.wait_for_timeout(300); assert pg.locator("#modal").count() == 1, "price request didn't open"
+            pg.click(".askfab"); pg.wait_for_timeout(250); pg.click("#modal [data-act=quote-request]"); pg.wait_for_timeout(300); assert pg.locator("#modal").count() == 1, "price request didn't open"
             pg.evaluate("document.getElementById('modal') && document.getElementById('modal').remove()")
             # rooms
             pg.click("nav.tabs [data-tab=rooms]"); pg.wait_for_timeout(300)

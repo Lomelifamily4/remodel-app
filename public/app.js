@@ -509,8 +509,10 @@
     if (!S.project) return;
     if (S.page && S.page.type === "print-schedule") { $app.innerHTML = printSchedule(); bind(); return; }
     const tabs = isSub() ? [["project", "home"], ["schedule", "cal"], ["rooms", "grid"], ["chat", "chat"]] : [["project", "home"], ["schedule", "cal"], ["rooms", "grid"], ["chat", "chat"], ["files", isTeam() ? "brief" : "binder"]];
+    // The family's Rooms tab shows once there's something in it (a room, a store find, a punch item); until then + Ask adds them (2026-12-27).
+    if (isFamily() && S.loadedAt && S.tab !== "rooms" && !(S.D.rooms || []).some((r) => !r.archived_at) && !(S.D.finds || []).length && !(S.D.punch || []).length) { const k = tabs.findIndex((x) => x[0] === "rooms"); if (k >= 0) tabs.splice(k, 1); }
     let officeN = 0; try { officeN = isTeam() ? officeTodo().length : 0; } catch (e) {}
-    let famN = 0, famAg = 0; try { const ft = familyTodo(); famN = ft.length; famAg = ft.filter((x) => ["agreement", "pay-sent", "pay-all"].includes(x.act) || x.go === "files").length; } catch (e) {}
+    let famN = 0, famAg = 0; try { const ft = familyTodo(); famN = ft.length; famAg = ft.filter((x) => ["agreement", "pay-sent", "pay-all", "bill-pay"].includes(x.act) || x.go === "files").length; } catch (e) {}
     const unread = unreadCount();
     setBadge(unread + famN);
     let body = "";
@@ -522,7 +524,7 @@
       else if (S.page && S.page.type === "money") body = isTeam() && seesProfit() ? pageMoney() : isTeam() ? pageScorecard(true) : "";
       else if (S.page && S.page.type === "compras") body = isTeam() ? pageCompras() : "";
       else if (S.page && S.page.type === "agreements") body = agreementsSection() + filesPayments();
-      else if (S.page && S.page.type === "docs") body = filesDocs();
+      else if (S.page && S.page.type === "docs") body = signedPapers() + filesDocs();
       else if (S.page && S.page.type === "wishlist") body = isSub() ? "" : pageWishlist();
       else if (S.page && S.page.type === "subs") body = isTeam() ? pageSubAgreements() : "";
       else if (S.page && S.page.type === "estimate") body = isTeam() ? pageEstimate() : "";
@@ -556,6 +558,7 @@
       ${head}
       <main>${!S.online ? `<div class="banner">${esc(t("offline"))}</div>` : ""}${body}</main>
       ${S.tab === "chat" && !S.page ? composeBar() : ""}
+      ${isFamily() && S.role !== "viewer" && !S.page && S.tab !== "chat" ? `<button class="askfab" data-act="ask-menu" aria-label="${L() === "en" ? "Ask or add something" : "Pedir o agregar algo"}">+ ${L() === "en" ? "Ask" : "Pedir"}</button>` : ""}
       <nav class="tabs" aria-label="Tabs">${tabs.map(([k, i]) => `<button data-tab="${k}" ${S.tab === k && !S.page ? 'aria-current="page"' : ""}>${ic(i, 22, S.tab === k ? 2 : 1.8)}${esc(k === "files" && isTeam() ? officeName() : t(k))}${k === "chat" && unread ? `<span class="dot">${unread > 9 ? "9+" : unread}</span>` : ""}${k === "files" && famAg ? `<span class="dot" aria-label="${famAg} ${L() === "en" ? "waiting on you" : "te tocan"}">${famAg}</span>` : ""}${k === "files" && officeN ? `<span class="dot" aria-label="${officeN} ${L() === "en" ? "waiting on you" : "te tocan"}">${officeN > 9 ? "9+" : officeN}</span>` : ""}</button>`).join("")}</nav>
     </div>`;
     bind();
@@ -576,7 +579,7 @@
   }
   function tabSub() {
     const who = S.project.branding_business || "Mason Pacific Remodeling";
-    if (S.tab === "project") return `${who} · ${t(S.role) || ""}`.replace(/ · $/, "");
+    if (S.tab === "project") return isFamily() ? `${who} · ${L() === "en" ? "your project" : "tu proyecto"}` : `${who} · ${t(S.role) || ""}`.replace(/ · $/, "");
     return S.project.name;
   }
   function pageTitle() {
@@ -611,7 +614,8 @@
         ${row ? `<div style="font-size:13px;color:#DCE7EE;border-top:1px solid rgba(255,255,255,.2);padding-top:8px">${t("next_visit")}: ${esc(fDate(row.cur.visit_date))} · ${esc(actLabel(row.act))}</div>` : ""}</section>`; }
     if (!row) return `<section class="hero">${HOUSE_ART}<div class="lbl">${t("next_visit")}</div><div class="big">${esc(t("none_scheduled"))}</div></section>`;
     const isToday = row.cur.visit_date === today();
-    const acc = accessState(row);
+    const onSite = ["arrived", "working"].includes(row.v.crew_status);
+    const acc = onSite && accessState(row).state !== "confirmed" ? { state: "na" } : accessState(row);
     const accChip = acc.state === "needed" ? `<span class="chip c-warn">! ${t("access_needed")}</span>` : acc.state === "confirmed" ? `<span class="chip c-ok">✓ ${t("access_confirmed")} · ${esc(first(acc.by))}</span>` : acc.state === "suggested" ? `<span class="chip c-warn">↻ ${esc(first(acc.by))}: ${esc(t("suggest_time"))}</span>` : "";
     const crew = row.v.crew_status === "late" ? `<span class="chip c-warn">${t("running_late")}${row.v.eta ? " · " + esc(row.v.eta) : ""}</span>` : row.v.crew_status === "on_the_way" ? `<span class="chip c-info">${t("on_the_way")}</span>` : row.v.crew_status === "arrived" ? `<span class="chip c-ok">✓ ${t("arrived")}</span>` : `<span class="chip c-info">✓ ${t("crew_scheduled")}</span>`;
     const day = isToday ? (L() === "en" ? "Today" : "Hoy") : row.cur.visit_date === addDays(today(), 1) ? (L() === "en" ? "Tomorrow" : "Mañana") : "";
@@ -675,8 +679,9 @@
     return `<section class="card"><div class="rowh"><h2>${t("this_week")}</h2><a href="#schedule" data-sched="timeline" style="font-size:13px;font-weight:600">${t("full_timeline")}</a></div>${timelineGrid(days, acts, true)}</section>`;
   }
   function progressCard() {
-    const p = overallProgress();
-    return `<section class="card" style="gap:8px"><div class="rowh"><h2>${t("progress")}</h2><b>${p}%</b></div>
+    const p = overallProgress(), en = L() === "en";
+    const words = isFamily() ? [hasPhases() ? phaseName(curPhaseN()).replace(/:.*$/, "") + (phaseClosed(curPhaseN()) ? (en ? " done" : " lista") : (en ? " in progress" : " en curso")) : "", (() => { const nx = nextVisit(); return nx ? `${en ? "next" : "sigue"}: ${actLabel(nx.act)} · ${fDate(nx.cur.visit_date)}` : ""; })()].filter(Boolean).join(" · ") : "";
+    return `<section class="card" style="gap:8px"><div class="rowh"><h2>${isFamily() ? (en ? "How it's going" : "Cómo va") : t("progress")}</h2><b>${p}%</b></div>${words ? `<span class="small">${esc(words)}</span>` : ""}
       <div style="height:8px;border-radius:999px;background:var(--line2)" role="img" aria-label="${p}%"><div style="width:${Math.max(p, 2)}%;height:8px;border-radius:999px;background:var(--ok)"></div></div></section>`;
   }
   /* --------------------------- Your turn: everything waiting on the family (or designer), in one list on their home. */
@@ -685,13 +690,13 @@
     if (!isFamily()) return [];
     const en = L() === "en", out = [], fam = canDecide();
     const hero = nextVisit();
-    if (fam && agrReady()) (S.D.agreements || []).filter(waitingOnMe).sort((a, b) => a.number - b.number).forEach((a) => out.push({ rank: 1,
+    if (fam && agrReady()) (S.D.agreements || []).filter(waitingOnMe).filter((a) => !(a.kind === "final_signoff" && (a.body || {}).final_bill)).sort((a, b) => a.number - b.number).forEach((a) => out.push({ rank: 1,
       chip: ["c-warn", a.level === 2 ? (en ? "Sign" : "Firmar") : (en ? "Confirm" : "Confirmar")], title: `A-${a.number} · ${a.title}`,
       sub: `${a.amount_cents ? (a.amount_cents > 0 ? "+" : "−") + fMoney(Math.abs(a.amount_cents)) + " · " : ""}${a.level === 2 ? (en ? "Needs your signature" : "Falta tu firma") : (en ? "One tap to confirm" : "Un toque para confirmar")}`,
       act: "agreement", id: a.id, btn: a.level === 2 ? (en ? "Review & sign" : "Revisar y firmar") : (en ? "Review & confirm" : "Revisar y confirmar") }));
-    // One Pay card for everything due (2026-12-27 billing review), not one per bill.
-    if (fam) { const due = (S.D.payments || []).filter((p) => p.status === "requested"), tot = due.reduce((s2, p) => s2 + Number(p.amount_cents || 0), 0);
-      if (due.length) out.push({ rank: 2, chip: ["c-warn", en ? "Pay" : "Pagar"], title: `${en ? "Pay" : "Pagar"} ${fMoney(tot)}${due.length > 1 ? ` · ${due.length} ${en ? "bills" : "cobros"}` : ""}`, sub: `${en ? "Zelle, then tap I sent it" : "Zelle y toca Ya lo mandé"}`, act: "pay-all", btn: en ? "Pay" : "Pagar" }); }
+    if (fam && estReady()) openNotices().forEach((n) => { const l = estLinesAll().find((x) => x.id === n.line_id); if (l) out.push({ rank: 1, chip: ["c-warn", en ? "Heads-up" : "Aviso"], title: `${en ? "Heads-up" : "Aviso"}: ${l.title}`, sub: en ? "More than estimated. Read it in your budget and tap OK, got it" : "Más de lo estimado. Léelo en tu presupuesto y toca Entendido", go: "files", btn: en ? "Read it" : "Leerlo" }); });
+    // One card per bill (2026-12-27 client review): the phase, the amount, one button. Paying also confirms the bill.
+    if (fam) { const B = familyBill(); if (B) out.push({ rank: 1, chip: ["c-warn", B.due.length ? (en ? "To pay" : "Por pagar") : (en ? "Confirm" : "Confirmar")], title: `${B.title} · ${fMoney(B.tot)}`, sub: B.what, act: "bill-pay", btn: B.due.length ? (en ? "Review and pay" : "Revisar y pagar") : (en ? "Review and confirm" : "Revisar y confirmar") }); }
     if (fam) (S.D.selections || []).filter((x) => !x.chosen_option && !x.archived_at).sort((a, b) => (a.need_by || "9").localeCompare(b.need_by || "9")).forEach((x) => { const by = x.need_by ? addDays(x.need_by, -(x.lead_days || 0)) : null;
       out.push({ rank: by && by <= addDays(today(), 3) ? 0 : 3, chip: [by && by <= addDays(today(), 3) ? "c-err" : "c-warn", en ? "Choose" : "Elegir"], title: `${en ? "Choose" : "Elige"}: ${x.title}${x.room_id ? " · " + roomName(x.room_id) : ""}`,
         sub: by ? `${en ? "Choose by" : "Elige antes del"} ${fDate(by)}${x.lead_days ? ` · ${x.lead_days} ${en ? "days to arrive" : "días en llegar"}` : ""}` : "", act: "sel", id: x.id, btn: en ? "See options" : "Ver opciones" }); });
@@ -699,7 +704,7 @@
       .sort((a, b) => a.cur.visit_date.localeCompare(b.cur.visit_date)).forEach((r) => out.push({ rank: 2, chip: ["c-warn", en ? "Access" : "Acceso"], title: `${en ? "Confirm access" : "Confirma acceso"}: ${actLabel(r.act)}`,
         sub: `${fDate(r.cur.visit_date)}${r.cur.arrive_from ? " · " + (en ? "arrives " : "llegan ") + fTime(r.cur.arrive_from) + (r.cur.arrive_to ? "–" + fTime(r.cur.arrive_to) : "") : ""}`, act: "confirm", id: r.v.id, ver: r.v.current_version, btn: t("confirm_access"), go2: "visit/" + r.v.id }));
     S.D.messages.filter((m) => m.needs_answer_from === S.email && !m.answered_at).forEach((m) => out.push({ rank: 2, chip: ["c-warn", en ? "Answer" : "Contestar"], title: `${first(m.author_email)} ${en ? "asked you" : "te preguntó"}: “${msgText(m).slice(0, 70)}${msgText(m).length > 70 ? "…" : ""}”`, sub: fAgo(m.created_at), go: "chat/" + m.thread_id }));
-    if (fam && S.seesMoney && S.D.schedule.length && S.D.schedule.some((x) => !x.approved_at)) out.push({ rank: 2, chip: ["c-warn", en ? "Approve" : "Aprobar"], title: en ? "Approve the payment schedule" : "Aprueba el plan de pagos", sub: en ? "How and when payments are due" : "Cómo y cuándo se paga", go: "files" });
+    if (fam && S.seesMoney && S.D.schedule.length && S.D.schedule.some((x) => !x.approved_at && !isWorkBill(x))) out.push({ rank: 2, chip: ["c-warn", en ? "Approve" : "Aprobar"], title: en ? "Approve the payment schedule" : "Aprueba el plan de pagos", sub: en ? "How and when payments are due" : "Cómo y cuándo se paga", go: "files" });
     S.D.tasks.filter((x) => isMyTask(x) && x.status !== "done").forEach((x) => out.push({ rank: x.due_on && x.due_on <= today() ? 1 : 4, chip: [x.due_on && x.due_on < today() ? "c-err" : "c-mute", x.due_on && x.due_on < today() ? (en ? "Late" : "Atrasado") : (en ? "Task" : "Tarea")], title: x.title, sub: `${en ? "From" : "De"} ${first(x.created_by)}${x.due_on ? " · " + t("due") + " " + fDate(x.due_on) : ""}`, act: "task", id: x.id }));
     return out.sort((a, b) => a.rank - b.rank);
   }
@@ -719,7 +724,7 @@
   }
   function viewProject() {
     if (isSub()) return heroCard() + quickButtons() + subWorkCard() + weekMini();
-    if (isFamily()) return heroCard() + yourTurnCard() + updatesCard(null) + flagsCard(3) + weekMini() + progressCard();
+    if (isFamily()) return heroCard() + yourTurnCard() + (updatesFor(null).length ? updatesCard(null) : "") + flagsCard(3) + weekMini() + progressCard();
     return heroCard() + quickButtons() + updatesCard(null) + flagsCard(3) + myTasksCard() + weekMini() + progressCard();
   }
 
@@ -764,7 +769,7 @@
   function dpState(d) {
     const w = dpWork(d), asked = dpItems(d).some((x) => x.kind === "request" && x.status === "asked"), en = L() === "en";
     if (w.length && w.every((x) => x.status === "done")) return "✓ " + (en ? "done" : "listo");
-    if (w.length || dpPlan(d)) return d < today() ? (en ? `${w.filter((x) => x.status === "done").length}/${w.length} done` : `${w.filter((x) => x.status === "done").length}/${w.length}`) : (en ? "Plan in" : "Con plan");
+    if (w.length || dpPlan(d)) return d < today() ? (en ? `${w.filter((x) => x.status === "done").length}/${w.length} done` : `${w.filter((x) => x.status === "done").length}/${w.length}`) : (en ? "Plan ready" : "Con plan");
     if (asked || dpItems(d).some((x) => x.kind === "request")) return en ? "Asked" : "Pedido";
     return "—";
   }
@@ -1096,7 +1101,7 @@
   function updatesCard(r) {
     const en = L() === "en", list = updatesFor(r ? r.id : null).slice(0, r ? 5 : 4);
     const roomOf = (m) => { const th = S.D.threads.find((x) => x.id === m.thread_id); const rm = th && S.D.rooms.find((x) => x.id === th.ref_id); return rm ? rm.name : ""; };
-    return `<section class="card"><div class="rowh"><h2>${en ? (r ? "Updates" : "Job board") : (r ? "Actualizaciones" : "Pizarrón")}</h2>${isTeam() ? `<button class="btn small primary" data-act="post-update" data-id="${r ? r.id : ""}">+ ${en ? "Update" : "Actualización"}</button>` : ""}</div>
+    return `<section class="card"><div class="rowh"><h2>${en ? (r ? "Updates" : isFamily() ? "Latest from the job" : "Job board") : (r ? "Actualizaciones" : isFamily() ? "Lo último de la obra" : "Pizarrón")}</h2>${isTeam() ? `<button class="btn small primary" data-act="post-update" data-id="${r ? r.id : ""}">+ ${en ? "Update" : "Actualización"}</button>` : ""}</div>
       ${!r ? `<div class="small">${en ? "What the crew did, what's next, and anything you need to know, in plain words." : "Lo que hizo el equipo, lo que sigue y lo que deben saber, en palabras sencillas."}</div>` : ""}
       ${list.map((m) => { const ph = S.D.attachments.filter((a) => a.parent_kind === "message" && a.parent_id === m.id && (a.kind === "photo" || a.kind === "video")); const shown = msgText(m), orig = m.body || "";
         return `<div style="display:flex;flex-direction:column;gap:6px;padding:10px 0;border-top:1px solid var(--line)">
@@ -1243,7 +1248,8 @@
   function viewChat() {
     const threads = S.D.threads;
     const sel = S.chatThread;
-    const shown = S.D.messages.filter((m) => sel === "all" || m.thread_id === sel);
+    const quietKinds = isFamily() && sel === "all" ? new Set(["arrived", "on_the_way"]) : null; // shown on their home card instead (2026-12-27)
+    const shown = S.D.messages.filter((m) => (sel === "all" || m.thread_id === sel) && !(quietKinds && m.kind === "quick" && m.meta && quietKinds.has(m.meta.key)));
     const pend = OUT.filter((o) => sel === "all" || o.thread_id === sel);
     const readsBy = {}; S.D.reads.forEach((r) => (readsBy[r.message_id] = readsBy[r.message_id] || []).push(r.email));
     const chips = `<div style="display:flex;gap:6px;overflow-x:auto;padding-bottom:2px"><button class="pill" data-act="thread" data-id="all" aria-pressed="${sel === "all"}">${L() === "en" ? "All" : "Todo"}</button>${threads.map((th) => `<button class="pill" data-act="thread" data-id="${th.id}" aria-pressed="${sel === th.id}" style="white-space:nowrap">${esc(threadTitle(th))}</button>`).join("")}</div>`;
@@ -2241,7 +2247,7 @@
   }
   function agrBody(a) {
     const en = L() === "en", b = a.body || {};
-    return `<section class="card" style="gap:6px"><span class="small">${a.level === 2 ? (en ? "Signed agreement" : "Acuerdo firmado") : (en ? "Recorded agreement" : "Acuerdo registrado")} A-${a.number}${b.change_number ? ` · ${en ? "Change" : "Cambio"} #${b.change_number}` : ""}</span><h2 style="font-size:18px">${esc(a.title)}</h2><span style="white-space:pre-wrap">${esc(a.summary)}</span>
+    return `<section class="card" style="gap:6px"><span class="small">${isFamily() ? (a.kind === "contract" ? ((a.body || {}).change_order ? (en ? "Change order" : "Orden de cambio") : (en ? "Contract" : "Contrato")) : (en ? "Agreement" : "Acuerdo")) : a.level === 2 ? (en ? "Signed agreement" : "Acuerdo firmado") : (en ? "Recorded agreement" : "Acuerdo registrado")} A-${a.number}${b.change_number ? ` · ${en ? "Change" : "Cambio"} #${b.change_number}` : ""}</span><h2 style="font-size:18px">${esc(a.title)}</h2><span style="white-space:pre-wrap">${esc(a.summary)}</span>
       ${(b.links || []).map((u) => safeLink(u) ? `<a class="small" href="${esc(u)}" target="_blank" rel="noopener noreferrer">${en ? "Product link" : "Link del producto"} ↗</a>` : "").join("")}</section>
       ${(b.includes || []).length || (b.excludes || []).length ? `<section class="card" style="gap:4px">${(b.includes || []).length ? `<b>${en ? "Included" : "Incluye"}</b>${b.includes.map((x) => `<span class="small" style="color:var(--ink)">✓ ${esc(x)}</span>`).join("")}` : ""}${(b.excludes || []).length ? `<b style="margin-top:6px">${en ? "Not included" : "No incluye"}</b>${b.excludes.map((x) => `<span class="small" style="color:var(--ink)">— ${esc(x)}</span>`).join("")}` : ""}</section>` : ""}
       ${agrRows(a).length ? `<section class="card" style="gap:6px">${qTable(agrRows(a).map(([k, v]) => [k, String(v)]))}</section>` : ""}`;
@@ -2249,8 +2255,8 @@
   function modalAgreementView(a) {
     const en = L() === "en", sigs = agrSigs(a);
     openModal(`A-${a.number} · ${a.title}`, `${agrChip(a)}${agrBody(a)}
-      <section class="card" style="gap:4px"><b>${en ? "Signatures" : "Firmas"}</b>${sigs.map((s) => `<div class="rowh small"><span>${esc(s.name)} · ${s.party === "contractor" ? (en ? "contractor" : "contratista") : (en ? "owner" : "dueño")}</span><span>${s.method === "paper" ? (en ? "signed on paper" : "firmado en papel") : s.method === "signature" ? (en ? "signed" : "firmó") : (en ? "confirmed" : "confirmó")} · ${esc(fWhen(s.created_at))}</span></div>`).join("") || `<span class="small">—</span>`}
-        ${a.status === "partly_signed" ? `<span class="small">${en ? "Waiting for the second signature." : "Falta la segunda firma."}</span>` : ""}</section>
+      ${sigs.length || !isFamily() ? `<section class="card" style="gap:4px"><b>${en ? "Signatures" : "Firmas"}</b>${sigs.map((s) => `<div class="rowh small"><span>${esc(s.name)} · ${s.party === "contractor" ? (en ? "contractor" : "contratista") : (en ? "owner" : "dueño")}</span><span>${s.method === "paper" ? (en ? "signed on paper" : "firmado en papel") : s.method === "signature" ? (en ? "signed" : "firmó") : (en ? "confirmed" : "confirmó")} · ${esc(fWhen(s.created_at))}</span></div>`).join("") || `<span class="small">—</span>`}
+        ${a.status === "partly_signed" ? `<span class="small">${en ? "Waiting for the second signature." : "Falta la segunda firma."}</span>` : ""}</section>` : ""}
       ${a.status === "complete" ? `<span class="small">${a.level === 2 ? (en ? "Locked. It can't be edited. A change is always a new agreement." : "Bloqueado. Un cambio siempre es un acuerdo nuevo.") : (en ? "Recorded agreement, not a contract change. Locked." : "Acuerdo registrado, no cambia el contrato. Bloqueado.")}</span>` : ""}
       ${a.status !== "draft" ? `<button class="btn ghost" id="aPdf">${ic("file", 20, 2)} ${en ? "Open PDF" : "Abrir PDF"}</button>` : ""}
       ${waitingOnMe(a) ? `<button class="btn primary" id="aSign">${a.level === 2 ? (en ? "Sign" : "Firmar") : (en ? "Confirm" : "Confirmar")}</button>` : a.valid_until && a.valid_until < today() && a.status !== "complete" ? `<div class="small" style="color:var(--warn);font-weight:600">${en ? "This price expired. Ask the project lead for an updated price." : "Este precio venció."}</div>` : ""}`, (m) => {
@@ -2344,8 +2350,8 @@
     const shown = list.filter((a) => a.status !== "draft" && !wait.includes(a) && (f === "all" || (f === "signed" && a.level === 2) || (f === "confirmed" && a.level === 1)));
     const drafts = isTeam() ? list.filter((a) => a.status === "draft") : [];
     const item = (a) => `<button class="item" data-act="agreement" data-id="${a.id}"><div class="grow"><span class="ttl">A-${a.number} · ${esc(a.title)}</span><span class="small">${a.amount_cents ? (a.amount_cents > 0 ? "+" : "−") + fMoney(Math.abs(a.amount_cents)) + " · " : ""}${esc(fDate((a.completed_at || a.sent_at || a.created_at).slice(0, 10)))}</span></div>${agrChip(a)}</button>`;
-    const fbPay = payDue.length ? payBill() : null, wait2 = fbPay ? wait.filter((a) => a.id !== fbPay.id) : wait;
-    const waitHtml = wait2.length || payDue.length ? `<section class="card" style="border:2px solid var(--primary)"><div class="rowh"><h2>${en ? "Waiting for you" : "Pendiente"}</h2><span class="chip c-warn">${wait2.length + (payDue.length ? 1 : 0)}</span></div>${wait2.length ? `<div class="list">${wait2.map(item).join("")}</div>` : ""}${payDue.length ? payCard(payDue, fbPay) : ""}</section>` : "";
+    const FB = canDecide() && !isTeam() ? familyBill() : null, fbPay = FB ? FB.fb : null, wait2 = (fbPay ? wait.filter((a) => a.id !== fbPay.id) : wait).filter((a) => !(isFamily() && a.kind === "contract"));
+    const waitHtml = wait2.length || FB ? `<section class="card" style="border:2px solid var(--primary)"><div class="rowh"><h2>${en ? "Waiting for you" : "Pendiente"}</h2><span class="chip c-warn">${wait2.length + (FB ? 1 : 0)}</span></div>${FB ? payCard() : ""}${wait2.length ? `<div class="list">${wait2.map(item).join("")}</div>` : ""}</section>` : "";
     if (part === "wait") return waitHtml;
     return `${part === "rest" ? "" : waitHtml}
       ${isTeam() ? `<div class="chips">${["final_signoff", "plan_approval", "other"].map((k) => `<button class="pill" data-act="agr-new" data-k="${k}">+ ${esc(AGR_TEMPLATES[k][en ? 0 : 1])}</button>`).join("")}</div>` : ""}
@@ -3132,13 +3138,13 @@
     const thumb = (r) => r.attachment_id && (!r.attachment_mime || /^image\//.test(r.attachment_mime)) ? `<img class="rcimg" src="${fileUrl(r.attachment_id)}" alt="" loading="lazy" style="width:44px;height:54px;object-fit:cover;border-radius:6px;flex:none;background:var(--line2)">` : `<span style="width:44px;height:54px;border-radius:6px;flex:none;background:var(--line2);display:flex;align-items:center;justify-content:center;font-size:11px;color:#46586B">${r.attachment_id ? "PDF" : "—"}</span>`;
     return `<section class="card" style="gap:6px"><div class="rowh"><h2>${en ? "Receipts" : "Recibos"}</h2><b class="tnum">${rcM(total)}</b></div><span class="small">${en ? "Shared with you by the project lead" : "Compartidos contigo por el encargado"}</span>
       <div class="list">${list.map((r) => `<button class="item" data-act="fam-rc" data-id="${r.id}" style="align-items:flex-start">${thumb(r)}<div class="grow" style="margin-left:10px"><span class="ttl">${esc(r.vendor || (en ? "Receipt" : "Recibo"))} <span class="small" style="font-weight:400">· ${esc(r.spent_on ? fDate(r.spent_on, { month: "short", day: "numeric" }) : "—")}</span></span>
-        <span class="small">${hasPhases() ? esc(phaseTtl(ph(r))) + " · " : ""}${esc(r.line_title || (en ? "Materials" : "Materiales"))}</span><span class="small">${r.billed ? (en ? "✓ On a bill" : "✓ En una factura") : (en ? "Not billed yet" : "Sin cobrar aún")}</span></div><b class="tnum">${r.is_return ? "−" : ""}${rcM(r.total_cents)}</b></button>`).join("")}</div></section>`;
+        <span class="small">${hasPhases() ? esc(phaseTtl(ph(r))) + " · " : ""}${esc(r.line_title || (en ? "Materials" : "Materiales"))}</span><span class="small">${r.billed ? (en ? "✓ On a bill" : "✓ En una factura") : (en ? "On your next bill" : "En tu próxima factura")}</span></div><b class="tnum">${r.is_return ? "−" : ""}${rcM(r.total_cents)}</b></button>`).join("")}</div></section>`;
   }
   function modalFamReceipt(id) {
     const en = L() === "en", r = (S.D.famReceipts || []).find((x) => x.id === id); if (!r) return;
     const img = r.attachment_id ? (!r.attachment_mime || /^image\//.test(r.attachment_mime) ? `<img class="rcimg" src="${fileUrl(r.attachment_id)}" alt="${en ? "Receipt photo" : "Foto del recibo"}" style="width:100%;max-height:360px;object-fit:contain;border-radius:10px;background:var(--line2)">` : `<a class="btn ghost" href="${fileUrl(r.attachment_id)}" target="_blank" rel="noopener">${en ? "Open the receipt (PDF)" : "Abrir el recibo (PDF)"}</a>`) : "";
     const items = Array.isArray(r.items) ? r.items : [];
-    openModal(`${r.vendor || (en ? "Receipt" : "Recibo")} · ${rcM(r.total_cents)}`, `${img}<span class="small">${esc(r.spent_on ? fDate(r.spent_on) : "")}${r.line_title ? " · " + esc(r.line_title) : ""} · ${r.billed ? (en ? "On a bill" : "En una factura") : (en ? "Not billed yet" : "Sin cobrar aún")}</span>
+    openModal(`${r.vendor || (en ? "Receipt" : "Recibo")} · ${rcM(r.total_cents)}`, `${img}<span class="small">${esc(r.spent_on ? fDate(r.spent_on) : "")}${r.line_title ? " · " + esc(r.line_title) : ""} · ${r.billed ? (en ? "On a bill" : "En una factura") : (en ? "On your next bill" : "En tu próxima factura")}</span>
       ${items.length ? `<div class="list">${items.map((x) => `<div class="item" style="cursor:default"><span class="grow">${esc(x.name || "")}</span><b class="tnum">${rcM(x.cents)}</b></div>`).join("")}</div>` : ""}`);
   }
   function rcBudgets(en) {
@@ -3757,6 +3763,23 @@
         ${canDecide() ? tile("pencil", en ? "Request a change" : "Pedir un cambio", en ? "Something done differently" : "Algo diferente", 'data-act="fam-send" data-k="change"') : ""}
       </div><div class="small">${en ? `It goes to ${who} in the project chat, translated, and stays on the record.` : `Le llega a ${who} en el chat del proyecto, traducido, y queda en el registro.`}</div></section>`;
   }
+  function modalAskMenu() {
+    const en = L() === "en", who = leadFirst(), dec = canDecide();
+    const it = (icon, title, sub, attrs) => `<button class="item" ${attrs} style="gap:12px">${ic(icon, 22, 2)}<div class="grow"><span class="ttl">${esc(title)}</span><span class="small">${esc(sub)}</span></div>${ic("chev", 18, 2)}</button>`;
+    openModal(en ? "Ask or add" : "Pedir o agregar", `<div class="list">
+      ${it("ask", en ? "Ask a question" : "Hacer una pregunta", en ? `${who} gets it as "needs an answer"` : `${who} lo ve como "falta contestar"`, 'data-act="fam-send" data-k="ask"')}
+      ${dec ? it("cal", en ? "Ask for something on a work day" : "Pedir algo para un día", en ? "Added to that day's plan, or another day is suggested" : "Se agrega al plan de ese día", `data-act="day-ask" data-d="${today()}"`) : ""}
+      ${dec ? it("cal", en ? "Ask for a work day" : "Pedir un día de trabajo", en ? "Pick a date and say what you'd like done" : "Escoge una fecha y di qué quieres", 'data-act="day-askday"') : ""}
+      ${dec ? it("tag", en ? "Ask for a price" : "Pedir precio", en ? "Guided, with photos and links" : "Guiado, con fotos y links", 'data-act="quote-request"') : ""}
+      ${dec ? it("pencil", en ? "Request a change" : "Pedir un cambio", en ? "Something done differently" : "Algo diferente", 'data-act="fam-send" data-k="change"') : ""}
+      ${dec ? it("brief", en ? "Add a task" : "Agregar una tarea", en ? "A to-do for you or the team" : "Un pendiente para ti o el equipo", 'data-act="add-task"') : ""}
+      ${dec ? it("tool", en ? "Add to the punch list" : "Agregar a pendientes", en ? "Something to fix or finish" : "Algo que arreglar o terminar", 'data-act="add-punch"') : ""}
+      ${dec ? it("clock", en ? "Mark time you're away" : "Marcar cuando no estás", en ? "So the crew plans around it" : "Para que el equipo lo tome en cuenta", 'data-act="block"') : ""}
+      ${dec && S.findsOk ? it("cam", en ? "Store find" : "De la tienda", en ? "Snap the shelf tag; it goes on the list" : "Foto a la etiqueta y va a la lista", 'data-act="store-find"') : ""}
+      ${it("clip", en ? "Send a file, photo or receipt" : "Mandar archivo, foto o recibo", en ? "Permit, HOA letter, a look you like" : "Permiso, carta, una idea", 'data-act="fam-send" data-k="file"')}
+      ${dec ? it("home", en ? "Add a room" : "Agregar un cuarto", en ? "For finishes, photos and updates by room" : "Para acabados y fotos por cuarto", 'data-act="add-room"') : ""}
+    </div><span class="small">${en ? `Everything goes to ${who}, translated, and stays on the record.` : `Todo le llega a ${who}, traducido, y queda en el registro.`}</span>`);
+  }
   function modalFamSend(k) {
     const en = L() === "en", who = leadFirst(), lead = leadOf();
     const th = S.D.threads.find((x) => x.kind === "general");
@@ -3804,8 +3827,44 @@
     // hero first, then anything waiting, then how it works / the list, then money details, history and documents
     const heroEnd = pay.indexOf("</section>") + "</section>".length;
     const hero = S.seesMoney ? pay.slice(0, heroEnd) : "", rest = S.seesMoney ? pay.slice(heroEnd) : "";
-    return hero + agreementsSection("wait") + contractWindowCard() + familyEstimateCard() + (S.seesMoney ? familyReceiptsCard() : "") + agreementsSection("rest") + calm + sendRamonCard() + how + rest + act + filesDocs();
+    // Binder in three tabs (2026-12-27 client review): Money, Budget, Papers. Anything waiting on them stays on top, once.
+    // Nothing is taken away: the + Ask button (every tab) holds the send/ask actions; Papers holds every contract,
+    // change order, bill and agreement with its PDF, plus documents and recent activity.
+    const budget = familyEstimateCard(), tabs = [S.seesMoney ? ["money", en ? "Money" : "Dinero"] : null, budget ? ["budget", en ? "Budget" : "Presupuesto"] : null, ["papers", en ? "Papers" : "Papeles"]].filter(Boolean);
+    const signWaiting = (S.D.agreements || []).some((a) => a.kind === "contract" && waitingOnMe(a));
+    const cur = tabs.some((x) => x[0] === S.binTab) ? S.binTab : signWaiting ? "papers" : budget && estReady() && canDecide() && openNotices().length ? "budget" : tabs[0][0];
+    const seg = tabs.length > 1 ? `<div class="seg" role="tablist" style="display:flex">${tabs.map(([k, l]) => `<button role="tab" data-act="bin-tab" data-k="${k}" aria-pressed="${k === cur}" style="flex:1">${esc(l)}</button>`).join("")}</div>` : "";
+    const body = cur === "money" ? hero + rest + (S.seesMoney ? familyReceiptsCard() : "")
+      : cur === "budget" ? budget
+      : familyPapers() + contractWindowCard() + how + docsIfAny() + act;
+    return agreementsSection("wait") + calm + seg + body;
   }
+  // Papers (2026-12-27 client review): contracts and change orders (sign the ones waiting), bills, other agreements; each opens
+  // with its PDF. Signed papers are permanent records, so this list is the family's saved copy.
+  function familyPapers() {
+    if (!agrReady()) return "";
+    // Anything waiting on them is in "Waiting for you" above, except contracts, which are signed here: nothing shows twice.
+    const en = L() === "en", list = (S.D.agreements || []).filter((a) => a.status !== "draft" && a.status !== "void" && !(waitingOnMe(a) && a.kind !== "contract")).sort((x, y) => (y.sent_at || y.created_at || "").localeCompare(x.sent_at || x.created_at || ""));
+    const st = (a) => waitingOnMe(a) ? ["c-warn", a.level === 2 ? (en ? "Sign" : "Firmar") : (en ? "Confirm" : "Confirmar")] : a.status === "complete" ? ["c-ok", a.level === 2 ? (en ? "✓ Signed" : "✓ Firmado") : (en ? "✓ Confirmed" : "✓ Confirmado")] : a.status === "declined" ? ["c-mute", en ? "Declined" : "Rechazado"] : ["c-mute", en ? "Waiting" : "Pendiente"];
+    const row = (a) => { const [cc, tx] = st(a), w = waitingOnMe(a), d = a.sent_at || a.created_at;
+      return `<div class="item" style="cursor:default;flex-wrap:wrap;gap:6px"><button data-act="agreement" data-id="${a.id}" style="all:unset;cursor:pointer;flex:1;min-width:0;display:flex;flex-direction:column;gap:2px"><span class="ttl">A-${a.number} · ${esc(a.title)}</span><span class="small">${d ? esc(new Date(d).toLocaleDateString(locale(), { month: "short", day: "numeric", year: "numeric" })) : ""}${a.amount_cents ? " · " + (a.amount_cents > 0 ? "+" : "−") + fMoney(Math.abs(a.amount_cents)) : ""}</span></button>
+        <div style="display:flex;flex-direction:column;align-items:flex-end;gap:4px"><span class="chip ${cc}">${w && a.kind === "final_signoff" ? (en ? "To pay" : "Por pagar") : tx}</span>${w && a.kind !== "final_signoff" ? `<button class="btn small primary" data-act="agreement" data-id="${a.id}">${a.level === 2 ? (en ? "Review and sign" : "Revisar y firmar") : (en ? "Review" : "Revisar")}</button>` : `<button class="btn small ghost" data-act="bill-pdf" data-id="${a.id}">PDF</button>`}</div></div>`; };
+    const contracts = list.filter((a) => a.kind === "contract"), bills = list.filter((a) => a.kind === "final_signoff" && (a.body || {}).final_bill), other = list.filter((a) => !contracts.includes(a) && !bills.includes(a));
+    const sec = (title, sub, arr) => (arr.length ? `<section class="card"><h2>${title}</h2>${sub ? `<span class="small">${sub}</span>` : ""}<div class="list">${arr.map(row).join("")}</div></section>` : "");
+    return sec(en ? "Contracts and change orders" : "Contratos y órdenes de cambio", en ? "Sign here when one is waiting. Signed ones stay here with their PDF." : "Firma aquí cuando haya uno pendiente. Los firmados quedan aquí con su PDF.", contracts)
+      + sec(en ? "Bills" : "Facturas", "", bills) + sec(en ? "Other agreements" : "Otros acuerdos", "", other);
+  }
+  // The vault's signed papers (2026-12-27, Marc: contracts "saved along with everything to the vault"): every contract,
+  // change order, bill and agreement that was signed or confirmed, each with its PDF. They're permanent records.
+  function signedPapers() {
+    if (!agrReady()) return "";
+    const en = L() === "en", list = (S.D.agreements || []).filter((a) => a.status === "complete").sort((x, y) => (y.sent_at || y.created_at || "").localeCompare(x.sent_at || x.created_at || ""));
+    if (!list.length) return "";
+    return `<section class="card"><h2>${en ? "Signed papers" : "Papeles firmados"}</h2><span class="small">${en ? "Contracts, change orders, bills and agreements, signed or confirmed. Saved for good." : "Contratos, órdenes de cambio, facturas y acuerdos firmados. Guardados para siempre."}</span>
+      <div class="list">${list.map((a) => `<div class="item" style="cursor:default"><button data-act="agreement" data-id="${a.id}" style="all:unset;cursor:pointer;flex:1;min-width:0;display:flex;flex-direction:column;gap:2px"><span class="ttl">A-${a.number} · ${esc(a.title)}</span><span class="small">${a.level === 2 ? (en ? "✓ Signed" : "✓ Firmado") : (en ? "✓ Confirmed" : "✓ Confirmado")}</span></button><button class="btn small ghost" data-act="bill-pdf" data-id="${a.id}">PDF</button></div>`).join("")}</div></section>`;
+  }
+  // Documents only when there are some (the contract and bills are in Papers above).
+  const docsIfAny = () => (S.D.documents.length ? filesDocs() : "");
   function filesPayments() {
     let money = "";
     if (S.seesMoney) {
@@ -3817,13 +3876,13 @@
       const remaining = total + approvedAll - paid;
       const pending = S.D.payments.filter((p) => p.status !== "received" && !(agrReady() && canDecide() && !isTeam() && p.status === "requested"));
       const sch = S.D.schedule;
-      const unapproved = sch.length && sch.some((x) => !x.approved_at);
+      const unapproved = sch.length && sch.some((x) => !x.approved_at && !isWorkBill(x));
       money = (isFamily() ? familyHero(total, approvedAll, paid, remaining) : `<section class="hero">${HOUSE_ART}<div class="lbl">${t("remaining")}</div><div class="big" style="font-size:28px">${fMoney(remaining)}</div>
         <div class="grid2" style="grid-template-columns:repeat(3,minmax(0,1fr));font-size:12px;color:#DCE7EE"><div>${t("contract")}<br><b style="color:#fff;font-size:14px">${fMoney(total)}</b></div><div>${t("changes")}<br><b style="color:#fff;font-size:14px">+${fMoney(approvedAll)}</b></div><div>${t("paid")}<br><b style="color:#fff;font-size:14px">${fMoney(paid)}</b></div></div></section>`) + `
-        ${pending.map((p) => paymentCard(p)).join("")}
-        <section class="card"><div class="rowh"><h2>${t("schedule_payments")}</h2>${isTeam() ? `<button class="btn small ghost" data-act="money-setup">${L() === "en" ? "Set up" : "Configurar"}</button>` : ""}</div>
+        ${isFamily() ? "" : pending.map((p) => paymentCard(p)).join("")}
+        <section class="card"><div class="rowh"><h2>${isFamily() ? (L() === "en" ? "Your bills" : "Tus cobros") : t("schedule_payments")}</h2>${isTeam() ? `<button class="btn small ghost" data-act="money-setup">${L() === "en" ? "Set up" : "Configurar"}</button>` : ""}</div>
           <div class="list">${sch.map((x) => { const pay = S.D.payments.filter((p) => p.schedule_id === x.id).slice(-1)[0];
-            const st = !pay ? (isTeam() && x.approved_at ? `<button class="btn small primary" data-act="request-pay" data-id="${x.id}">${t("request_payment")}</button>` : `<span class="chip c-mute">${t("upcoming")}</span>`) : pay.status === "received" ? `<span class="chip c-ok">✓ ${L() === "en" ? "Paid" : "Pagado"}</span>` : pay.status === "mismatch" ? `<span class="chip c-err">${t("mismatch")}</span>` : `<span class="chip c-warn">${t(pay.status)}</span>`;
+            const st = !pay ? (isTeam() && x.approved_at ? `<button class="btn small primary" data-act="request-pay" data-id="${x.id}">${t("request_payment")}</button>` : `<span class="chip c-mute">${t("upcoming")}</span>`) : pay.status === "received" ? `<span class="chip c-ok">✓ ${L() === "en" ? "Paid" : "Pagado"}</span>` : pay.status === "mismatch" ? `<span class="chip c-err">${t("mismatch")}</span>` : `<span class="chip c-warn">${isFamily() ? (pay.status === "requested" ? (L() === "en" ? "To pay" : "Por pagar") : pay.status === "sent" ? (L() === "en" ? "Sent · waiting to be confirmed" : "Mandado · por confirmar") : t(pay.status)) : t(pay.status)}</span>`;
             return `<div class="item"><div class="grow"><span class="ttl">${x.n}. ${esc(x.label)}</span><span class="small">${fMoney(x.amount_cents)}${x.trigger_note ? " · " + esc(x.trigger_note) : ""}${pay && pay.sent_by ? " · " + t("sent") + ": " + esc(first(pay.sent_by)) : ""}${pay && pay.received_by ? " · " + t("received") + ": " + esc(first(pay.received_by)) : ""}</span></div>${st}</div>`; }).join("") || `<div class="empty">${L() === "en" ? (isTeam() ? "No payment plan yet. Tap Set up." : "The project lead hasn't set up the payment plan yet. You'll see each payment and approve the plan here before anything is due.") : (isTeam() ? "Aún no hay plan de pagos." : "El encargado todavía no arma el plan de pagos. Aquí vas a ver cada pago y aprobar el plan antes de que se deba algo.")}</div>`}</div>
           ${unapproved && canDecide() && !isTeam() ? `<button class="btn primary" data-act="approve-schedule">${t("approve_schedule")}</button><div class="small">${t("decision_note")}</div>` : unapproved ? `<div class="small">${L() === "en" ? "Waiting for the family to approve the schedule." : "Esperando que la familia apruebe el plan."}</div>` : ""}</section>`;
       const aps = S.D.approvals;
@@ -3837,35 +3896,71 @@
   }
   // The family's newest final bill that isn't void: it carries how to pay (Zelle/Venmo) as sent.
   const payBill = () => (S.D.agreements || []).filter((a) => a.kind === "final_signoff" && (a.body || {}).final_bill && !["void", "declined", "draft"].includes(a.status)).sort((x, y) => y.number - x.number)[0] || null;
+  // A payment-plan row that bills work done (Bill it / the final bill), not a plan agreed up front: never needs schedule approval.
+  // Also: a row that already has a payment request can't need approving any more.
+  const isWorkBill = (x) => /^(Billed for work done|Trabajo hecho)$/.test(x.trigger_note || "") || /^(Work done|Trabajo hecho)\b/.test(x.label || "") || (S.D.payments || []).some((p) => p.schedule_id === x.id) || (S.D.estUsage || []).some((u) => u.billed_schedule_id === x.id) || (S.D.costs || []).some((c) => c.billed_schedule_id === x.id);
+  const billPhaseTitle = (F) => { const en = L() === "en", m = String((F && F.name) || "").match(/^(Phase|Fase)\s*(\d+)/i); return m ? `${en ? "Phase" : "Fase"} ${m[2]} ${en ? "bill" : "factura"}` : (en ? "Your bill" : "Tu factura"); };
+  // The one bill the family acts on (2026-12-27 client review): the open final bill plus every payment request due, as one card.
+  function familyBill() {
+    const due = (S.D.payments || []).filter((p) => p.status === "requested"), fb = payBill(), F = fb ? fb.body.final_bill : null;
+    const tot = due.reduce((s2, p) => s2 + Number(p.amount_cents || 0), 0), confirm = fb && waitingOnMe(fb);
+    if (!due.length && !confirm) return null;
+    const one = !fb && due.length === 1 ? (S.D.schedule || []).find((x) => x.id === due[0].schedule_id) : null;
+    return { due, fb, F, tot: tot || (F ? Number(F.balance_cents || 0) : 0), confirm, title: F ? billPhaseTitle(F) : one ? String(one.label || "").replace(/:.*$/, "") : (L() === "en" ? "Bills due" : "Cobros pendientes"),
+      what: F ? [(F.items || []).length ? (F.items || []).map((it) => it.title).slice(0, 3).join(", ") : "", (F.receipts || []).length ? `${F.receipts.length} ${L() === "en" ? "receipts" : "recibos"}` : ""].filter(Boolean).join(" · ") : due.map((p) => ((S.D.schedule || []).find((x) => x.id === p.schedule_id) || {}).label || "").filter(Boolean).join(" · ") };
+  }
   const payInfo = (fb) => Object.assign({ legal_name: S.project.branding_business || "Mason Pacific Construction, LLC" }, ((fb && fb.body.final_bill.pay) || {}));
   const payMemo = (fb) => `${S.project.name}${fb ? " " + String(fb.body.final_bill.name || "").replace(/:.*$/, "") : ""}`.trim();
   const venmoUrl = (handle, cents, memo) => `https://venmo.com/${encodeURIComponent(String(handle).replace(/^@/, ""))}?txn=pay&amount=${(cents / 100).toFixed(2)}&note=${encodeURIComponent(memo)}`;
   // One card for everything due: the balance, how to pay, and one "I sent it" (Zelle/Venmo now; a card or bank option can go here later).
-  function payCard(due, fb) {
-    const en = L() === "en", tot = due.reduce((s2, p) => s2 + Number(p.amount_cents || 0), 0), pi = payInfo(fb), memo = payMemo(fb), F = fb ? fb.body.final_bill : null;
-    return `<div class="card paycard" style="gap:8px;margin-top:8px"><div class="rowh"><b style="font-size:17px">${F ? esc(F.name) + (en ? " final bill" : ": factura final") : (en ? "Payment due" : "Pago pendiente")}</b><span class="chip c-warn">${en ? "To pay" : "Por pagar"}</span></div>
-      ${F ? `<div class="rowh small"><span>${en ? "Total" : "Total"}</span><b style="color:var(--ink)">${fMoney(F.total_cents)}</b></div><div class="rowh small"><span>${en ? "Paid so far" : "Pagado"}</span><b style="color:var(--ink)">${fMoney(F.paid_cents)}</b></div>` : ""}
-      ${!F || due.length > 1 ? due.map((p) => { const sc = (S.D.schedule || []).find((x) => x.id === p.schedule_id) || {}; return `<div class="rowh small"><span>${esc(sc.label || t("payments"))}</span><span class="num" style="color:var(--ink)">${fMoney(p.amount_cents)}</span></div>`; }).join("") : ""}
-      <div class="rowh"><span>${en ? "Due now" : "Por pagar"}</span><b class="num" style="font-size:20px">${fMoney(tot)}</b></div>
-      <div class="payhow"><b>${en ? "Pay with Zelle (suggested)" : "Paga con Zelle (sugerido)"}</b>
-        ${pi.zelle ? `<div class="rowh"><span style="font-size:17px;font-weight:600">${esc(pi.zelle)}</span><button class="btn small ghost" data-act="pay-copy" data-v="${esc(pi.zelle)}">${en ? "Copy" : "Copiar"}</button></div>` : ""}
-        <span class="small" style="color:var(--ink)">${esc(pi.legal_name)} · ${en ? "Memo" : "Nota"}: ${esc(memo)}</span>
-        ${pi.venmo ? `<a class="btn small ghost" href="${esc(venmoUrl(pi.venmo, tot, memo))}" target="_blank" rel="noopener">${en ? "Or pay with Venmo" : "O paga con Venmo"} (@${esc(String(pi.venmo).replace(/^@/, ""))})</a>` : ""}</div>
-      <button class="btn primary" data-act="pay-all">${en ? `I sent ${fMoney(tot)}` : `Ya mandé ${fMoney(tot)}`}</button>
-      <div class="grid2">${fb ? `<button class="btn small ghost" data-act="pay-bill">${ic("file", 16, 2)} ${en ? "Open the bill" : "Ver la factura"}</button>` : "<span></span>"}<button class="btn small ghost" data-act="send-ramon" data-k="question">${en ? "Ask a question" : "Preguntar"}</button></div></div>`;
+  // The bill in the Binder: the same card as on home (phase, amount, what it covers) and the same sheet.
+  function payCard() {
+    const en = L() === "en", B = familyBill(); if (!B) return "";
+    return `<div class="card paycard" style="gap:8px;margin-top:8px"><div class="rowh"><b style="font-size:17px">${esc(B.title)}</b><span class="chip c-warn">${B.due.length ? (en ? "To pay" : "Por pagar") : (en ? "Confirm" : "Confirmar")}</span></div>
+      ${B.what ? `<span class="small">${esc(B.what)}</span>` : ""}
+      <div class="rowh"><span>${B.due.length ? (en ? "Due now" : "Por pagar") : (en ? "Balance" : "Saldo")}</span><b class="num" style="font-size:22px">${fMoney(B.tot)}</b></div>
+      <button class="btn primary" data-act="bill-pay">${B.due.length ? (en ? "Review and pay" : "Revisar y pagar") : (en ? "Review and confirm" : "Revisar y confirmar")}</button></div>`;
   }
+
   // One tap for the whole balance: marks each open request sent (in order, up to the amount) and confirms the final bill.
+  // The one bill sheet (2026-12-27 client review): what the bill is for (items, paid so far, balance, the PDF), how to pay
+  // (Zelle with Copy, memo, Venmo), then "I sent it". Sending also confirms the final bill. Nothing due = just Confirm.
   function modalPayAll() {
-    const en = L() === "en", due = (S.D.payments || []).filter((p) => p.status === "requested"), fb = payBill(), tot = due.reduce((s2, p) => s2 + Number(p.amount_cents || 0), 0);
-    if (!due.length) return;
+    const en = L() === "en", B = familyBill(); if (!B) { toast(en ? "Nothing to pay right now." : "No hay nada que pagar."); return; }
+    const { due, fb, F, tot } = B, pi = payInfo(fb), memo = payMemo(fb);
     const consent = (S.D.consents || []).some((c) => c.email === S.email), confirmFb = fb && waitingOnMe(fb);
-    openModal(en ? "I sent it" : "Ya lo mandé", `<label class="f">${en ? "Amount" : "Monto"}<input class="in" id="paA" inputmode="decimal" value="${(tot / 100).toFixed(2)}"></label>
-      <div class="chips" id="paM"><button type="button" class="pill" data-m="Zelle" aria-pressed="true">Zelle</button>${payInfo(fb).venmo ? `<button type="button" class="pill" data-m="Venmo" aria-pressed="false">Venmo</button>` : ""}</div>
+    const money2 = (c) => fMoney(c);
+    const items = F ? (F.items || []).map((it) => `<div class="kvrow"><span style="text-align:left">${esc(it.title)}${it.qty_txt ? ` <span class="small">· ${esc(it.qty_txt)}</span>` : ""}${it.note ? `<br><span class="small">${esc(it.note)}</span>` : ""}</span><b class="num">${money2(it.amount_cents)}</b></div>`).join("")
+      : due.map((p) => { const sc = (S.D.schedule || []).find((x) => x.id === p.schedule_id) || {}; return `<div class="kvrow"><span style="text-align:left">${esc(sc.label || t("payments"))}</span><b class="num">${money2(p.amount_cents)}</b></div>`; }).join("");
+    const head = `<div class="card" style="gap:6px">${items}
+      ${F ? `<div class="kvrow" style="border-top:1px solid var(--line);padding-top:6px"><span>${en ? "Total" : "Total"}</span><b class="num">${money2(F.total_cents)}</b></div><div class="kvrow"><span>${en ? "Paid so far" : "Pagado"}</span><span class="num">${money2(F.paid_cents)}</span></div>` : ""}
+      ${fb ? `<button class="btn small ghost" data-act="pay-bill">${ic("file", 16, 2)} ${en ? `Open the full bill${(F.receipts || []).length ? ` with ${F.receipts.length} receipt copies` : ""} (PDF)` : "Ver la factura completa (PDF)"}</button>` : ""}</div>`;
+    if (!due.length) {
+      openModal(B.title, `${head}<span class="small">${en ? "Nothing is due on this bill. Confirm you received it." : "No hay saldo. Confirma que la recibiste."}</span>
+        ${!consent ? `<label class="check" style="align-items:flex-start;gap:12px"><span>${en ? "I agree to receive and confirm bills electronically." : "Acepto recibir y confirmar facturas electrónicamente."}</span><input type="checkbox" id="paC"></label>` : ""}
+        <button class="btn primary" id="paOk">${en ? "Confirm I received it" : "Confirmar que la recibí"}</button>`, (m) => {
+        m.querySelector("#paOk").onclick = (e) => saving(e.target, async () => {
+          if (!consent) { const c = m.querySelector("#paC"); if (!c || !c.checked) throw new Error(en ? "Tick the box to agree to e-bills first." : "Marca la casilla primero."); await sb.from("esign_consents").insert({ project_id: S.project.id, statement: "I agree to receive and confirm bills electronically." }); }
+          const c2 = await sb.rpc("sign_agreement", { p_id: fb.id, p_name: S.myName || S.email, p_signature: null, p_hash: fb.content_hash, p_device: navigator.userAgent.slice(0, 180) }); if (c2.error) throw c2.error;
+        });
+      });
+      return;
+    }
+    openModal(`${B.title} · ${money2(tot)}`, `${head}
+      <div class="card" style="gap:8px;background:var(--navy,#0B1F3A);color:#fff;border:0"><div class="kvrow"><span>${en ? "Due now" : "Por pagar"}</span><b class="num" style="font-size:22px">${money2(tot)}</b></div>
+        <b>${en ? "Pay with Zelle (suggested)" : "Paga con Zelle (sugerido)"}</b>
+        ${pi.zelle ? `<div class="kvrow"><span style="font-size:17px;font-weight:600">${esc(pi.zelle)}</span><button class="btn small ghost" style="color:#0B1F3A" data-act="pay-copy" data-v="${esc(pi.zelle)}">${en ? "Copy" : "Copiar"}</button></div>` : `<span class="small" style="color:#DCE7EE">${en ? "Ask the project lead for the Zelle details." : "Pide los datos de Zelle al encargado."}</span>`}
+        <span class="small" style="color:#DCE7EE">${en ? "To" : "Para"} ${esc(pi.legal_name)} · ${en ? "memo" : "nota"}: ${esc(memo)}</span>
+        ${pi.venmo ? `<a class="btn small ghost" style="color:#0B1F3A" href="${esc(venmoUrl(pi.venmo, tot, memo))}" target="_blank" rel="noopener">${en ? "Or pay with Venmo" : "O paga con Venmo"} (@${esc(String(pi.venmo).replace(/^@/, ""))})</a>` : ""}</div>
+      <b>${en ? "After you send it" : "Después de mandarlo"}</b>
+      <label class="f">${en ? "Amount you sent" : "Monto que mandaste"}<input class="in" id="paA" inputmode="decimal" value="${esc(money2(tot).replace(/^\$/, ""))}"></label>
+      <div class="chips" id="paM"><button type="button" class="pill" data-m="Zelle" aria-pressed="true">Zelle</button>${pi.venmo ? `<button type="button" class="pill" data-m="Venmo" aria-pressed="false">Venmo</button>` : ""}</div>
       <label class="f">${en ? "Confirmation # (optional)" : "Número de confirmación (opcional)"}<input class="in" id="paR" placeholder="${en ? "From your bank or Venmo" : "De tu banco o Venmo"}"></label>
       <label class="btn ghost" style="position:relative">${ic("cam", 18, 2)} <span id="paSl">${en ? "Add a screenshot (optional)" : "Agregar captura (opcional)"}</span><input type="file" id="paS" accept="image/*,application/pdf" style="position:absolute;inset:0;opacity:0"></label>
-      ${confirmFb && !consent ? `<label class="check" style="align-items:flex-start;gap:12px"><span>${en ? "I agree to receive and confirm bills electronically." : "Acepto recibir y confirmar facturas electrónicamente."}</span><input type="checkbox" id="paC" checked></label>` : ""}
-      <button class="btn primary" id="paGo">${en ? `I sent ${fMoney(tot)}` : `Ya mandé ${fMoney(tot)}`}</button>
-      <span class="small">${confirmFb ? (en ? "This also confirms you received the final bill. " : "Esto también confirma que recibiste la factura. ") : ""}${en ? "We're told right away and mark it received when it lands. You'll get a receipt and a lien release." : "Se avisa al momento y se marca recibido cuando llegue."}</span>`, (m) => {
+      ${confirmFb && !consent ? `<label class="check" style="align-items:flex-start;gap:12px"><span>${en ? "I agree to receive and confirm bills electronically." : "Acepto recibir y confirmar facturas electrónicamente."}</span><input type="checkbox" id="paC"></label>` : ""}
+      <button class="btn primary" id="paGo">${en ? `I sent ${money2(tot)}` : `Ya mandé ${money2(tot)}`}</button>
+      <span class="small">${confirmFb ? (en ? "This also confirms you received the bill. " : "Esto también confirma que recibiste la factura. ") : ""}${en ? "The project lead is told right away. You'll get a \"Payment received\" email when it lands, then the lien release." : "Se avisa al encargado. Te llega un correo de \"Pago recibido\" cuando llegue."}</span>
+      <button class="btn small ghost" data-act="send-ramon" data-k="question">${en ? "Ask a question about this bill" : "Preguntar sobre esta factura"}</button>`, (m) => {
       let method = "Zelle";
       m.querySelectorAll("[data-m]").forEach((b) => (b.onclick = () => { method = b.dataset.m; m.querySelectorAll("[data-m]").forEach((x) => x.setAttribute("aria-pressed", String(x === b))); }));
       m.querySelector("#paS").onchange = (e) => { const f = (e.target.files || [])[0]; m.querySelector("#paSl").textContent = f ? "✓ " + (f.name || (en ? "Added" : "Agregada")) : (en ? "Add a screenshot (optional)" : "Agregar captura"); };
@@ -3873,20 +3968,21 @@
       amt.addEventListener("input", () => { go.textContent = (en ? "I sent " : "Ya mandé ") + fMoney(toCents(amt.value)); });
       go.onclick = (e) => saving(e.target, async () => {
         let left = toCents(amt.value); if (!(left > 0)) throw new Error(en ? "Enter the amount you sent." : "Escribe el monto.");
+        if (confirmFb && !consent) { const c = m.querySelector("#paC"); if (!c || !c.checked) throw new Error(en ? "Tick the box to agree to e-bills first." : "Marca la casilla de facturas electrónicas."); }
         const shot = (m.querySelector("#paS").files || [])[0], ref = [method, val(m, "paR")].filter(Boolean).join(" ").slice(0, 80);
         const att = shot ? (await uploadPhotos([shot], "payment", due[0].id))[0] || null : null;
-        let first = null;
+        let firstId = null;
         for (let i = 0; i < due.length && left > 0; i++) {
           const p = due[i], put = i === due.length - 1 ? left : Math.min(left, Number(p.amount_cents)); // anything extra lands on the last one
           const r = await sb.rpc("mark_payment_sent", { p_payment: p.id, p_amount: put, p_ref: ref, p_attachment: i === 0 ? att : null }); if (r.error) throw r.error;
-          left -= put; if (!first) first = p.id;
+          left -= put; if (!firstId) firstId = p.id;
         }
         if (confirmFb) {
-          if (!consent && m.querySelector("#paC") && m.querySelector("#paC").checked) await sb.from("esign_consents").insert({ project_id: S.project.id, statement: "I agree to receive and confirm bills electronically." });
+          if (!consent) await sb.from("esign_consents").insert({ project_id: S.project.id, statement: "I agree to receive and confirm bills electronically." });
           const c = await sb.rpc("sign_agreement", { p_id: fb.id, p_name: S.myName || S.email, p_signature: null, p_hash: fb.content_hash, p_device: navigator.userAgent.slice(0, 180) });
           if (c.error) console.warn(c.error);
         }
-        if (first) notify("payment_sent", first);
+        if (firstId) notify("payment_sent", firstId);
       });
     });
   }
@@ -4977,6 +5073,8 @@
       case "phase-co": modalPhaseCO(); break;
       case "extra-labor": modalExtraLabor(); break;
       case "bill-ph": S.billPh = Number(el.dataset.n); render(); break;
+      case "ask-menu": modalAskMenu(); break;
+      case "bin-tab": S.binTab = el.dataset.k; render(); window.scrollTo(0, 0); break;
       case "bill-open": modalBill(id); break;
       case "bill-pdf": { const a2 = (S.D.agreements || []).find((x) => x.id === id); if (a2) openAgreementPdf(a2); } break;
       case "phase-rename": modalPhaseRename(); break;
@@ -4996,7 +5094,7 @@
       case "add-room": modalRoom(); break;
       case "add-room-item": modalRoomItem(id); break;
       case "quote-request": modalQuoteRequest(id); break;
-      case "agreement": { const a = (S.D.agreements || []).find((x) => x.id === id); if (a) modalAgreementView(a); break; }
+      case "agreement": { const a = (S.D.agreements || []).find((x) => x.id === id); if (a && isFamily() && a.kind === "final_signoff" && (a.body || {}).final_bill && (a.id === (payBill() || {}).id) && familyBill()) modalPayAll(); else if (a) modalAgreementView(a); break; }
       case "agreement-send": { const a = (S.D.agreements || []).find((x) => x.id === id); if (a) modalSendAgreement(a); break; }
       case "agr-filter": S.agrFilter = el.dataset.k; render(); break;
       case "react": toggleReaction(id, el.dataset.e); break;
@@ -5045,7 +5143,7 @@
       case "money-setup": modalMoneySetup(); break;
       case "request-pay": { const s = S.D.schedule.find((x) => x.id === id); const r = await sb.rpc("request_payment", { p_schedule: id, p_amount: s.amount_cents, p_note: null }); if (r.error) toast(t("not_saved")); else { notify("payment_requested", r.data); loadAll(); } break; }
       case "pay-sent": modalPaySent(S.D.payments.find((x) => x.id === id)); break;
-      case "pay-all": modalPayAll(); break;
+      case "pay-all": case "bill-pay": modalPayAll(); break;
       case "pay-bill": { const fb = payBill(); if (fb) openAgreementPdf(fb); } break;
       case "pay-copy": try { await navigator.clipboard.writeText(el.dataset.v); toast(L() === "en" ? "Copied" : "Copiado"); } catch (e) { toast(el.dataset.v); } break;
       case "pay-received": modalPayReceived(S.D.payments.find((x) => x.id === id)); break;

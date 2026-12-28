@@ -83,7 +83,9 @@ with sync_playwright() as p:
 
     # ---------- Family: budget card, used so far, add-ons, no cost or margin
     ctx, pg = ctx_for("family", "decision", "kim@x.com")
-    into_smith(pg); pg.click("nav.tabs [data-tab=files]"); pg.wait_for_timeout(700); t = pg.inner_text("main")
+    into_smith(pg); pg.click("nav.tabs [data-tab=files]"); pg.wait_for_timeout(700)
+    if pg.locator("main [data-act=bin-tab][data-k=budget]").count(): pg.click("main [data-act=bin-tab][data-k=budget]"); pg.wait_for_timeout(400)
+    t = pg.inner_text("main")
     for want in ["Your budget", "Signed", "$3,750", "About 2 days of work", "Used so far", "$1,800", "Add-ons you might want", "Paver patio", "I'm interested", "Not included"]:
         assert want in t, f"family missing {want!r}: " + t[:700]
     for bad in ["Your cost", "margin", "$900", "Ready to bill"]:
@@ -94,7 +96,9 @@ with sync_playwright() as p:
     ctx.close()
     # Family, estimate sent but not signed: budget shows waiting for signature, no usage
     ctx, pg = ctx_for("family", "decision", "kim@x.com", est="sent")
-    into_smith(pg); pg.click("nav.tabs [data-tab=files]"); pg.wait_for_timeout(700); t = pg.inner_text("main")
+    into_smith(pg); pg.click("nav.tabs [data-tab=files]"); pg.wait_for_timeout(700)
+    if pg.locator("main [data-act=bin-tab][data-k=budget]").count(): pg.click("main [data-act=bin-tab][data-k=budget]"); pg.wait_for_timeout(400)
+    t = pg.inner_text("main")
     assert "Waiting for your signature" in t and "Used so far" not in t, t[:400]
     ctx.close()
     # Family, draft: nothing shown

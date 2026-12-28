@@ -173,7 +173,9 @@ with sync_playwright() as p:
 
     # ---------- 4. Family after signing: a quiet card, nothing about cancelling (it's only in the PDF)
     ctx, pg = ctx_for("family", "decision", "kim@x.com", est="accepted", extra="window.__CT='signed';")
-    into_smith(pg); pg.goto(f"http://127.0.0.1:{PORT}/#files"); pg.wait_for_timeout(900); t = pg.inner_text("main")
+    into_smith(pg); pg.goto(f"http://127.0.0.1:{PORT}/#files"); pg.wait_for_timeout(900)
+    if pg.locator("main [data-act=bin-tab][data-k=papers]").count(): pg.click("main [data-act=bin-tab][data-k=papers]"); pg.wait_for_timeout(400)
+    t = pg.inner_text("main")
     if "cancel" in t.lower(): errors.append("family card still mentions cancelling")
     for want in ["Your contract", "Signed by both", "Open your signed copy"]:
         if want not in t: errors.append(f"family card missing {want!r}")
@@ -181,6 +183,7 @@ with sync_playwright() as p:
     shot(pg, "5-family-signed"); ctx.close()
     ctx, pg = ctx_for("family", "decision", "kim@x.com", est="accepted", extra="window.__CT='cancelled';")
     into_smith(pg); pg.goto(f"http://127.0.0.1:{PORT}/#files"); pg.wait_for_timeout(900)
+    if pg.locator("main [data-act=bin-tab][data-k=papers]").count(): pg.click("main [data-act=bin-tab][data-k=papers]"); pg.wait_for_timeout(400)
     if "Contract cancelled" not in pg.inner_text("main"): errors.append("recorded cancellation not shown to the family")
     ctx.close()
 

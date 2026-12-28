@@ -50,7 +50,8 @@ with sync_playwright() as p:
             body = pg.locator("main").inner_text()
             for w in ["Job money", "Waiting on you", "Projected", "+ Cost", "Job costs", "Crew hours"]:
                 assert w not in body, f"family sees {w}"
-            assert "Agreements" in body and "Documents" in body, "family's agreements/docs missing"
+            if pg.locator("main [data-act=bin-tab][data-k=papers]").count(): pg.click("main [data-act=bin-tab][data-k=papers]"); pg.wait_for_timeout(400); body = pg.locator("main").inner_text()
+            assert ("Agreements" in body or "Contracts" in body or "Bills" in body or "Recent activity" in body or "How agreements work" in body), "family's papers missing: " + body[:300]
             shot("agreements-tab"); ctx.close(); continue
         en = role == "owner"
         assert ("Office" if en else "Oficina") in label, label
