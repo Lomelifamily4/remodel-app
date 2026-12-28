@@ -2490,7 +2490,8 @@
             const c = document.createElement("canvas"); c.width = v.width; c.height = v.height; c.style.cssText = `width:${w}px;display:block;margin:0 auto 8px;background:#fff`; box.appendChild(c); await pg.render({ canvasContext: c.getContext("2d"), viewport: v }).promise; }
         } catch (e) { console.warn(e); box.innerHTML = `<div class="small" style="padding:18px;text-align:center">${en ? "The PDF is ready. Tap Download or Share to open it." : "El PDF está listo. Toca Descargar o Compartir."}</div>`; }
       } catch (e) { console.warn(e); const msg = String((e && e.message) || ""), code = (msg.match(/^pdf (\d+)/) || [])[1];
-        box.innerHTML = `<div class="small" style="padding:18px;text-align:center;color:var(--err)">${en ? (msg === "timeout" ? "It's taking too long. Close this and try again in a minute." : code ? `The PDF couldn't be built (error ${esc(code)}). Close this and try again.` : "No internet connection reached the app. Check your Wi-Fi or signal, then try again.") : code ? `No se pudo hacer el PDF (error ${esc(code)}).` : "Sin conexión. Revisa tu Wi-Fi o señal."}</div>`; }
+        box.innerHTML = `<div class="small" style="padding:18px 18px 8px;text-align:center;color:var(--err)">${en ? (msg === "timeout" ? "It's taking too long. Close this and try again in a minute." : code ? `The PDF couldn't be built (error ${esc(code)}). Close this and try again.` : "No internet connection reached the app. Check your Wi-Fi or signal, then try again.") : code ? `No se pudo hacer el PDF (error ${esc(code)}).` : "Sin conexión. Revisa tu Wi-Fi o señal."}</div><div style="text-align:center;padding-bottom:12px"><button class="btn small ghost" id="pdfRetry">${en ? "Try again" : "Intentar otra vez"}</button></div>`;
+        const rt = box.querySelector("#pdfRetry"); if (rt) rt.onclick = () => pdfSheet(title, getBytes, fileName); }
     })();
   }
   async function openAgreementPdf(a) {
@@ -3175,6 +3176,7 @@
   /* --------------------------- Billing (2026-12-27, Marc: "make it more clear what's been billed"): one page per job.
      A phase picker, then a ladder (work done, billed, paid, owed now), what's ready to bill with the only Bill it button,
      and every bill with one status. Paid counts only when the team taps received (Marc: "only when I say I've received it"). */
+  const localMd = (t) => (t ? new Date(t).toLocaleDateString(locale(), { month: "short", day: "numeric" }) : "");
   const billPay = (sid) => (S.D.payments || []).filter((p) => p.schedule_id === sid).sort((a, b) => String(b.created_at || b.requested_at || "").localeCompare(String(a.created_at || a.requested_at || "")))[0] || null;
   function phaseBillIds(n) {
     const ids = new Set((S.D.estLines || []).filter((l) => (Number(l.phase) || 1) === n).map((l) => l.id)), out = new Set();
@@ -3191,14 +3193,14 @@
   function billStatus(p) {
     const en = L() === "en";
     if (!p) return ["c-mute", en ? "Not sent" : "Sin mandar"];
-    if (p.status === "received") return ["c-ok", `✓ ${en ? "Paid" : "Pagado"}${p.received_at ? " " + fDate(String(p.received_at).slice(0, 10), { month: "short", day: "numeric" }) : ""}`];
+    if (p.status === "received") return ["c-ok", `✓ ${en ? "Paid" : "Pagado"}${p.received_at ? " " + localMd(p.received_at) : ""}`];
     if (p.status === "sent") return ["c-info", en ? `${first(p.sent_by || "") || famName()} sent it · check your Zelle` : "Dice que lo mandó · revisa tu Zelle"];
     if (p.status === "mismatch") return ["c-err", en ? "Amount doesn't match" : "No coincide el monto"];
     return ["c-warn", en ? `Waiting for ${famName()}` : `Esperando a ${famName()}`];
   }
   function billRowHtml(r) {
     const en = L() === "en", p = billPay(r.id), [cc, txt] = billStatus(p);
-    return `<div class="item" style="cursor:default;flex-wrap:wrap"><button class="grow" data-act="bill-open" data-id="${r.id}" style="all:unset;cursor:pointer;flex:1;display:flex;flex-direction:column;gap:2px;min-width:0"><span class="ttl">#${r.n} · ${esc(r.label || (en ? "Bill" : "Cobro"))}</span><span class="small">${p && p.created_at ? (en ? "Sent " : "Mandado ") + fDate(String(p.created_at).slice(0, 10), { month: "short", day: "numeric" }) : ""}</span></button>
+    return `<div class="item" style="cursor:default;flex-wrap:wrap"><button class="grow" data-act="bill-open" data-id="${r.id}" style="all:unset;cursor:pointer;flex:1;display:flex;flex-direction:column;gap:2px;min-width:0"><span class="ttl">#${r.n} · ${esc(r.label || (en ? "Bill" : "Cobro"))}</span><span class="small">${p && p.created_at ? (en ? "Sent " : "Mandado ") + localMd(p.created_at) : ""}</span></button>
       <div style="display:flex;flex-direction:column;align-items:flex-end;gap:4px"><b class="num">${fMoney(r.amount_cents)}</b><span class="chip ${cc}">${esc(txt)}</span>${p && (p.status === "sent" || p.status === "requested" || p.status === "mismatch") ? `<button class="btn small ${p.status === "sent" ? "primary" : "ghost"}" data-act="pay-received" data-id="${p.id}">${en ? "I received it" : "Lo recibí"}</button>` : ""}</div></div>`;
   }
   function pageBilling() {
@@ -3253,7 +3255,7 @@
     const en = L() === "en", fb = finalBillOf(n);
     if (fb) { const F = (fb.body || {}).final_bill || {}, done = fb.status === "complete";
       return `<section class="card" style="gap:6px"><div class="rowh"><h2>${en ? "Final bill" : "Factura final"} A-${fb.number}</h2><span class="chip ${done ? "c-ok" : "c-warn"}">${done ? (en ? "✓ Confirmed" : "✓ Confirmada") : (en ? `Sent · waiting for ${famName()}` : "Mandada")}</span></div>
-        <span class="small">${fMoney(F.total_cents)} ${en ? "total" : "total"}${(F.receipts || []).length ? ` · ${(F.receipts || []).length} ${en ? "receipts attached" : "recibos"}` : ""} · ${en ? "emailed to" : "enviada a"} ${esc(famName())}${fb.sent_at ? " " + esc(fDate(String(fb.sent_at).slice(0, 10), { month: "short", day: "numeric" })) : ""}</span>
+        <span class="small">${fMoney(F.total_cents)} ${en ? "total" : "total"}${(F.receipts || []).length ? ` · ${(F.receipts || []).length} ${en ? "receipts attached" : "recibos"}` : ""} · ${en ? "emailed to" : "enviada a"} ${esc(famName())}${fb.sent_at ? " " + esc(localMd(fb.sent_at)) : ""}</span>
         <button class="btn ghost" data-act="bill-pdf" data-id="${fb.id}">${ic("file", 16, 2)} ${en ? "Open or download the PDF" : "Abrir o descargar el PDF"}</button>
         <span class="small">${en ? "Saved for good with the job. It stays here after the phase is closed." : "Se guarda para siempre con la obra."}</span></section>`; }
     if (!open) return "";
@@ -3569,6 +3571,7 @@
         if (bill.rows.length) await billRows(bill.rows, bill.days);
         const fsh = m.querySelector("#fbSh"); if (fsh && fsh.checked) for (const x of recs) { const c = (S.D.costs || []).find((y) => y.id === x.id); const ch = c ? rcShareRow(c, true) : {}; if (Object.keys(ch).length) await sb.from("costs").update(ch).eq("id", x.id); }
         const ins = await sb.from("agreements").insert(row()).select().single(); if (ins.error) throw ins.error; const id = ins.data.id;
+        await numberForSend(ins.data); // next number after the last one sent, never a parked draft's 1000+
         const s2 = await sb.rpc("send_agreement", { p_id: id, p_name: S.myName || S.email, p_signature: null, p_device: navigator.userAgent.slice(0, 180) });
         if (s2.error || !(s2.data || {}).ok) throw s2.error || new Error(t("not_saved"));
         const th = await threadFor("general");
@@ -5616,7 +5619,8 @@
   }
   // Numbers count only what was actually sent: a document going out takes the next number after the last one sent
   // (previews that were never sent don't use numbers up). A never-sent draft holding that number is moved out of the way.
-  const nextSentNo = (exceptId) => (S.D.agreements || []).filter((x) => x.sent_at && x.id !== exceptId).reduce((mx, x) => Math.max(mx, x.number), 0) + 1;
+  // Numbers 1000 and up are where never-sent drafts are parked (and one final bill that got 1013 by mistake, 2026-12-27): skipped here.
+  const nextSentNo = (exceptId) => (S.D.agreements || []).filter((x) => x.sent_at && x.id !== exceptId && x.number < 1000).reduce((mx, x) => Math.max(mx, x.number), 0) + 1;
   // The document number box: filled in automatically (next after the last one sent), can be changed by hand.
   const docNoField = (id) => { const en = L() === "en"; return `<label class="f">${en ? "Document number (fills in by itself; change it if you need to)" : "Número del documento (se llena solo; puedes cambiarlo)"}<div class="row" style="gap:6px;align-items:center"><b style="font-size:18px">A-</b><input class="in" id="${id}" inputmode="numeric" style="max-width:110px" value="${nextSentNo()}"></div></label>`; };
   function readDocNo(m, id) { const en = L() === "en", v = String(val(m, id) || "").replace(/^a-?/i, "").trim(); if (!v) return null; const n = Number(v);
@@ -5626,8 +5630,8 @@
   async function numberForSend(a, wanted) {
     const all = S.D.agreements || [], next = wanted || nextSentNo(a.id);
     if (a.sent_at || a.number === next) return a;
-    let top = all.reduce((mx, x) => Math.max(mx, x.number), 0);
-    for (const o of all.filter((x) => x.id !== a.id && x.number === next && !x.sent_at)) { top += 1; const r = await sb.from("agreements").update({ number: top + 1000 }).eq("id", o.id); if (r.error) return a; }
+    let top = Math.max(1000, all.reduce((mx, x) => Math.max(mx, x.number), 0));
+    for (const o of all.filter((x) => x.id !== a.id && x.number === next && !x.sent_at)) { top += 1; const r = await sb.from("agreements").update({ number: top }).eq("id", o.id); if (r.error) return a; }
     const u = await sb.from("agreements").update({ number: next }).eq("id", a.id).select().single();
     return u.error ? a : u.data;
   }
