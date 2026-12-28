@@ -231,3 +231,19 @@ textarea.in.oneline{min-height:46px}
 .askfab{position:fixed;right:16px;bottom:calc(84px + env(safe-area-inset-bottom));z-index:40;border:0;background:var(--gold,#C9A24B);color:#0B1F3A;font-weight:800;font-size:16px;border-radius:999px;min-height:48px;padding:0 20px;box-shadow:0 4px 14px rgba(11,31,58,.25)}
 .shell:has(.askfab) main{padding-bottom:calc(150px + env(safe-area-inset-bottom))}
 body:has(#modal) .askfab,body:has(#pdfLayer) .askfab{display:none}
+/* Crew portal (2026-12-28) */
+.crewp .btn.big{min-height:56px;font-size:18px;font-weight:800;width:100%}
+.crewp .btn.clockin{background:var(--ok);color:#fff;border:0}
+.crewp .btn.clockin:disabled{opacity:.5}
+.btn.gold{background:var(--gold,#C9A24B);color:#0B1F3A;border:0;font-weight:800}
+.kv2{display:flex;justify-content:space-between;align-items:center;gap:10px;min-height:30px}
+.crewp .note,.modal .note{background:var(--line2,#F1F3F5);border-radius:10px;padding:8px 10px;font-size:14px}
+.crewp .maplink{display:inline-flex;align-items:center;gap:4px;color:var(--ink2,#46586B);text-decoration:underline;min-height:32px}
+.crewp .plan{display:flex;flex-direction:column;gap:6px;border-top:1px solid var(--line,#D9DFE5);padding-top:10px}
+.crewp .pli{display:flex;align-items:center;gap:10px;min-height:32px}
+.crewp .pli .box{width:22px;height:22px;border:2px solid var(--ink,#0B1F3A);border-radius:6px;display:inline-flex;align-items:center;justify-content:center;font-size:14px;font-weight:800;flex:none}
+.crewp .pli.done .box{background:var(--ink,#0B1F3A);color:#fff}
+.crewp .pli.done{color:var(--ink2,#46586B)}
+.seg.wrap{flex-wrap:wrap}
+.crewcard{display:flex;flex-direction:column;gap:4px;width:100%;font:inherit;cursor:pointer}
+.crewp .chip,.co .card .row > .chip,.co .item > .chip{flex:none;width:auto;white-space:nowrap}

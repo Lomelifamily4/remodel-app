@@ -7,6 +7,8 @@
 //   {action:"change_email", project_id, email, new_email}   fix a typo before they sign in
 //   {action:"company_invite", email, name, role: "owner"|"office", language}   company owners only (checked by the database)
 //   {action:"company_remove", email}
+//   {action:"worker_invite", email, name, phone, language}   crew portal: company owners and the office team (checked by the database)
+//   {action:"worker_remove", email}
 // Nothing is deleted: removing sets status "removed", which cuts access at once. Their messages and approvals stay.
 // The owner row can't be changed here, and nobody can be made owner here.
 import { json, bearer, caller, db, sendEmail, emailHtml, isUuid, configured, rpcAsUser, homeScreenGuide } from "../../lib/server.js";
@@ -78,9 +80,47 @@ async function companyPeople(request, env, body) {
   return json({ ok: true, account, emailed: sent.ok, message: sent.ok ? undefined : "Saved, but the invite email didn't send: " + sent.error });
 }
 
+// Crew portal workers: they sign in to see their shifts, clock in and out and ask for things. They're never added to a job,
+// so they read nothing from it; the database function decides who may add them (company owners and the office team).
+async function crewWorkers(request, env, body) {
+  const token = bearer(request);
+  const who = await caller(env, token, null);
+  if (!who) return json({ ok: false, code: "not_granted", message: "Sign in again." }, 401);
+  const email = String(body.email || "").trim().toLowerCase();
+  if (!okEmail(email)) return json({ ok: false, code: "bad_email", message: "That email address doesn't look right." }, 400);
+  if (body.action === "worker_remove") {
+    const r = await rpcAsUser(env, token, "remove_worker", { p_email: email });
+    if (r !== "ok") return json({ ok: false, code: r || "not_allowed", message: "Only company owners and the office can do this." }, 403);
+    return json({ ok: true });
+  }
+  const language = body.language === "en" ? "en" : "es-MX-SON";
+  const name = String(body.name || "").trim().slice(0, 80);
+  const phone = String(body.phone || "").trim().slice(0, 30);
+  const r = await rpcAsUser(env, token, "set_worker", { p_email: email, p_name: name, p_phone: phone, p_language: language });
+  if (r !== "ok") return json({ ok: false, code: r || "not_allowed", message: r === "bad_name" ? "Add their name." : "Only company owners and the office can add crew." }, 403);
+  if (body.resend === false) return json({ ok: true });
+  const me = (await db(env, "GET", `company_people?email=eq.${encodeURIComponent(who.email)}&select=name`))[0];
+  const inviter = (me && me.name) || "Marc";
+  const appUrl = env.APP_URL || new URL(request.url).origin;
+  const account = await ensureAuthUser(env, email);
+  const es = language === "es-MX-SON"; const first = name.split(/\s+/)[0] || (es ? "Hola" : "there");
+  const lines = es
+    ? [`Hola ${first},`, `${inviter} te agregó al equipo de Mason Pacific. En la app verás tus turnos, la dirección de la obra y el plan del día. Ahí registras tu entrada y tu salida, tomas turnos abiertos y pides lo que necesites.`,
+       `1. Toca Iniciar sesión. 2. Escribe este correo (${email}). 3. Escribe el código de 6 dígitos que te mandamos. No necesitas contraseña.`,
+       `La app guarda dónde estás solo cuando tocas Registrar entrada o Registrar salida. Agrégala a tu pantalla de inicio: en iPhone ábrela en Safari, toca Compartir y luego Agregar a inicio. La guía adjunta muestra cada paso.`]
+    : [`Hi ${first},`, `${inviter} added you to the Mason Pacific crew. In the app you'll see your shifts, the job address and the day's plan. You clock in and out there, take open shifts and ask for what you need.`,
+       `1. Tap Sign in. 2. Enter this email address (${email}). 3. Type the 6-digit code we email you. No password needed.`,
+       `The app saves where you are only when you tap Clock in or Clock out. Add it to your home screen: on iPhone, open the link in Safari, tap Share, then Add to Home Screen. The attached guide shows each step.`];
+  const sent = await sendEmail(env, { to: email, subject: es ? "Te agregaron al equipo de Mason Pacific" : "You're on the Mason Pacific crew app", text: lines.join("\n\n") + `\n\n${appUrl}`, html: emailHtml(lines, { url: appUrl, label: es ? "Iniciar sesión" : "Sign in" }), attachments: await homeScreenGuide(env, es ? "es" : "en") });
+  return json({ ok: true, account, emailed: sent.ok, message: sent.ok ? undefined : "Saved, but the invite email didn't send: " + sent.error });
+}
+
 export async function onRequestPost({ request, env }) {
   if (!configured(env)) return json({ ok: false, code: "not_configured", message: "The server keys aren't set up in Cloudflare yet." }, 503);
   let body; try { body = await request.json(); } catch (e) { body = {}; }
+  if (body.action === "worker_invite" || body.action === "worker_remove") {
+    try { return await crewWorkers(request, env, body); } catch (e) { return json({ ok: false, code: "error", message: String(e.message || e).slice(0, 300) }, 500); }
+  }
   if (body.action === "company_invite" || body.action === "company_remove") {
     try { return await companyPeople(request, env, body); } catch (e) { return json({ ok: false, code: "error", message: String(e.message || e).slice(0, 300) }, 500); }
   }

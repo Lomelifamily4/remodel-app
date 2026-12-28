@@ -74,6 +74,7 @@
     cart: '<path d="M3 4h2l2.5 11h11L21 7H6.5"/><circle cx="9" cy="19" r="1.5"/><circle cx="17" cy="19" r="1.5"/>',
     tag: '<path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="7.5" r="1.5"/>',
     chev: '<path d="M9 6l6 6-6 6"/>',
+    pin: '<path d="M12 21s-6.5-6.2-6.5-11.2a6.5 6.5 0 0 1 13 0C18.5 14.8 12 21 12 21z"/><circle cx="12" cy="9.8" r="2.3"/>',
     smile: '<circle cx="12" cy="12" r="9"/><path d="M8.5 14a4.5 4.5 0 0 0 7 0"/><path d="M9 9.5h.01M15 9.5h.01"/>',
     home: '<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
     link: '<path d="M10 14a4 4 0 0 0 6 0l3-3a4 4 0 0 0-6-6l-1 1"/><path d="M14 10a4 4 0 0 0-6 0l-3 3a4 4 0 0 0 6 6l1-1"/>',
@@ -222,6 +223,9 @@
     }
     S.jobs = rows || []; S.projects = S.jobs;
     LS.set("ra-jobs", S.jobs); LS.set("ra-projects", S.jobs);
+    // Crew portal (2026-12-28): workers aren't on any job; they get their own screens.
+    S.worker = null; try { const wr = await sb.rpc("worker_me"); if (!wr.error && wr.data && wr.data.id) S.worker = wr.data; } catch (e) {}
+    if (!S.jobs.length && S.worker) { await loadOutbox(); openCrew(); return; }
     if (!S.jobs.length) { showLogin("email", "That email isn't on a project yet. Ask Marc to add you."); await sb.auth.signOut(); return; }
     S.co = (S.jobs.find((j) => j.company_role) || {}).company_role || null;
     const lang0 = (S.jobs.find((j) => j.job_role) || S.jobs[0]).language;
@@ -496,6 +500,7 @@
     else if (a === "billing" && isTeam()) { S.tab = "files"; S.page = { type: "billing" }; }
   }
   window.addEventListener("hashchange", () => {
+    if (S.view === "crew") return;
     const h = location.hash.replace(/^#/, "");
     if (h.startsWith("jobs") && multi()) { openCompany(h); return; }
     if (S.view === "company") { const id = LS.get("ra-project", null); if (id && jobRow(id)) { openJob(id, true); return; } }
@@ -505,6 +510,7 @@
 
   /* ------------------------------------------------------------------ render */
   function render() {
+    if (S.view === "crew") { renderCrew(); return; }
     if (S.view === "company") { renderCompany(); return; } // a late refresh never draws a job over the jobs screen
     if (!S.project) return;
     if (S.page && S.page.type === "print-schedule") { $app.innerHTML = printSchedule(); bind(); return; }
@@ -4547,6 +4553,7 @@
       ${isOwner() && Array.isArray(S.D.costs) ? `<button class="btn ghost" data-act="rc-sharemode">${ic("file", 20)} ${L() === "en" ? "Receipts the family sees" : "Recibos que ve la familia"}</button>` : ""}
       ${isOwner() && moneyReady() ? `<button class="btn ghost" data-act="crew-pay">${ic("people", 20)} ${L() === "en" ? "Crew pay and overtime alerts" : "Pago del equipo y tiempo extra"}</button>` : ""}
       ${isOwner() ? `<button class="btn ghost" id="people">${ic("people", 20)} ${t("people")}</button>` : leadSubs() ? `<button class="btn ghost" id="people">${ic("people", 20)} ${L() === "en" ? "Subcontractors" : "Subcontratistas"}</button>` : ""}
+      ${S.worker ? `<button class="btn ghost" id="myShifts">${ic("clock", 20)} ${L() === "en" ? "My crew shifts and clock-in" : "Mis turnos y entrada"}</button>` : ""}
       <button class="btn ghost" id="push">${L() === "en" ? "Turn on alerts on this phone" : "Activar avisos en este teléfono"}</button>
       <a class="btn ghost" id="hsGuide" href="/guides/add-to-home-screen-${L() === "en" ? "en" : "es"}.pdf" target="_blank" rel="noopener" style="text-decoration:none;display:flex;align-items:center;justify-content:center;text-align:center">${L() === "en" ? "Home screen guide" : "Guía de pantalla de inicio"}</a>
       ${isOwner() ? `<section class="card" style="gap:8px"><b>${L() === "en" ? "Backup" : "Respaldo"}</b><div class="small">${L() === "en" ? "Saves every table and every row to the private backup storage, with today's date. Nothing is changed." : "Guarda todas las tablas en el almacenamiento privado, con la fecha de hoy. No cambia nada."}</div>
@@ -4564,6 +4571,7 @@
       });
       const pp = m.querySelector("#people"); if (pp) pp.onclick = () => { closeModal(true); go("people"); };
       m.querySelector("#push").onclick = () => enablePush();
+      const msh = m.querySelector("#myShifts"); if (msh) msh.onclick = () => { closeModal(true); openCrew(); };
       const bk = m.querySelector("#bk");
       if (bk) bk.onclick = async () => {
         const en = L() === "en", out = m.querySelector("#bkOut");
@@ -6103,10 +6111,11 @@
     try { if (chan) { sb.removeChannel(chan); chan = null; } } catch (e) {}
     const want = String(h || "").split("/")[1];
     const tabs = coTabs().map((x) => x[0]);
-    S.coTab = tabs.includes(want) ? want : tabs[0];
+    S.coTab = tabs.includes(want) || (want === "crew" && crewBoss()) ? want : tabs[0];
     if (!location.hash.startsWith("#jobs")) history.replaceState(null, "", "#jobs" + (S.coTab !== tabs[0] ? "/" + S.coTab : ""));
     renderCompany(); window.scrollTo(0, 0);
     loadSummaries();
+    if (crewBoss() && (!S.cr || Date.now() - (S.cr.at || 0) > 60000)) loadCrewAdmin().catch(() => {});
   }
   function coTabs() {
     const en = L() === "en";
@@ -6123,14 +6132,16 @@
       schedule: [en ? "Schedule" : "Agenda", en ? "Next 7 days, every job" : "Próximos 7 días, todas las obras"], office: [en ? "Office" : "Oficina", en ? "What's waiting, every job" : "Pendientes de todas las obras"],
       people: [en ? "People" : "Personas", en ? "Owners only" : "Solo dueños"], backups: [en ? "Backups" : "Respaldos", en ? "Owners only · Automatic backups" : "Solo dueños · Respaldos automáticos"],
       jobs: [en ? "Jobs" : "Obras", en ? "Mason Pacific jobs" : "Obras de Mason Pacific"], mine: [en ? "My Jobs" : "Mis obras", (en ? "Hi " : "Hola ") + (S.jobs[0] && S.jobs[0].member_name ? String(S.jobs[0].member_name).split(" ")[0] : "") + (en ? ". Pick a job to open it." : ". Escoge una obra para abrirla.")] };
+    titles.crew = [en ? "Crew" : "Equipo", en ? "Shifts, clock-ins and requests · every job" : "Turnos, entradas y pedidos · todas las obras"];
     const [title, sub] = titles[S.coTab] || titles.home;
     let body = "";
-    try { body = ({ home: coHome, today: coToday, schedule: coSchedule, office: coOffice, people: coPeople, backups: coBackups, jobs: coJobsPage, mine: coMine }[S.coTab] || coHome)(); }
+    try { body = ({ home: coHome, today: coToday, schedule: coSchedule, office: coOffice, people: coPeople, backups: coBackups, jobs: coJobsPage, mine: coMine, crew: coCrew }[S.coTab] || coHome)(); }
     catch (e) { console.error(e); body = `<section class="card"><b>${en ? "Something went wrong showing this screen." : "Algo salió mal."}</b><span class="muted">${esc(e.message)}</span> <button class="btn ghost" data-act="co-retry">${en ? "Retry" : "Reintentar"}</button></section>`; }
     $app.innerHTML = `<div class="shell co">
-      <header class="top band"><div class="bandrow"><span class="mpbrand"><img src="/brand/mp-remodeling-reverse.png" alt="" width="52" height="35"><span>Mason Pacific<br>Remodeling</span></span>
+      ${S.coTab === "crew" ? `<header class="top"><div style="display:flex;align-items:center;gap:2px;min-width:0;flex:1"><button class="iconbtn" data-act="co-back" aria-label="${en ? "Back" : "Atrás"}">${ic("back", 22, 2)}</button><div class="t"><h1>${esc(title)}</h1></div></div>
+        <button class="iconbtn" data-act="settings" aria-label="${esc(t("settings"))}">${ic("gear")}</button></header>` : `<header class="top band"><div class="bandrow"><span class="mpbrand"><img src="/brand/mp-remodeling-reverse.png" alt="" width="52" height="35"><span>Mason Pacific<br>Remodeling</span></span>
         <button class="iconbtn" data-act="settings" aria-label="${esc(t("settings"))}">${ic("gear")}</button></div>
-        <h1 class="ptitle">${esc(title)}</h1><div class="psub">${esc(sub)}</div></header>
+        <h1 class="ptitle">${esc(title)}</h1><div class="psub">${esc(sub)}</div></header>`}
       <main>${!S.online ? `<div class="banner">${esc(t("offline"))}</div>` : ""}${body}</main>
       ${tabs.length > 1 ? `<nav class="tabs" aria-label="${en ? "Company" : "Empresa"}">${tabs.map(([k, i, lbl]) => `<button data-cotab="${k}" ${S.coTab === k ? 'aria-current="page"' : ""}>${ic(i, 22, S.coTab === k ? 2 : 1.8)}${esc(lbl)}</button>`).join("")}</nav>` : ""}
     </div>`;
@@ -6216,7 +6227,7 @@
     const kpi = (lbl, v, sp, note) => `<div class="kpi"><span class="lbl">${lbl}</span><b class="kbig">${v}</b>${sp || `<span class="small">${note || ""}</span>`}</div>`;
     const cvc = contracted ? Math.round((collected / contracted) * 100) : null;
     const pilot = S.jobs.filter((j) => j.is_pilot);
-    return `${loadingNote()}
+    return `${loadingNote()}${crewCard()}
       <section class="card ringcard">${ring(rate, 96, en ? "Crew on-time rate" : "Llegadas a tiempo")}<div><h2>${en ? "Crew on-time rate" : "Llegadas a tiempo"}</h2><span class="small">${en ? "Company-wide · Last 8 weeks" : "Toda la empresa · Últimas 8 semanas"}</span>
         <span class="small">${rate == null ? (en ? "Not known yet: no Arrived taps with an arrival window on Mason Pacific jobs." : "Aún no se sabe: no hay toques de Ya llegamos.") : `${arr.on} ${en ? "of" : "de"} ${arr.k} ${en ? "arrivals on time" : "a tiempo"}${arr.u ? ` · ${arr.u} ${en ? "not known" : "sin dato"}` : ""}`}</span></div></section>
       <h2 class="sh">${en ? "Company totals" : "Totales de la empresa"}</h2><div class="small sub2">${en ? "Pilot excluded" : "Sin el piloto"}${ready ? "" : " · " + (en ? "updating…" : "actualizando…")}</div>
@@ -6238,7 +6249,7 @@
   // ---- 02 Office team: Today across jobs
   function coToday() {
     const en = L() === "en";
-    return `${loadingNote()}<h2 class="sh">${en ? "Schedule today" : "Agenda de hoy"}</h2>${dayTimeline()}${workloadCards()}
+    return `${loadingNote()}${crewCard()}<h2 class="sh">${en ? "Schedule today" : "Agenda de hoy"}</h2>${dayTimeline()}${workloadCards()}
       <h2 class="sh">${en ? "Jobs" : "Obras"}</h2><div class="jobs">${realJobs().map((j) => jobCard(j)).join("") || `<section class="card"><span class="muted">${en ? "No jobs yet." : "Aún no hay obras."}</span></section>`}</div>
       <section class="card quiet"><b>${en ? "Owners only" : "Solo dueños"}</b><span class="small">${en ? "Company totals, money, adding people and backups. Ask an owner to grant job access." : "Totales, dinero, agregar personas y respaldos. Pide acceso a un dueño."}</span></section>`;
   }
@@ -6256,7 +6267,7 @@
     const list = S.co ? realJobs() : S.jobs;
     list.forEach((j) => ((S.sum[j.project_id] || {}).week || []).forEach((v) => (days[v.day] = days[v.day] || []).push({ j, v })));
     const keys = Object.keys(days).sort();
-    return `${S.co ? `<h2 class="sh">${en ? "Today" : "Hoy"}</h2>${dayTimeline()}` : ""}${loadingNote()}
+    return `${crewCard()}${S.co ? `<h2 class="sh">${en ? "Today" : "Hoy"}</h2>${dayTimeline()}` : ""}${loadingNote()}
       ${keys.map((d) => `<section class="card"><h2>${esc(fDate(d, { weekday: "long", month: "short", day: "numeric" }))}</h2><div class="list">${days[d].map(({ j, v }) => `<button class="item" data-job="${j.project_id}" data-to="schedule"><span class="grow"><span class="ttl">${esc(v.title)}</span><span class="small jtag">${esc(j.name)}</span><span class="small">${esc(v.win || (en ? "No time set" : "Sin hora"))}${v.access === "needed" ? " · " + (en ? "! Access not confirmed" : "! Falta acceso") : v.access === "confirmed" ? " · ✓ " + (en ? "Access confirmed" : "Acceso confirmado") : ""}</span></span>${ic("chev", 18, 2)}</button>`).join("")}</div></section>`).join("")
       || `<section class="card"><span class="muted">${Object.keys(S.sum).length ? (en ? "Nothing scheduled in the next 7 days." : "Nada agendado en 7 días.") : (en ? "Loading…" : "Cargando…")}</span></section>`}`;
   }
@@ -6417,6 +6428,7 @@
     finally { btn.disabled = false; btn.textContent = en ? "Back up now and download" : "Respaldar y descargar"; }
   }
   function coAct(a, el) {
+    if (crAct2(a, el)) return;
     switch (a) {
       case "settings": modalCoSettings(); break;
       case "new-job": modalJob(null); break;
@@ -6434,10 +6446,12 @@
     openModal(t("settings"), `<div class="f" style="font-size:13px;font-weight:600">${t("language")}</div>
       <div class="seg" role="group" aria-label="${esc(t("language"))}" style="align-self:flex-start"><button data-l="en" aria-pressed="${L() === "en"}">English</button><button data-l="es-MX-SON" aria-pressed="${L() !== "en"}">Español</button></div>
       <div class="small">${en ? "Alerts, phone number and quiet hours are set inside each job (open a job, then the gear)." : "Avisos y teléfono se ajustan dentro de cada obra."}</div>
+      ${S.worker ? `<button class="btn ghost" id="myShifts">${ic("clock", 20)} ${en ? "My crew shifts and clock-in" : "Mis turnos y entrada"}</button>` : ""}
       <div class="small">${esc(S.email)} · ${S.co === "owner" ? (en ? "Company owner" : "Dueño") : S.co === "office" ? (en ? "Office team" : "Oficina") : t("lead")}</div>
       <button class="btn ghost" id="out" style="color:var(--err);border-color:var(--err)">${t("sign_out")}</button>`, (m) => {
       m.querySelectorAll("[data-l]").forEach((b) => (b.onclick = () => { S.lang = b.dataset.l; LS.set("ra-lang", S.lang); LS.set("ra-lang-set", true); document.documentElement.lang = L() === "en" ? "en" : "es"; m.querySelectorAll("[data-l]").forEach((x) => x.setAttribute("aria-pressed", x === b)); closeModal(true); renderCompany(); }));
       m.querySelector("#out").onclick = async () => { if (OUT.length && !confirm(L() === "en" ? "Some messages haven't sent yet. Sign out anyway?" : "Hay mensajes sin enviar. ¿Salir de todos modos?")) return; await sb.auth.signOut(); localStorage.clear(); location.reload(); };
+      const ms = m.querySelector("#myShifts"); if (ms) ms.onclick = () => { closeModal(true); openCrew(); };
     });
   }
 
@@ -6588,6 +6602,402 @@
 
   /* ------------------------------------------------------------------ boot */
   if ("serviceWorker" in navigator) window.addEventListener("load", () => navigator.serviceWorker.register("/sw.js").catch(() => {}));
+  /* ------------------------------------------------------------------ Crew portal (2026-12-28, supabase/changes/2026-12-28-crew-portal.sql)
+     Workers sign in to their own screens (S.view = "crew"): today's shift, clock in and out with location, the day plan,
+     their hours, offered and open shifts, and asks. They're never on a job, so they read nothing from one: every number
+     on these screens comes from worker_home(). Marc, John and the office run the crew from All jobs > Crew (#jobs/crew). */
+  const wl = (en, es) => (L() === "en" ? en : es);
+  const hm = (iso) => (iso ? new Date(iso).toLocaleTimeString(locale(), { hour: "numeric", minute: "2-digit" }) : "");
+  const hrs1 = (h) => (Math.round((Number(h) || 0) * 10) / 10).toString();
+  const mapsQ = (q) => "https://maps.google.com/?q=" + encodeURIComponent(q);
+  const WORKING = ["assigned", "accepted", "claimed"];
+  // Hours from in/out pairs; an "in" with no "out" yet counts up to now.
+  function punchHours(punches, nowMs) {
+    let ms = 0, open = null;
+    (punches || []).forEach((p) => { if (p.kind === "in") open = open || new Date(p.at).getTime(); else if (open != null) { ms += Math.max(0, new Date(p.at).getTime() - open); open = null; } });
+    if (open != null && nowMs) ms += Math.max(0, nowMs - open);
+    return ms / 3600e3;
+  }
+  const lastPunch = (punches) => (punches || []).slice(-1)[0] || null;
+  const isIn = (punches) => { const l = lastPunch(punches); return !!(l && l.kind === "in"); };
+  const shWork = (s) => { const tr = s.work_tr || {}; return (L() === "en" ? (tr.of === s.work ? tr.en : null) : (tr.of === s.work ? tr.es : null)) || s.work || ""; };
+  const planTitle = (i) => { const tr = i.tr || {}; return (L() === "en" ? tr.en : tr.es) || i.title; };
+
+  // ---- the worker's side
+  async function openCrew() {
+    S.view = "crew"; S.project = null; S.wkTab = S.wkTab || "day";
+    try { if (chan) { sb.removeChannel(chan); chan = null; } } catch (e) {}
+    if (S.worker && S.worker.language && !LS.get("ra-lang-set", false)) { S.lang = S.worker.language; LS.set("ra-lang", S.lang); }
+    document.documentElement.lang = L() === "en" ? "en" : "es";
+    S.wk = LS.get("ra-wk", null);
+    if (location.hash) history.replaceState(null, "", location.pathname + location.search);
+    renderCrew();
+    await loadWorker();
+  }
+  async function loadWorker() {
+    const r = await sb.rpc("worker_home");
+    if (!r.error && r.data) { S.wk = r.data; S.wkAt = Date.now(); LS.set("ra-wk", r.data); }
+    else if (r.error) S.wkErr = r.error.message;
+    if (S.view === "crew") renderCrew();
+  }
+  setInterval(() => { if (document.visibilityState === "visible" && S.view === "crew" && !document.getElementById("modal")) loadWorker(); }, 120000);
+  setInterval(() => { if (S.view !== "crew") return; document.querySelectorAll("[data-since]").forEach((el) => { el.textContent = fDur(punchHours(JSON.parse(el.dataset.since), Date.now())); }); }, 30000);
+  const fDur = (h) => { const m = Math.round(h * 60); return `${Math.floor(m / 60)} h ${pad(m % 60)} min`; };
+
+  function renderCrew() {
+    const W = S.wk || {}, td = W.today || today();
+    const tabs = [["day", "home", wl("My day", "Mi día")], ["week", "cal", wl("Week", "Semana")], ["shifts", "people", wl("Shifts", "Turnos")]];
+    const offers = (W.shifts || []).filter((s) => s.status === "offered" && !s.canceled && s.day >= td).length;
+    const title = S.wkTab === "week" ? wl("My week", "Mi semana") : S.wkTab === "shifts" ? wl("Shifts", "Turnos") : `${wl("My day", "Mi día")} · ${fDate(td, { weekday: "short", day: "numeric", month: "short" })}`;
+    let body = "";
+    try { body = !S.wk ? `<section class="card skel" aria-busy="true"><span class="sk"></span><span class="sk"></span><span class="sk short"></span></section>${S.wkErr ? `<div class="small">${esc(S.wkErr)}</div>` : ""}` : ({ day: wkDay, week: wkWeek, shifts: wkShifts }[S.wkTab] || wkDay)(); }
+    catch (e) { console.error(e); body = `<section class="card"><b>${wl("Something went wrong showing this screen.", "Algo salió mal.")}</b><span class="muted">${esc(e.message)}</span></section>`; }
+    $app.innerHTML = `<div class="shell co crewp">
+      <header class="top band"><div class="bandrow"><span class="mpbrand"><img src="/brand/mp-remodeling-reverse.png" alt="" width="52" height="35"><span>Mason Pacific<br>${wl("Crew", "Equipo")}</span></span>
+        <button class="iconbtn" data-wk="settings" aria-label="${esc(t("settings"))}">${ic("gear")}</button></div>
+        <h1 class="ptitle">${esc(title)}</h1><div class="psub">${esc(W.me ? W.me.name : "")}</div></header>
+      <main>${!S.online ? `<div class="banner">${esc(t("offline"))}</div>` : ""}${body}</main>
+      <nav class="tabs" aria-label="${wl("Crew", "Equipo")}">${tabs.map(([k, i, lbl]) => `<button data-wktab="${k}" ${S.wkTab === k ? 'aria-current="page"' : ""}>${ic(i, 22, S.wkTab === k ? 2 : 1.8)}${esc(lbl)}${k === "shifts" && offers ? `<span class="dot" aria-label="${offers} ${wl("waiting on you", "te tocan")}">${offers}</span>` : ""}</button>`).join("")}</nav>
+    </div>`;
+    $app.querySelectorAll("[data-wktab]").forEach((b) => (b.onclick = () => { S.wkTab = b.dataset.wktab; renderCrew(); window.scrollTo(0, 0); }));
+    $app.querySelectorAll("[data-wk]").forEach((b) => (b.onclick = (e) => { e.preventDefault(); wkAct(b.dataset.wk, b); }));
+  }
+
+  function shiftCard(s, td) {
+    const ps = s.punches || [], inNow = isIn(ps), last = lastPunch(ps), firstIn = ps.find((p) => p.kind === "in");
+    const plan = (s.plan || []), work = plan.filter((i) => i.kind === "work"), need = plan.filter((i) => i.kind === "need");
+    const start = s.start_time ? fTime(s.start_time) : "";
+    const early = s.day === td && !ps.length && S.wk && S.wk.now && s.start_time && (() => { const [h, m] = s.start_time.split(":").map(Number); const st = parseD(s.day); st.setHours(h, m - 60, 0, 0); return Date.now() < st.getTime() ? st : null; })();
+    let state = "";
+    if (s.canceled) state = `<div class="chip c-err">${wl("Canceled", "Cancelado")}</div>`;
+    else if (s.status === "offered") state = `<div class="small">${wl("You were offered this shift.", "Te ofrecieron este turno.")}</div><div class="row" style="gap:8px"><button class="btn primary grow" data-wk="claim" data-id="${s.id}">${wl("Accept", "Aceptar")}</button><button class="btn ghost grow" data-wk="decline" data-id="${s.id}">${wl("Can't make it", "No puedo")}</button></div>`;
+    else if (s.day !== td) state = "";
+    else if (inNow) state = `<div class="kv2"><span>${wl("Clocked in", "Entrada")}</span><b>${esc(hm(firstIn && firstIn.at))}</b></div>
+        ${last && last.distance_ft != null ? `<div class="kv2"><span>${wl("Place", "Lugar")}</span><span class="small">${last.away ? `<span class="chip c-warn">${wl("Away from the job", "Lejos de la obra")}</span>` : `${wl("at the job", "en la obra")} · ${last.distance_ft} ${wl("ft", "pies")}`}</span></div>` : ""}
+        <div class="kv2"><span>${wl("Hours today", "Horas hoy")}</span><b data-since="${esc(JSON.stringify(ps))}">${fDur(punchHours(ps, Date.now()))}</b></div>
+        <button class="btn red big" data-wk="punch" data-kind="out" data-id="${s.id}">${wl("Clock out", "Registrar salida")}</button>`;
+    else if (ps.length) state = `<div class="chip c-ok">✓ ${wl("Clocked out", "Salida")} ${esc(hm(last.at))} · ${hrs1(punchHours(ps))} h</div>
+        <button class="btn ghost" data-wk="punch" data-kind="in" data-id="${s.id}">${wl("Clock in again", "Registrar entrada otra vez")}</button>`;
+    else state = `<button class="btn big clockin" data-wk="punch" data-kind="in" data-id="${s.id}" ${early ? "disabled" : ""}>${wl("Clock in", "Registrar entrada")}</button>
+        <div class="small" style="text-align:center">${early ? wl(`You can clock in from ${hm(early.toISOString())}.`, `Puedes registrar tu entrada desde las ${hm(early.toISOString())}.`) : wl("Saves the time and where you are. Only when you clock in and out.", "Se guarda la hora y dónde estás. Solo al entrar y al salir.")}</div>`;
+    return `<section class="card${s.day === td && !s.canceled && s.status !== "offered" ? " focal" : ""}">
+      <div class="row" style="justify-content:space-between;align-items:flex-start;gap:8px"><h2 style="margin:0">${esc(s.job)}</h2>${start ? `<span class="chip c-mute">${esc(start)}${s.end_time ? "–" + esc(fTime(s.end_time)) : ""}</span>` : ""}</div>
+      ${s.day !== td ? `<div class="small"><b>${esc(fDate(s.day, { weekday: "long", month: "short", day: "numeric" }))}</b></div>` : ""}
+      ${shWork(s) ? `<div class="small">${esc(shWork(s))}</div>` : ""}
+      ${s.address ? `<a class="small maplink" href="${esc(mapsQ(s.address))}" target="_blank" rel="noopener">${ic("pin", 16)} ${esc(s.address)}</a>` : ""}
+      ${s.note ? `<div class="note">${esc(s.note)}</div>` : ""}
+      ${state}
+      ${work.length || need.length ? `<div class="plan"><b>${s.day === td ? wl("Today's plan", "Plan de hoy") : wl("Plan", "Plan")}</b>${work.map((i) => `<div class="pli${i.done ? " done" : ""}"><span class="box" aria-hidden="true">${i.done ? "✓" : ""}</span>${esc(planTitle(i))}${i.done ? `<span class="sr">${wl("done", "hecho")}</span>` : ""}</div>`).join("")}${need.length ? `<div class="small">${wl("Bring", "Traer")}: ${need.map((i) => esc(planTitle(i))).join(", ")}</div>` : ""}</div>` : ""}
+    </section>`;
+  }
+  function wkDay() {
+    const W = S.wk, td = W.today;
+    const mine = (W.shifts || []).filter((s) => s.day === td && (WORKING.includes(s.status) || s.status === "offered"));
+    const next = (W.shifts || []).filter((s) => s.day > td && WORKING.includes(s.status) && !s.canceled)[0];
+    // Still clocked in from yesterday (forgot to clock out): show it first so they can close it.
+    const open = (W.shifts || []).filter((s) => s.day < td && isIn(s.punches));
+    return `${open.map((s) => shiftCardOpen(s)).join("")}${mine.length ? mine.map((s) => shiftCard(s, td)).join("") : `<section class="card"><b>${wl("No shift today", "Hoy no tienes turno")}</b>
+        <span class="small">${next ? wl(`Next: ${fDate(next.day, { weekday: "long", month: "short", day: "numeric" })} · ${next.job} · ${fTime(next.start_time)}`, `Siguiente: ${fDate(next.day, { weekday: "long", month: "short", day: "numeric" })} · ${next.job} · ${fTime(next.start_time)}`) : wl("Nothing scheduled yet. Open shifts are on the Shifts tab.", "Nada agendado todavía. Los turnos abiertos están en Turnos.")}</span>
+        <span class="small">${wl("You can clock in only on a day you're scheduled.", "Solo puedes registrar entrada en un día que tengas turno.")}</span></section>`}
+      <button class="btn gold big" data-wk="ask">+ ${wl("Ask for something", "Pedir algo")}</button>`;
+  }
+  function shiftCardOpen(s) {
+    return `<section class="card" style="border-color:var(--warn)"><b>${wl("Still clocked in", "Sigues registrado")} · ${esc(s.job)}</b><span class="small">${esc(fDate(s.day))} · ${wl("since", "desde")} ${esc(hm((s.punches.find((p) => p.kind === "in") || {}).at))}</span>
+      <button class="btn red" data-wk="punch" data-kind="out" data-id="${s.id}">${wl("Clock out now", "Registrar salida ahora")}</button><span class="small">${wl("If you left earlier, clock out and ask for a fix with the real time.", "Si saliste antes, registra la salida y pide un arreglo con la hora real.")}</span></section>`;
+  }
+  function wkWeek() {
+    const W = S.wk, td = W.today;
+    const up = (W.shifts || []).filter((s) => s.day > td && WORKING.includes(s.status));
+    const wk0 = addDays(td, -((parseD(td).getDay() + 6) % 7)); // Monday
+    const done = (W.shifts || []).filter((s) => s.day >= wk0 && s.day <= td && (s.punches || []).length);
+    const tot = done.reduce((a, s) => a + punchHours(s.punches, s.day === td ? Date.now() : 0), 0);
+    return `<h2 class="sh">${wl("Coming up", "Próximos turnos")}</h2>${up.length ? up.map((s) => shiftCard(s, td)).join("") : `<section class="card"><span class="muted">${wl("No shifts scheduled after today.", "No tienes turnos después de hoy.")}</span></section>`}
+      <section class="card"><h2>${wl("My hours · this week", "Mis horas · esta semana")}</h2><div class="list">${done.map((s) => `<div class="kv2"><span>${esc(fDate(s.day))} · ${esc(s.job)}</span><span>${hrs1(punchHours(s.punches, s.day === td ? Date.now() : 0))} h${isIn(s.punches) ? ` (${wl("still in", "en curso")})` : ""}${(s.punches || []).some((p) => p.manual) ? ` · ${wl("fixed", "arreglado")}` : ""}</span></div>`).join("") || `<span class="muted">${wl("No hours yet this week.", "Sin horas esta semana.")}</span>`}
+        ${done.length ? `<div class="kv2"><b>${wl("Total", "Total")}</b><b>${hrs1(tot)} h</b></div>` : ""}</div>
+        <span class="small">${wl("Hours only, no pay rates. If something's wrong, ask for a fix.", "Solo horas, sin tarifas. Si algo está mal, pide un arreglo.")}</span>
+        <button class="btn ghost" data-wk="ask" data-kind="question" data-pre="${esc(wl("Fix my hours: ", "Arreglar mis horas: "))}">${wl("Ask for a fix", "Pedir un arreglo")}</button></section>`;
+  }
+  function wkShifts() {
+    const W = S.wk, td = W.today;
+    const offered = (W.shifts || []).filter((s) => s.status === "offered" && !s.canceled && s.day >= td);
+    const reqs = W.requests || [];
+    const RS = { asked: ["c-mute", wl("Asked", "Pedido")], seen: ["c-info", wl("Seen", "Visto")], done: ["c-ok", "✓ " + wl("Done", "Listo")], no: ["c-err", wl("Not this time", "Esta vez no")] };
+    const KIND = { material: wl("Material", "Material"), day_off: wl("Day off", "Día libre"), question: wl("Question", "Pregunta"), other: wl("Other", "Otro") };
+    return `${offered.length ? `<h2 class="sh">${wl("Offered to you", "Te lo ofrecieron")}</h2>${offered.map((s) => shiftCard(s, td)).join("")}` : ""}
+      <section class="card"><div class="row" style="justify-content:space-between"><h2 style="margin:0">${wl("Open shifts", "Turnos abiertos")}</h2><span class="chip c-mute">${(W.open || []).length}</span></div>
+        <div class="list">${(W.open || []).map((s) => `<div class="item" style="cursor:default"><div class="grow"><span class="ttl">${esc(fDate(s.day, { weekday: "short", month: "short", day: "numeric" }))} · ${esc(fTime(s.start_time))}${s.end_time ? "–" + esc(fTime(s.end_time)) : ""}</span><span class="small">${esc(s.job)}${shWork(s) ? " · " + esc(shWork(s)) : ""} · ${wl(`${s.left} left`, s.left === 1 ? "falta 1" : `faltan ${s.left}`)}</span>${s.note ? `<span class="small">${esc(s.note)}</span>` : ""}</div><button class="btn small primary" data-wk="claim" data-id="${s.id}">${wl("Take it", "Tomarlo")}</button></div>`).join("") || `<div class="empty">${wl("No open shifts right now.", "No hay turnos abiertos ahorita.")}</div>`}</div></section>
+      <section class="card"><h2>${wl("I asked", "Pedí")}</h2><div class="list">${reqs.map((r) => `<div class="item" style="cursor:default;flex-direction:column;align-items:stretch;gap:2px"><div class="row" style="justify-content:space-between;gap:8px"><span class="ttl">${esc(KIND[r.kind] || r.kind)}${r.day ? " · " + esc(fDate(r.day)) : ""}</span><span class="chip ${RS[r.status][0]}">${esc(RS[r.status][1])}</span></div><span class="small">${esc(r.body)}</span>${r.reply ? `<span class="small"><b>${wl("Answer", "Respuesta")}:</b> ${esc(r.reply)}</span>` : ""}${r.status === "asked" ? `<button class="btn small ghost" style="align-self:flex-start" data-wk="takeback" data-id="${r.id}">${wl("Take it back", "Retirar")}</button>` : ""}</div>`).join("") || `<div class="empty">${wl("Nothing asked yet.", "Nada pedido todavía.")}</div>`}</div>
+        <button class="btn gold" data-wk="ask">+ ${wl("Ask for something", "Pedir algo")}</button></section>`;
+  }
+  // Location only at the tap, never in the background.
+  function hereNow() {
+    return new Promise((res) => {
+      if (!navigator.geolocation) return res(null);
+      let done = false; const fin = (v) => { if (!done) { done = true; res(v); } };
+      setTimeout(() => fin(null), 15000);
+      navigator.geolocation.getCurrentPosition((p) => fin({ lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy }), () => fin(null), { enableHighAccuracy: true, timeout: 14000, maximumAge: 30000 });
+    });
+  }
+  const PUNCH_ERR = () => ({ not_scheduled: wl("You're not scheduled on this shift.", "No estás agendado en este turno."), not_today: wl("You can clock in only on the shift's day.", "Solo puedes registrar entrada el día del turno."), too_early: wl("It's too early to clock in.", "Todavía es temprano para registrar entrada."), already_in: wl("You're already clocked in.", "Ya registraste tu entrada."), not_in: wl("You're not clocked in.", "No has registrado entrada."), canceled: wl("This shift was canceled.", "Este turno se canceló."), too_late: wl("Too long since you clocked in. Ask for a fix.", "Pasó mucho tiempo desde tu entrada. Pide un arreglo."), no_shift: wl("That shift isn't there anymore.", "Ese turno ya no está."), not_worker: wl("You're not on the crew list.", "No estás en la lista del equipo.") });
+  async function wkPunch(btn) {
+    if (!navigator.onLine) { toast(wl("No internet. Try again when you have signal.", "Sin internet. Intenta otra vez cuando tengas señal.")); return; }
+    const kind = btn.dataset.kind, old = btn.textContent; btn.disabled = true; btn.textContent = wl("Getting your location…", "Buscando tu ubicación…");
+    const g = await hereNow();
+    btn.textContent = "…";
+    const r = await sb.rpc("worker_punch", { p_shift: btn.dataset.id, p_kind: kind, p_lat: g ? g.lat : null, p_lng: g ? g.lng : null, p_acc: g ? g.acc : null });
+    if (r.error || !r.data || !r.data.ok) { btn.disabled = false; btn.textContent = old; toast((r.data && PUNCH_ERR()[r.data.code]) || (r.error && r.error.message) || t("not_saved")); return; }
+    const at = hm(new Date().toISOString());
+    toast(kind === "in" ? (r.data.no_location ? wl(`Clocked in ${at}, without location.`, `Entrada ${at}, sin ubicación.`) : r.data.away ? wl(`Clocked in ${at}. You look away from the job; the office will see it.`, `Entrada ${at}. Parece que estás lejos de la obra; la oficina lo verá.`) : wl(`Clocked in ${at}`, `Entrada registrada ${at}`))
+      : wl(`Clocked out ${at} · ${hrs1(r.data.hours)} h`, `Salida registrada ${at} · ${hrs1(r.data.hours)} h`));
+    await loadWorker();
+  }
+  function wkAct(a, el) {
+    switch (a) {
+      case "settings": modalWkSettings(); break;
+      case "punch": wkPunch(el); break;
+      case "claim": (async () => { el.disabled = true; const r = await sb.rpc("worker_claim", { p_shift: el.dataset.id }); toast(r.data === "ok" ? wl("It's yours. It's on your schedule.", "Es tuyo. Ya está en tu agenda.") : r.data === "full" ? wl("Someone already took it.", "Alguien ya lo tomó.") : t("not_saved")); await loadWorker(); })(); break;
+      case "decline": (async () => { el.disabled = true; const r = await sb.rpc("worker_decline", { p_shift: el.dataset.id }); toast(r.data === "ok" ? wl("Got it. The office will see you can't make it.", "Entendido. La oficina verá que no puedes.") : t("not_saved")); await loadWorker(); })(); break;
+      case "takeback": (async () => { const r = await sb.rpc("worker_take_back", { p_req: el.dataset.id }); toast(r.data === "ok" ? wl("Taken back", "Retirado") : t("not_saved")); await loadWorker(); })(); break;
+      case "ask": modalWkAsk(el.dataset.kind, el.dataset.pre); break;
+    }
+  }
+  function modalWkAsk(kind0, pre) {
+    const W = S.wk || {}, td = W.today || today();
+    const jobs = W.jobs || [];
+    const todayJob = ((W.shifts || []).find((s) => s.day === td && WORKING.includes(s.status)) || {}).project_id;
+    const K = [["material", wl("Material or tool", "Material o herramienta")], ["day_off", wl("Day off", "Día libre")], ["question", wl("Question", "Pregunta")], ["other", wl("Other", "Otro")]];
+    openModal(wl("Ask for something", "Pedir algo"), `<div class="seg wrap" role="group" aria-label="${wl("What kind", "Qué tipo")}">${K.map(([k, l]) => `<button data-k="${k}" aria-pressed="${k === (kind0 || "material")}">${esc(l)}</button>`).join("")}</div>
+      <label class="f">${wl("What do you need?", "¿Qué necesitas?")}<textarea class="in grow" id="wkBody" rows="3" maxlength="500" placeholder="${esc(wl("2 boxes of deck screws for Thursday", "2 cajas de tornillos para terraza para el jueves"))}">${esc(pre || "")}</textarea></label>
+      <label class="f">${wl("For a day (optional)", "Para un día (opcional)")}<input class="in" id="wkDay" type="date" min="${esc(td)}"></label>
+      ${jobs.length ? `<label class="f">${wl("Job", "Obra")}<select class="in" id="wkJob"><option value="">${wl("Not about one job", "No es de una obra")}</option>${jobs.map((j) => `<option value="${esc(j.id)}" ${j.id === todayJob ? "selected" : ""}>${esc(j.name)}</option>`).join("")}</select></label>` : ""}
+      <div class="small">${wl("The office sees it right away. Their answer shows on the Shifts tab.", "La oficina lo ve de inmediato. La respuesta sale en Turnos.")}</div>
+      <button class="btn primary" id="wkSend">${wl("Send", "Mandar")}</button>`, (m) => {
+      let kind = kind0 || "material";
+      m.querySelectorAll("[data-k]").forEach((b) => (b.onclick = () => { kind = b.dataset.k; m.querySelectorAll("[data-k]").forEach((x) => x.setAttribute("aria-pressed", x === b)); }));
+      m.querySelector("#wkSend").onclick = async (e) => {
+        const body = val(m, "wkBody"); if (!body) { toast(wl("Write what you need.", "Escribe lo que necesitas.")); return; }
+        e.target.disabled = true;
+        const r = await sb.rpc("worker_ask", { p_kind: kind, p_body: body, p_day: val(m, "wkDay") || null, p_project: (m.querySelector("#wkJob") || {}).value || null });
+        if (r.data !== "ok") { e.target.disabled = false; toast(t("not_saved")); return; }
+        closeModal(true); toast(wl("Sent to the office", "Enviado a la oficina")); S.wkTab = "shifts"; await loadWorker();
+      };
+    });
+  }
+  function modalWkSettings() {
+    openModal(t("settings"), `<div class="f" style="font-size:13px;font-weight:600">${t("language")}</div>
+      <div class="seg" role="group" aria-label="${esc(t("language"))}" style="align-self:flex-start"><button data-l="en" aria-pressed="${L() === "en"}">English</button><button data-l="es-MX-SON" aria-pressed="${L() !== "en"}">Español</button></div>
+      <div class="small">${wl("Your location is saved only when you tap Clock in or Clock out. Never in the background.", "Tu ubicación se guarda solo cuando tocas Registrar entrada o Registrar salida. Nunca en segundo plano.")}</div>
+      <a class="btn ghost" href="/guides/add-to-home-screen-${L() === "en" ? "en" : "es"}.pdf" target="_blank" rel="noopener" style="text-decoration:none;display:flex;align-items:center;justify-content:center">${wl("Home screen guide", "Guía para la pantalla de inicio")}</a>
+      ${(S.jobs || []).length ? `<button class="btn ghost" id="toJobs">${wl("Back to my jobs", "Volver a mis obras")}</button>` : ""}
+      <div class="small">${esc(S.email)} · ${wl("Crew", "Equipo")}</div>
+      <button class="btn ghost" id="out" style="color:var(--err);border-color:var(--err)">${t("sign_out")}</button>`, (m) => {
+      m.querySelectorAll("[data-l]").forEach((b) => (b.onclick = () => { S.lang = b.dataset.l; LS.set("ra-lang", S.lang); LS.set("ra-lang-set", true); document.documentElement.lang = L() === "en" ? "en" : "es"; closeModal(true); renderCrew(); }));
+      const tj = m.querySelector("#toJobs"); if (tj) tj.onclick = () => { closeModal(true); S.view = "job"; if (multi()) openCompany(""); else openJob(S.jobs[0].project_id); };
+      m.querySelector("#out").onclick = async () => { await sb.auth.signOut(); localStorage.clear(); location.reload(); };
+    });
+  }
+
+  // ---- Marc, John and the office: All jobs > Crew
+  S.cr = null; S.crDay = null;
+  const crewBoss = () => S.co === "owner" || S.co === "office";
+  const crJobs = () => (S.jobs || []).filter((j) => (S.co === "owner" || !j.is_pilot) && (j.status || "active") !== "done");
+  async function loadCrewAdmin() {
+    if (!crewBoss()) return;
+    const from = addDays(today(), -14), to = addDays(today(), 30);
+    const [w, sh, rq] = await Promise.all([
+      sb.from("workers").select("*").order("name"),
+      sb.from("shifts").select("*").gte("day", from).lte("day", to).is("archived_at", null),
+      sb.from("worker_requests").select("*").is("archived_at", null).order("created_at", { ascending: false }).limit(200),
+    ]);
+    if (w.error && /relation|does not exist|schema cache/i.test(w.error.message || "")) { S.cr = { missing: true }; if (S.view === "company") renderCompany(); return; }
+    const ids = (sh.data || []).map((s) => s.id);
+    const [pp, pu, acts, geo] = await Promise.all([
+      ids.length ? sb.from("shift_people").select("*").in("shift_id", ids) : Promise.resolve({ data: [] }),
+      ids.length ? sb.from("time_punches").select("*").in("shift_id", ids).order("at") : Promise.resolve({ data: [] }),
+      sb.from("activities").select("id,project_id,title,start_date,end_date,status,archived_at").in("project_id", crJobs().map((j) => j.project_id)),
+      sb.from("projects").select("id,geo").in("id", crJobs().map((j) => j.project_id)),
+    ]);
+    S.cr = { workers: w.data || [], shifts: sh.data || [], people: pp.data || [], punches: (pu.data || []).slice().sort((a, b) => String(a.at).localeCompare(String(b.at))), requests: rq.data || [], acts: (acts.data || []).filter((a) => !a.archived_at), geo: Object.fromEntries((geo.data || []).map((g) => [g.id, g.geo])), at: Date.now() };
+    if (S.view === "company") renderCompany();
+  }
+  const crWorker = (id) => ((S.cr && S.cr.workers) || []).find((w) => w.id === id) || { name: "?" };
+  const crJob = (pid) => (S.jobs || []).find((j) => j.project_id === pid) || { name: "" };
+  const crAct = (id) => ((S.cr && S.cr.acts) || []).find((a) => a.id === id);
+  const crPunches = (sid, wid) => S.cr.punches.filter((p) => p.shift_id === sid && p.worker_id === wid);
+  function crPersonState(sp, s) {
+    const ps = crPunches(s.id, sp.worker_id), l = lastPunch(ps), en = L() === "en";
+    if (sp.status === "offered") return ["c-info", en ? "Offered · waiting" : "Ofrecido · esperando"];
+    if (sp.status === "declined") return ["c-err", en ? "Can't make it" : "No puede"];
+    if (sp.status === "removed") return ["c-mute", en ? "Taken off" : "Quitado"];
+    if (!l) return s.day < today() ? ["c-warn", en ? "No clock-in" : "Sin entrada"] : ["c-mute", en ? "Not in yet" : "No ha llegado"];
+    const away = ps.some((p) => p.away);
+    if (l.kind === "in") return [away ? "c-warn" : "c-ok", (away ? (en ? "Away from the job · " : "Lejos de la obra · ") : "✓ ") + hm((ps.find((p) => p.kind === "in") || l).at)];
+    return [away ? "c-warn" : "c-ok", `${en ? "Out" : "Salió"} ${hm(l.at)} · ${hrs1(punchHours(ps))} h${away ? (en ? " · was away" : " · estuvo lejos") : ""}`];
+  }
+  function crewCard() {
+    if (!crewBoss() || !S.cr) return "";
+    if (S.cr.missing) return S.co === "owner" ? `<button class="card crewcard" data-act="co-go" data-to="crew" style="text-align:left"><span class="row" style="justify-content:space-between;width:100%"><b>${L() === "en" ? "Crew portal" : "Portal del equipo"}</b>${ic("chev", 18, 2)}</span><span class="small">${L() === "en" ? "Ready once its database change runs" : "Listo cuando se corra su cambio en la base de datos"}</span></button>` : "";
+    const en = L() === "en", td = today();
+    const sh = S.cr.shifts.filter((s) => s.day === td && s.status === "open");
+    const on = sh.flatMap((s) => S.cr.people.filter((p) => p.shift_id === s.id && WORKING.includes(p.status)).map((p) => ({ p, s })));
+    const inN = on.filter(({ p, s }) => isIn(crPunches(s.id, p.worker_id))).length;
+    const away = on.filter(({ p, s }) => crPunches(s.id, p.worker_id).some((x) => x.away)).length;
+    const rq = S.cr.requests.filter((r) => r.status === "asked").length;
+    return `<button class="card crewcard" data-act="co-go" data-to="crew" style="text-align:left"><span class="row" style="justify-content:space-between;width:100%"><b>${en ? "Crew today" : "Equipo hoy"}</b>${ic("chev", 18, 2)}</span>
+      <span class="small">${on.length ? (en ? `${inN} of ${on.length} clocked in` : `${inN} de ${on.length} registrados`) : (en ? "No shifts today" : "Sin turnos hoy")}${away ? ` · <span class="chip c-warn">${away} ${en ? "away from the job" : "lejos de la obra"}</span>` : ""}${rq ? ` · ${rq} ${en ? (rq === 1 ? "request" : "requests") : (rq === 1 ? "pedido" : "pedidos")}` : ""}</span></button>`;
+  }
+  function coCrew() {
+    const en = L() === "en";
+    if (!S.cr) { loadCrewAdmin(); return `<section class="card skel" aria-busy="true"><span class="sk"></span><span class="sk"></span></section>`; }
+    if (S.cr.missing) return `<section class="card"><b>${en ? "The crew portal needs one database change first" : "Falta un cambio en la base de datos"}</b><span class="small">${en ? "Back up, then run supabase/changes/2026-12-28-crew-portal.sql in Supabase > SQL Editor." : "Respalda y luego corre el cambio del portal del equipo."}</span></section>`;
+    const td = today(), d = S.crDay || td;
+    const days = [-1, 0, 1, 2, 3, 4, 5, 6].map((n) => addDays(td, n));
+    const sh = S.cr.shifts.filter((s) => s.day === d).sort((a, b) => String(a.start_time).localeCompare(String(b.start_time)));
+    const rows = sh.filter((s) => s.status === "open").flatMap((s) => S.cr.people.filter((p) => p.shift_id === s.id && p.status !== "removed").map((p) => ({ p, s })));
+    const reqs = S.cr.requests.filter((r) => r.status === "asked" || r.status === "seen");
+    const KIND = { material: en ? "Material" : "Material", day_off: en ? "Day off" : "Día libre", question: en ? "Question" : "Pregunta", other: en ? "Other" : "Otro" };
+    const noSpot = crJobs().filter((j) => !S.cr.geo[j.project_id]);
+    const active = S.cr.workers.filter((w) => w.status === "active");
+    return `<div class="daystrip" role="group" aria-label="${en ? "Pick a day" : "Escoge un día"}">${days.map((x) => { const n = S.cr.shifts.filter((s) => s.day === x && s.status === "open").length; return `<button class="dsd${x === d ? " on" : ""}" data-act="cr-day" data-d="${x}" aria-pressed="${x === d}"><span>${esc(fDate(x, { weekday: "short" }))}</span><b>${esc(fDate(x, { day: "numeric" }))}</b><span class="small">${n ? n + (en ? (n === 1 ? " shift" : " shifts") : (n === 1 ? " turno" : " turnos")) : "—"}</span></button>`; }).join("")}</div>
+      <section class="card focal"><div class="row" style="justify-content:space-between"><h2 style="margin:0">${d === td ? (en ? "Who's on site" : "Quién está en la obra") : (en ? "Who's working" : "Quién trabaja")} · ${esc(fDate(d))}</h2><span class="chip c-mute">${rows.filter(({ p }) => WORKING.includes(p.status)).length}</span></div>
+        <div class="list">${rows.map(({ p, s }) => { const st = crPersonState(p, s); return `<button class="item" data-act="cr-person" data-s="${s.id}" data-w="${p.worker_id}"><div class="grow"><span class="ttl">${esc(crWorker(p.worker_id).name)}</span><span class="small">${esc(crJob(s.project_id).name)} · ${esc(fTime(s.start_time))}</span></div><span class="chip ${st[0]}">${esc(st[1])}</span></button>`; }).join("") || `<div class="empty">${en ? "Nobody scheduled this day." : "Nadie agendado este día."}</div>`}</div></section>
+      ${reqs.length ? `<section class="card"><div class="row" style="justify-content:space-between"><h2 style="margin:0">${en ? "Requests" : "Pedidos"}</h2><span class="chip c-warn">${reqs.length}</span></div><div class="list">${reqs.map((r) => `<button class="item" data-act="cr-req" data-id="${r.id}"><div class="grow"><span class="ttl">${esc(crWorker(r.worker_id).name)} · ${esc(KIND[r.kind])}${r.day ? " · " + esc(fDate(r.day)) : ""}</span><span class="small">${esc(r.body)}</span>${r.project_id ? `<span class="small jtag">${esc(crJob(r.project_id).name)}</span>` : ""}</div><span class="chip ${r.status === "seen" ? "c-info" : "c-warn"}">${r.status === "seen" ? (en ? "Seen" : "Visto") : (en ? "Answer" : "Responder")}</span></button>`).join("")}</div></section>` : ""}
+      <section class="card"><div class="row" style="justify-content:space-between"><h2 style="margin:0">${en ? "Shifts" : "Turnos"} · ${esc(fDate(d))}</h2></div>
+        <div class="list">${sh.map((s) => { const ppl = S.cr.people.filter((p) => p.shift_id === s.id && WORKING.includes(p.status)); const off = S.cr.people.filter((p) => p.shift_id === s.id && p.status === "offered").length; const a = crAct(s.activity_id);
+          return `<button class="item" data-act="cr-shift" data-id="${s.id}"><div class="grow"><span class="ttl">${esc(crJob(s.project_id).name)} · ${esc(fTime(s.start_time))}${s.end_time ? "–" + esc(fTime(s.end_time)) : ""}</span><span class="small">${a ? esc(a.title) + " · " : ""}${ppl.map((p) => esc(crWorker(p.worker_id).name.split(" ")[0])).join(", ") || (en ? "Nobody yet" : "Nadie todavía")} · ${ppl.length}/${s.spots}${off ? ` · ${off} ${en ? "offered" : "ofrecido"}` : ""}</span></div>${s.status === "canceled" ? `<span class="chip c-err">${en ? "Canceled" : "Cancelado"}</span>` : s.open_to_all && ppl.length < s.spots ? `<span class="chip c-info">${en ? "Open" : "Abierto"}</span>` : ""}</button>`; }).join("") || `<div class="empty">${en ? "No shifts this day." : "Sin turnos este día."}</div>`}</div>
+        <div class="row" style="gap:8px"><button class="btn primary grow" data-act="cr-shift" data-d="${d}">+ ${en ? "Post a shift" : "Publicar turno"}</button><button class="btn ghost grow" data-act="cr-worker">${en ? "Add a person" : "Agregar persona"}</button></div></section>
+      <section class="card"><h2>${en ? "Crew" : "Equipo"} · ${active.length}</h2><div class="list">${active.map((w) => `<button class="item" data-act="cr-worker" data-id="${w.id}"><div class="grow"><span class="ttl">${esc(w.name)}</span><span class="small">${esc(w.email)}${w.phone ? " · " + esc(w.phone) : ""} · ${w.language === "en" ? "English" : "Español"}</span></div>${ic("chev", 18)}</button>`).join("") || `<div class="empty">${en ? "Add your crew to schedule them." : "Agrega a tu equipo para agendarlos."}</div>`}</div>
+        <span class="small">${en ? "They sign in with their email (a 6-digit code, no password) and see only their shifts, the job address and the day plan. Never prices, money or the family's contact info." : "Entran con su correo (código de 6 dígitos) y ven solo sus turnos, la dirección y el plan del día. Nunca precios, dinero ni los datos de la familia."}</span></section>
+      <section class="card"><h2>${en ? "Job spots for clock-in" : "Ubicación de cada obra"}</h2><span class="small">${en ? "Clock-ins farther than the spot's distance are flagged here, never blocked." : "Las entradas más lejos de la distancia se marcan aquí, nunca se bloquean."}</span>
+        <div class="list">${crJobs().map((j) => { const g = S.cr.geo[j.project_id]; return `<button class="item" data-act="cr-geo" data-id="${j.project_id}"><div class="grow"><span class="ttl">${esc(j.name)}</span><span class="small">${g ? `✓ ${en ? "Set" : "Lista"} · ${g.radius_ft || 300} ${en ? "ft" : "pies"}` : (en ? "! Not set: distance can't be checked" : "! Sin ubicación: no se revisa la distancia")}</span></div>${ic("chev", 18)}</button>`; }).join("")}</div>${noSpot.length ? "" : ""}</section>`;
+  }
+  function crAct2(a, el) {
+    switch (a) {
+      case "cr-day": S.crDay = el.dataset.d; renderCompany(); return true;
+      case "cr-person": modalCrPerson(el.dataset.s, el.dataset.w); return true;
+      case "cr-req": modalCrReq(el.dataset.id); return true;
+      case "cr-shift": modalShift(el.dataset.id || null, el.dataset.d); return true;
+      case "cr-worker": modalWorker(el.dataset.id || null); return true;
+      case "cr-geo": modalJobGeo(el.dataset.id); return true;
+      case "co-back": location.hash = "jobs"; return true;
+    }
+    return false;
+  }
+  async function crSave(btn, fn) {
+    const old = btn.textContent; btn.disabled = true; btn.textContent = "…";
+    try { await fn(); closeModal(true); toast(t("saved")); await loadCrewAdmin(); }
+    catch (e) { console.warn(e); btn.disabled = false; btn.textContent = old; toast(e.message && e.message.length < 140 ? e.message : t("not_saved")); }
+  }
+  function modalShift(id, day) {
+    const en = L() === "en", s = id ? S.cr.shifts.find((x) => x.id === id) : null;
+    const jobs = crJobs();
+    const pid0 = s ? s.project_id : (jobs[0] || {}).project_id;
+    const cur = Object.fromEntries((s ? S.cr.people.filter((p) => p.shift_id === s.id) : []).map((p) => [p.worker_id, p.status]));
+    const workers = S.cr.workers.filter((w) => w.status === "active");
+    const pick = (wid) => { const c = cur[wid]; return WORKING.includes(c) ? "on" : c === "offered" ? "offer" : ""; };
+    const actOpts = (pid) => `<option value="">${en ? "General (no scheduled work)" : "General (sin trabajo agendado)"}</option>` + S.cr.acts.filter((a) => a.project_id === pid && a.status !== "complete").map((a) => `<option value="${a.id}" ${s && s.activity_id === a.id ? "selected" : ""}>${esc(a.title)}</option>`).join("");
+    const STL = { assigned: en ? "on it" : "asignado", accepted: en ? "said yes" : "aceptó", claimed: en ? "took it" : "lo tomó", offered: en ? "offered" : "ofrecido", declined: en ? "can't make it" : "no puede", removed: en ? "taken off" : "quitado" };
+    openModal(s ? (en ? "Shift" : "Turno") : (en ? "Post a shift" : "Publicar turno"), `
+      <label class="f">${en ? "Job" : "Obra"}<select class="in" id="shJob">${jobs.map((j) => `<option value="${j.project_id}" ${j.project_id === pid0 ? "selected" : ""}>${esc(j.name)}</option>`).join("")}</select></label>
+      <label class="f">${en ? "Work" : "Trabajo"}<select class="in" id="shAct">${actOpts(pid0)}</select></label>
+      <div class="row" style="gap:8px"><label class="f grow">${en ? "Day" : "Día"}<input class="in" id="shDay" type="date" value="${esc(s ? s.day : day || today())}"></label></div>
+      <div class="row" style="gap:8px"><label class="f grow">${en ? "Start" : "Entrada"}<input class="in" id="shStart" type="time" value="${esc(s ? s.start_time.padStart(5, "0") : "07:00")}"></label><label class="f grow">${en ? "End (optional)" : "Salida (opcional)"}<input class="in" id="shEnd" type="time" value="${esc(s && s.end_time ? s.end_time.padStart(5, "0") : "")}"></label></div>
+      <label class="f">${en ? "Note for the crew (gate code, what to bring)" : "Nota para el equipo (código, qué traer)"}<textarea class="in grow" id="shNote" rows="2" maxlength="600">${esc(s ? s.note || "" : "")}</textarea></label>
+      <div class="f" style="font-size:13px;font-weight:600">${en ? "Who" : "Quién"}</div>
+      <div class="list">${workers.map((w) => `<div class="item" style="cursor:default;flex-wrap:wrap;gap:6px"><div class="grow"><span class="ttl">${esc(w.name)}</span>${cur[w.id] ? `<span class="small">${esc(STL[cur[w.id]] || cur[w.id])}</span>` : ""}</div>
+        <div class="seg" role="group" aria-label="${esc(w.name)}" data-w="${w.id}"><button data-v="" aria-pressed="${pick(w.id) === ""}">—</button><button data-v="on" aria-pressed="${pick(w.id) === "on"}">${en ? "Put on it" : "Asignar"}</button><button data-v="offer" aria-pressed="${pick(w.id) === "offer"}">${en ? "Offer" : "Ofrecer"}</button></div></div>`).join("") || `<div class="empty">${en ? "Add your crew first." : "Primero agrega a tu equipo."}</div>`}</div>
+      <div class="small">${en ? "Put on it: it's on their schedule. Offer: they tap Accept or Can't make it." : "Asignar: queda en su agenda. Ofrecer: ellos aceptan o no."}</div>
+      <label class="f">${en ? "People needed" : "Personas necesarias"}<input class="in" id="shSpots" type="number" min="1" max="20" value="${s ? s.spots : 1}" inputmode="numeric"></label>
+      <label class="check">${en ? "Open shift: anyone on the crew can take it while spots are left" : "Turno abierto: cualquiera del equipo lo puede tomar mientras haya lugar"}<input type="checkbox" id="shOpen" ${s && s.open_to_all ? "checked" : ""}></label>
+      <button class="btn primary" id="shSave">${en ? "Save shift" : "Guardar turno"}</button>
+      ${s && s.status === "open" ? `<button class="btn ghost" id="shCancel" style="color:var(--err);border-color:var(--err)">${en ? "Cancel this shift" : "Cancelar este turno"}</button>` : ""}
+      <div class="small">${en ? "Workers can clock in only on a shift they're on, on its day, from an hour before the start." : "Solo pueden registrar entrada en su turno, ese día, desde una hora antes."}</div>`, (m) => {
+      const sel = {}; workers.forEach((w) => (sel[w.id] = pick(w.id)));
+      m.querySelectorAll(".seg[data-w]").forEach((g) => g.querySelectorAll("button").forEach((b) => (b.onclick = () => { sel[g.dataset.w] = b.dataset.v; g.querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", x === b)); modalDirty = true; })));
+      m.querySelector("#shJob").onchange = (e) => { m.querySelector("#shAct").innerHTML = actOpts(e.target.value); };
+      m.querySelector("#shSave").onclick = (e) => crSave(e.target, async () => {
+        if (!val(m, "shDay")) throw new Error(en ? "Pick the day." : "Escoge el día.");
+        const people = Object.keys(sel).filter((k) => sel[k]).map((k) => ({ worker_id: k, status: sel[k] === "offer" ? "offered" : "assigned" }));
+        const r = await sb.rpc("save_shift", { p: { id: s ? s.id : null, project_id: val(m, "shJob"), activity_id: val(m, "shAct") || null, day: val(m, "shDay"), start_time: val(m, "shStart") || "07:00", end_time: val(m, "shEnd") || null, note: val(m, "shNote"), spots: Number(val(m, "shSpots")) || 1, open_to_all: m.querySelector("#shOpen").checked, people } });
+        if (r.error || !r.data || !r.data.ok) throw new Error((r.data && r.data.code === "not_allowed") ? (en ? "You can't schedule on this job." : "No puedes agendar en esta obra.") : (r.error && r.error.message) || t("not_saved"));
+        S.crDay = val(m, "shDay");
+      });
+      const c = m.querySelector("#shCancel");
+      if (c) c.onclick = () => { if (c.dataset.sure) crSave(c, async () => { const r = await sb.rpc("cancel_shift", { p_shift: s.id }); if (r.data !== "ok") throw new Error(t("not_saved")); }); else { c.dataset.sure = "1"; c.textContent = en ? "Tap again to cancel it (the crew sees Canceled)" : "Toca otra vez para cancelarlo"; } };
+    });
+  }
+  function modalCrPerson(sid, wid) {
+    const en = L() === "en", s = S.cr.shifts.find((x) => x.id === sid), w = crWorker(wid), ps = crPunches(sid, wid);
+    const sp = S.cr.people.find((p) => p.shift_id === sid && p.worker_id === wid) || {};
+    const st = crPersonState(sp, s);
+    openModal(w.name, `<div class="small">${esc(crJob(s.project_id).name)} · ${esc(fDate(s.day, { weekday: "long", month: "short", day: "numeric" }))} · ${esc(fTime(s.start_time))}</div>
+      <span class="chip ${st[0]}" style="align-self:flex-start">${esc(st[1])}</span>
+      <section class="card"><h2>${en ? "Clock-ins" : "Entradas y salidas"}</h2><div class="list">${ps.map((p) => `<div class="item" style="cursor:default"><div class="grow"><span class="ttl">${p.kind === "in" ? (en ? "In" : "Entrada") : (en ? "Out" : "Salida")} · ${esc(hm(p.at))}</span>
+        <span class="small">${p.manual ? `${en ? "Fix added by" : "Arreglo de"} ${esc((p.by_email || "").split("@")[0])}${p.note ? " · " + esc(p.note) : ""}` : p.lat == null ? (en ? "No location (phone didn't share it)" : "Sin ubicación") : p.distance_ft == null ? (en ? "Location saved · job spot not set" : "Ubicación guardada · obra sin ubicación") : `${p.distance_ft.toLocaleString()} ${en ? "ft from the job" : "pies de la obra"}`}</span></div>
+        ${p.away ? `<span class="chip c-warn">${en ? "Away" : "Lejos"}</span>` : ""}${p.lat != null ? `<a class="btn small ghost" href="${esc(mapsQ(p.lat + "," + p.lng))}" target="_blank" rel="noopener">${en ? "Map" : "Mapa"}</a>` : ""}</div>`).join("") || `<div class="empty">${en ? "No clock-in yet." : "Sin entrada todavía."}</div>`}</div>
+        <div class="kv2"><b>${en ? "Hours" : "Horas"}</b><b>${hrs1(punchHours(ps, Date.now()))} h${isIn(ps) ? (en ? " so far" : " hasta ahora") : ""}</b></div>
+        <span class="small">${en ? "Clocked hours go into Crew hours on the job when they clock out." : "Las horas pasan a Horas del equipo al registrar la salida."}</span></section>
+      <section class="card"><h2>${en ? "Add a fix" : "Agregar arreglo"}</h2><span class="small">${en ? "For a missed clock-in or clock-out. The original entries stay; the fix is marked with your name." : "Para una entrada o salida que faltó. Lo original se queda; el arreglo lleva tu nombre."}</span>
+        <div class="row" style="gap:8px"><div class="seg" role="group" id="fxK"><button data-k="in" aria-pressed="${!isIn(ps)}">${en ? "In" : "Entrada"}</button><button data-k="out" aria-pressed="${isIn(ps)}">${en ? "Out" : "Salida"}</button></div><input class="in grow" id="fxT" type="time" aria-label="${en ? "Time" : "Hora"}"></div>
+        <input class="in" id="fxN" maxlength="300" placeholder="${en ? "Why (forgot to clock out)" : "Por qué (se le olvidó)"}">
+        <button class="btn ghost" id="fxSave">${en ? "Save the fix" : "Guardar arreglo"}</button></section>`, (m) => {
+      let k = isIn(ps) ? "out" : "in";
+      m.querySelectorAll("#fxK [data-k]").forEach((b) => (b.onclick = () => { k = b.dataset.k; m.querySelectorAll("#fxK [data-k]").forEach((x) => x.setAttribute("aria-pressed", x === b)); }));
+      m.querySelector("#fxSave").onclick = (e) => crSave(e.target, async () => {
+        const tm = val(m, "fxT"); if (!tm) throw new Error(en ? "Pick the time." : "Escoge la hora.");
+        const [h, mi] = tm.split(":").map(Number); const at = parseD(s.day); at.setHours(h, mi, 0, 0);
+        const r = await sb.rpc("fix_punch", { p_shift: sid, p_worker: wid, p_kind: k, p_at: at.toISOString(), p_note: val(m, "fxN") });
+        if (r.error || !r.data || !r.data.ok) throw new Error((r.error && r.error.message) || t("not_saved"));
+      });
+    });
+  }
+  function modalCrReq(id) {
+    const en = L() === "en", r = S.cr.requests.find((x) => x.id === id);
+    openModal(en ? "Request" : "Pedido", `<b>${esc(crWorker(r.worker_id).name)}</b><div class="small">${r.project_id ? esc(crJob(r.project_id).name) + " · " : ""}${r.day ? esc(fDate(r.day)) + " · " : ""}${esc(fAgo(r.created_at))}</div>
+      <div class="note">${esc(r.body)}</div>
+      <label class="f">${en ? "Answer (they see it)" : "Respuesta (la ven)"}<textarea class="in grow" id="rqR" rows="2" maxlength="500">${esc(r.reply || "")}</textarea></label>
+      <div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn primary grow" data-s="done">✓ ${en ? "Done" : "Listo"}</button><button class="btn ghost grow" data-s="seen">${en ? "Seen" : "Visto"}</button><button class="btn ghost grow" data-s="no">${en ? "Not this time" : "Esta vez no"}</button></div>`, (m) => {
+      m.querySelectorAll("[data-s]").forEach((b) => (b.onclick = () => crSave(b, async () => { const x = await sb.rpc("answer_worker_request", { p_req: id, p_status: b.dataset.s, p_reply: val(m, "rqR") }); if (x.data !== "ok") throw new Error(t("not_saved")); })));
+    });
+  }
+  function modalWorker(id) {
+    const en = L() === "en", w = id ? S.cr.workers.find((x) => x.id === id) : null;
+    openModal(w ? w.name : (en ? "Add a person to the crew" : "Agregar al equipo"), `<label class="f">${en ? "Name" : "Nombre"}<input class="in" id="wkN" maxlength="80" value="${esc(w ? w.name : "")}"></label>
+      <label class="f">${en ? "Email (they sign in with it)" : "Correo (con él entran)"}<input class="in" id="wkE" type="email" autocomplete="off" value="${esc(w ? w.email : "")}" ${w ? "readonly" : ""}></label>
+      <label class="f">${en ? "Phone (optional, for you)" : "Teléfono (opcional, para ti)"}<input class="in" id="wkP" type="tel" value="${esc(w ? w.phone || "" : "")}"></label>
+      <div class="f" style="font-size:13px;font-weight:600">${en ? "Their language" : "Su idioma"}</div>
+      <div class="seg" role="group" id="wkL" style="align-self:flex-start"><button data-l="es-MX-SON" aria-pressed="${!w || w.language !== "en"}">Español</button><button data-l="en" aria-pressed="${!!w && w.language === "en"}">English</button></div>
+      <button class="btn primary" id="wkSave">${w ? (en ? "Save" : "Guardar") : (en ? "Add and email the invite" : "Agregar y mandar invitación")}</button>
+      ${w ? `<button class="btn ghost" id="wkRe">${en ? "Email the invite again" : "Mandar la invitación otra vez"}</button><button class="btn ghost" id="wkRm" style="color:var(--err);border-color:var(--err)">${en ? "Take off the crew" : "Quitar del equipo"}</button>` : ""}
+      <div class="small">${en ? "Taking someone off cuts their sign-in at once. Their clock-ins and hours stay." : "Quitar a alguien le corta el acceso de inmediato. Sus horas se quedan."}</div>`, (m) => {
+      let lang = !w || w.language !== "en" ? "es-MX-SON" : "en";
+      m.querySelectorAll("#wkL [data-l]").forEach((b) => (b.onclick = () => { lang = b.dataset.l; m.querySelectorAll("#wkL [data-l]").forEach((x) => x.setAttribute("aria-pressed", x === b)); modalDirty = true; }));
+      const send = (resend) => api("people", { action: "worker_invite", email: val(m, "wkE"), name: val(m, "wkN"), phone: val(m, "wkP"), language: lang, resend }).then((j) => { if (j.message) toast(j.message); });
+      m.querySelector("#wkSave").onclick = (e) => crSave(e.target, async () => { if (!val(m, "wkN")) throw new Error(en ? "Add their name." : "Agrega su nombre."); await send(!w); });
+      const re = m.querySelector("#wkRe"); if (re) re.onclick = () => crSave(re, () => send(true));
+      const rm = m.querySelector("#wkRm"); if (rm) rm.onclick = () => { if (rm.dataset.sure) crSave(rm, () => api("people", { action: "worker_remove", email: w.email })); else { rm.dataset.sure = "1"; rm.textContent = en ? `Tap again to take ${w.name.split(" ")[0]} off` : `Toca otra vez para quitar a ${w.name.split(" ")[0]}`; } };
+    });
+  }
+  function modalJobGeo(pid) {
+    const en = L() === "en", j = crJob(pid), g = S.cr.geo[pid];
+    openModal(en ? "Job spot" : "Ubicación de la obra", `<b>${esc(j.name)}</b>${j.address ? `<div class="small">${esc(j.address)}</div>` : ""}
+      ${g ? `<div class="small">✓ ${en ? "Set" : "Lista"} · <a href="${esc(mapsQ(g.lat + "," + g.lng))}" target="_blank" rel="noopener">${en ? "See it on the map" : "Ver en el mapa"}</a></div>` : ""}
+      <button class="btn primary" id="geoHere">${ic("pin", 18)} ${en ? "I'm at the job: use where I am now" : "Estoy en la obra: usar dónde estoy"}</button>
+      <label class="f">${en ? "Or paste a Google Maps link or \"lat, lng\"" : "O pega un enlace de Google Maps o \"lat, lng\""}<input class="in" id="geoTxt" placeholder="32.7466, -117.1290" value="${g ? esc(g.lat + ", " + g.lng) : ""}"></label>
+      <label class="f">${en ? "Counts as at the job within" : "Cuenta como en la obra dentro de"}<select class="in" id="geoR">${[200, 300, 500, 1000].map((r) => `<option value="${r}" ${(g ? g.radius_ft || 300 : 300) === r ? "selected" : ""}>${r} ${en ? "ft" : "pies"}</option>`).join("")}</select></label>
+      <button class="btn ghost" id="geoSave">${en ? "Save" : "Guardar"}</button>`, (m) => {
+      const save = (btn, lat, lng) => crSave(btn, async () => { const r = await sb.rpc("set_job_geo", { p: pid, p_lat: lat, p_lng: lng, p_radius: Number(val(m, "geoR")) || 300 }); if (r.data !== "ok") throw new Error(r.data === "bad_spot" ? (en ? "That spot doesn't look right." : "Esa ubicación no se ve bien.") : t("not_saved")); });
+      m.querySelector("#geoHere").onclick = async (e) => { e.target.disabled = true; const h = await hereNow(); e.target.disabled = false; if (!h) { toast(en ? "Couldn't get your location. Allow location for this app and try again." : "No se pudo obtener tu ubicación."); return; } save(e.target, h.lat, h.lng); };
+      m.querySelector("#geoSave").onclick = (e) => { const p = parseLatLng(val(m, "geoTxt")); if (!p) { toast(en ? "Paste a Maps link or two numbers like 32.74, -117.12" : "Pega un enlace o dos números"); return; } save(e.target, p[0], p[1]); };
+    });
+  }
+  function parseLatLng(s) {
+    const t0 = String(s || "");
+    const m = t0.match(/@(-?\d+\.\d+),(-?\d+\.\d+)/) || t0.match(/[?&](?:q|query|ll)=(-?\d+\.\d+),\s*(-?\d+\.\d+)/) || t0.match(/(-?\d{1,2}\.\d+)\s*,\s*(-?\d{1,3}\.\d+)/);
+    if (!m) return null; const lat = Number(m[1]), lng = Number(m[2]);
+    return Math.abs(lat) <= 90 && Math.abs(lng) <= 180 ? [lat, lng] : null;
+  }
+
   async function boot() {
     if (!CFG.supabaseUrl || /YOUR-/.test(CFG.supabaseUrl)) { $app.innerHTML = `<div class="login"><div class="box"><h1>Almost set up</h1><p>Add the Supabase URL and publishable key to config.js.</p></div></div>`; return; }
     const { data } = await sb.auth.getSession();

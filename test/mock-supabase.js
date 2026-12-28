@@ -194,12 +194,43 @@
     if (MULTI === "lead2") return [jam, JOB(P2, "Smith Kitchen", "lead", false, { address: "123 Main St, Oceanside", lead_name: "Ramon Rodriguez", target_finish: d(9) })];
     return [jam];
   }
+  // Crew portal. window.__WORKER = a worker signing in (no jobs): Luis with a shift today on the Smith job, an offer, an open shift.
+  // window.__CREW (with __MULTI "owner"/"office") = the crew tables for All jobs > Crew. __WK_IN = Luis already clocked in at 6:52.
+  const tdP = new Date().toLocaleDateString("en-CA", { timeZone: "America/Los_Angeles" });
+  const dP = (n) => { const x = new Date(tdP + "T12:00:00"); x.setDate(x.getDate() + n); return x.toISOString().slice(0, 10); };
+  const at = (day, hm) => new Date(day + "T" + hm + ":00").toISOString();
+  if (window.__WORKER || window.__CREW) {
+    DB.workers = [{ id: "w1", email: "luis@x.com", name: "Luis Perez", phone: "619-555-0101", language: "es-MX-SON", status: "active" }, { id: "w2", email: "carlos@x.com", name: "Carlos Mena", language: "es-MX-SON", status: "active" }, { id: "w3", email: "eddie@x.com", name: "Eddie Ruiz", language: "en", status: "active" }];
+    DB.shifts = [{ id: "s1", project_id: P2, activity_id: null, day: dP(0), start_time: "00:00", end_time: "15:00", note: "Side gate, code 2468", spots: 2, open_to_all: false, status: "open" },
+      { id: "s2", project_id: P3, activity_id: null, day: dP(0), start_time: "07:00", end_time: null, note: null, spots: 1, open_to_all: false, status: "open" },
+      { id: "s3", project_id: P2, activity_id: null, day: dP(3), start_time: "07:00", end_time: "12:00", note: "Deck boards", spots: 2, open_to_all: true, status: "open" },
+      { id: "s4", project_id: P3, activity_id: null, day: dP(2), start_time: "07:00", end_time: "15:00", note: null, spots: 1, open_to_all: false, status: "open" }];
+    DB.shift_people = [{ id: "sp1", shift_id: "s1", worker_id: "w1", status: "assigned" }, { id: "sp2", shift_id: "s1", worker_id: "w2", status: "assigned" }, { id: "sp3", shift_id: "s2", worker_id: "w3", status: "assigned" }, { id: "sp4", shift_id: "s4", worker_id: "w1", status: "offered" }];
+    DB.time_punches = [{ id: "tp1", worker_id: "w2", project_id: P2, shift_id: "s1", kind: "in", at: at(dP(0), "07:10"), lat: 32.79, lng: -117.13, distance_ft: 9200, away: true, manual: false }];
+    if (window.__WK_IN) DB.time_punches.push({ id: "tp0", worker_id: "w1", project_id: P2, shift_id: "s1", kind: "in", at: at(dP(0), "06:52"), lat: 32.7501, lng: -117.1301, distance_ft: 40, away: false, manual: false });
+    DB.worker_requests = [{ id: "rq1", worker_id: "w1", project_id: P2, kind: "material", body: "2 boxes of deck screws for Thursday", day: dP(3), status: "asked", created_at: new Date().toISOString() }, { id: "rq2", worker_id: "w2", project_id: null, kind: "day_off", body: "Day off Friday Jan 8", day: dP(10), status: "asked", created_at: new Date().toISOString() }];
+    DB.day_items = (DB.day_items || []).concat([{ id: "di1", project_id: P2, day: dP(0), kind: "work", title: "Frame the deck", status: "done" }, { id: "di2", project_id: P2, day: dP(0), kind: "work", title: "Set 8 posts", status: "open" }, { id: "di3", project_id: P2, day: dP(0), kind: "need", title: "Impact driver", status: "open" }, { id: "di4", project_id: P2, day: dP(0), kind: "request", title: "Family request", status: "asked" }]);
+    if (!DB.projects.find((x) => x.id === P2)) DB.projects.push({ id: P2, name: "Smith Kitchen", settings: {} });
+    if (!DB.projects.find((x) => x.id === P3)) DB.projects.push({ id: P3, name: "Lee Bath", settings: {} });
+    DB.projects.find((x) => x.id === P2).geo = { lat: 32.75, lng: -117.13, radius_ft: 300 };
+  }
+  const JOBNAME = { [P2]: ["Smith Kitchen", "123 Main St, Oceanside"], [P3]: ["Lee Bath", "48 Pine Ave, Vista"] };
+  function workerHome() { // same shape as worker_home(): no money, no contact info
+    const me = DB.workers.find((w) => w.email === ME) || DB.workers[0];
+    const working = ["assigned", "offered", "accepted", "claimed"];
+    const shifts = DB.shift_people.filter((p) => p.worker_id === me.id && working.includes(p.status)).map((p) => { const s = DB.shifts.find((x) => x.id === p.shift_id); return { id: s.id, project_id: s.project_id, job: JOBNAME[s.project_id][0], address: JOBNAME[s.project_id][1], day: s.day, start_time: s.start_time, end_time: s.end_time, note: s.note, status: p.status, canceled: s.status === "canceled", work: s.id === "s1" ? "Deck framing" : null, work_tr: s.id === "s1" ? { en: "Deck framing", es: "Estructura de la terraza", of: "Deck framing" } : null, geo_set: true,
+      punches: DB.time_punches.filter((t) => t.shift_id === s.id && t.worker_id === me.id).map((t) => ({ kind: t.kind, at: t.at, away: t.away, manual: !!t.manual, distance_ft: t.distance_ft })), plan: DB.day_items.filter((i) => i.project_id === s.project_id && i.day === s.day && i.kind !== "request").map((i) => ({ kind: i.kind, title: i.title, tr: i.title === "Set 8 posts" ? { en: "Set 8 posts", es: "Poner 8 postes" } : null, done: i.status === "done" })) }; }).sort((a, b) => a.day.localeCompare(b.day));
+    const busy = (s) => DB.shift_people.filter((z) => z.shift_id === s.id && ["assigned", "accepted", "claimed"].includes(z.status)).length;
+    const open = DB.shifts.filter((s) => s.open_to_all && s.status === "open" && s.day >= tdP && !DB.shift_people.some((z) => z.shift_id === s.id && z.worker_id === me.id) && busy(s) < s.spots).map((s) => ({ id: s.id, job: JOBNAME[s.project_id][0], address: JOBNAME[s.project_id][1], day: s.day, start_time: s.start_time, end_time: s.end_time, note: s.note, work: null, left: s.spots - busy(s) }));
+    return { me: { id: me.id, name: me.name, language: me.language }, today: tdP, now: new Date().toISOString(), shifts, open, requests: DB.worker_requests.filter((r) => r.worker_id === me.id && !r.archived_at).map((r) => Object.assign({ job: r.project_id ? JOBNAME[r.project_id][0] : null }, r)), jobs: [{ id: P2, name: "Smith Kitchen" }, { id: P3, name: "Lee Bath" }] };
+  }
   window.__CALLS = [];
   function Q(table) {
     let rows = () => (DB[table] || []).slice(); const filters = []; let single = 0, op = "select", payload = null;
     const self = {
       select() { return self; }, eq(k, v) { filters.push((r) => r[k] === v); return self; }, neq(k, v) { filters.push((r) => r[k] !== v); return self; },
       is(k, v) { filters.push((r) => (r[k] == null) === (v === null)); return self; }, in(k, vs) { filters.push((r) => vs.includes(r[k])); return self; },
+      gte(k, v) { filters.push((r) => r[k] >= v); return self; }, lte(k, v) { filters.push((r) => r[k] <= v); return self; },
       order() { return self; }, limit() { return self; }, range() { return self; },
       maybeSingle() { single = 1; return self; }, single() { single = 2; return self; },
       insert(p) { op = "insert"; payload = p; return self; }, update(p) { op = "update"; payload = p; return self; }, upsert(p) { op = "upsert"; payload = p; return self; },
@@ -240,6 +271,26 @@
             DB.job_phases.push({ id: id(), project_id: args.p_project, n: last.n + 1, name: args.p_name, status: "open", started_on: args.p_start }); const e = DB.estimates.find((x) => x.project_id === args.p_project); if (e) Object.assign(e, { status: "draft", agreement_id: null, sent_at: null }); return { data: last.n + 1 }; }
           if (fn === "close_job") { if (!args.p_reopen && DB.job_phases.some((x) => x.project_id === args.p_project && x.status === "open")) return { data: "phase_open" }; const pr = DB.projects.find((x) => x.id === args.p_project); if (pr) { pr.closed_at = args.p_reopen ? null : new Date().toISOString(); pr.status = args.p_reopen ? "active" : "done"; } return { data: "ok" }; }
           if (fn === "ack_estimate_notice") { const n = DB.estimate_notices.find((x) => x.id === args.p_notice); if (n) { n.acknowledged_at = new Date().toISOString(); n.acknowledged_by = ME; } return { data: "ok" }; }
+          if (fn === "worker_me") return { data: window.__WORKER ? (() => { const w = DB.workers.find((x) => x.email === ME) || DB.workers[0]; return { id: w.id, name: w.name, language: w.language }; })() : null };
+          if (fn === "worker_home") return { data: window.__WORKER ? workerHome() : null };
+          if (fn === "worker_punch") { const me = DB.workers.find((w) => w.email === ME) || DB.workers[0]; const sp = DB.shift_people.find((p) => p.shift_id === args.p_shift && p.worker_id === me.id && ["assigned", "accepted", "claimed"].includes(p.status));
+            if (!sp) return { data: { ok: false, code: "not_scheduled" } }; const s = DB.shifts.find((x) => x.id === args.p_shift); const ps = DB.time_punches.filter((t) => t.shift_id === s.id && t.worker_id === me.id); const last = ps[ps.length - 1];
+            if (args.p_kind === "in" && s.day !== tdP) return { data: { ok: false, code: "not_today" } }; if (args.p_kind === "in" && last && last.kind === "in") return { data: { ok: false, code: "already_in" } }; if (args.p_kind === "out" && (!last || last.kind !== "in")) return { data: { ok: false, code: "not_in" } };
+            const dist = args.p_lat == null ? null : Math.round(Math.hypot((args.p_lat - 32.75) * 364000, (args.p_lng + 117.13) * 307000)); const away = dist != null && dist > 300 + Math.min((args.p_acc || 0) * 3.28, 330);
+            DB.time_punches.push({ id: id(), worker_id: me.id, project_id: s.project_id, shift_id: s.id, kind: args.p_kind, at: new Date().toISOString(), lat: args.p_lat, lng: args.p_lng, distance_ft: dist, away, manual: false });
+            return { data: { ok: true, away, distance_ft: dist, no_location: args.p_lat == null, hours: 8.25 } }; }
+          if (fn === "worker_claim") { const me = DB.workers.find((w) => w.email === ME) || DB.workers[0]; const p = DB.shift_people.find((x) => x.shift_id === args.p_shift && x.worker_id === me.id); if (p) p.status = p.status === "offered" ? "accepted" : "claimed"; else DB.shift_people.push({ id: id(), shift_id: args.p_shift, worker_id: me.id, status: "claimed" }); return { data: "ok" }; }
+          if (fn === "worker_decline") { const me = DB.workers.find((w) => w.email === ME) || DB.workers[0]; const p = DB.shift_people.find((x) => x.shift_id === args.p_shift && x.worker_id === me.id && x.status === "offered"); if (!p) return { data: "not_offered" }; p.status = "declined"; return { data: "ok" }; }
+          if (fn === "worker_ask") { const me = DB.workers.find((w) => w.email === ME) || DB.workers[0]; if (!String(args.p_body || "").trim()) return { data: "bad_body" }; DB.worker_requests.unshift({ id: id(), worker_id: me.id, project_id: args.p_project, kind: args.p_kind, body: args.p_body, day: args.p_day, status: "asked", created_at: new Date().toISOString() }); return { data: "ok" }; }
+          if (fn === "worker_take_back") { const r = DB.worker_requests.find((x) => x.id === args.p_req && x.status === "asked"); if (!r) return { data: "not_allowed" }; r.archived_at = new Date().toISOString(); return { data: "ok" }; }
+          if (fn === "save_shift") { const p = args.p; let s = p.id && DB.shifts.find((x) => x.id === p.id); if (!s) { s = { id: id(), status: "open" }; DB.shifts.push(s); } Object.assign(s, { project_id: p.project_id, activity_id: p.activity_id, day: p.day, start_time: p.start_time, end_time: p.end_time, note: p.note || null, spots: Math.max(p.spots, (p.people || []).length), open_to_all: p.open_to_all, status: "open" });
+            (p.people || []).forEach((x) => { const c = DB.shift_people.find((z) => z.shift_id === s.id && z.worker_id === x.worker_id); if (!c) DB.shift_people.push({ id: id(), shift_id: s.id, worker_id: x.worker_id, status: x.status }); else if (["declined", "removed"].includes(c.status) || (c.status === "offered" && x.status === "assigned")) c.status = x.status; });
+            DB.shift_people.filter((z) => z.shift_id === s.id && !(p.people || []).some((x) => x.worker_id === z.worker_id) && ["assigned", "offered", "accepted", "claimed"].includes(z.status)).forEach((z) => (z.status = "removed")); return { data: { ok: true, id: s.id } }; }
+          if (fn === "cancel_shift") { const s = DB.shifts.find((x) => x.id === args.p_shift); s.status = "canceled"; return { data: "ok" }; }
+          if (fn === "fix_punch") { DB.time_punches.push({ id: id(), worker_id: args.p_worker, project_id: (DB.shifts.find((x) => x.id === args.p_shift) || {}).project_id, shift_id: args.p_shift, kind: args.p_kind, at: args.p_at, manual: true, note: args.p_note, by_email: ME }); return { data: { ok: true, hours: 8 } }; }
+          if (fn === "answer_worker_request") { const r = DB.worker_requests.find((x) => x.id === args.p_req); Object.assign(r, { status: args.p_status, reply: args.p_reply }); return { data: "ok" }; }
+          if (fn === "set_job_geo") { const pr = DB.projects.find((x) => x.id === args.p); if (!pr) return { data: "not_allowed" }; pr.geo = { lat: args.p_lat, lng: args.p_lng, radius_ft: args.p_radius }; return { data: "ok" }; }
+          if (fn === "my_jobs" && window.__WORKER) return { data: [] };
           if (fn === "my_jobs") return window.__NO_MY_JOBS ? { data: null, error: { message: "function my_jobs() does not exist" } } : { data: myJobs() };
           if (fn === "budget_lights") return { data: { ok: true, asof: d(-((new Date().getDay() + 7) % 7 || 7)), materials: "ok", labor: "watch", subs: "none", sub_invoices: "match", pay_next: "Cabinets set", pay_late: 0, pay_waiting: 1 } };
           if (fn === "create_job") return MULTI === "owner" ? { data: "44444444-4444-4444-8444-444444444444" } : { data: null, error: { message: "owners only" } };

@@ -16,7 +16,9 @@ const ALL = HOURLY.concat(["projects", "threads", "message_edits", "message_read
   "work_budgets", "materials", "change_costs", "option_costs", "sub_agreements", "crew", "crew_rates", "crew_logs", "message_reactions", "store_finds",
   "agreements", "agreement_signatures", "esign_consents", "room_items", "cost_lines", "record_translations", "push_subscriptions",
   // Added 2026-12-15: tables from the dated changes (master layer, estimate, estimate-actual, contracts, phases) that weren't backed up yet.
-  "company_people", "estimates", "estimate_lines", "estimate_line_costs", "estimate_usage", "estimate_notices", "company_settings", "contract_cancellations", "job_phases"]);
+  "company_people", "estimates", "estimate_lines", "estimate_line_costs", "estimate_usage", "estimate_notices", "company_settings", "contract_cancellations", "job_phases",
+  // Added 2026-12-28: the day plan (missed before) and the crew portal.
+  "day_plans", "day_items", "workers", "shifts", "shift_people", "time_punches", "worker_requests"]);
 export const ALL_TABLES = ALL;
 
 function same(a, b) { a = String(a || ""); b = String(b || ""); if (!a || a.length !== b.length) return false; let d = 0; for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i); return d === 0; }
