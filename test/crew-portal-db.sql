@@ -109,3 +109,23 @@ select as_user('marc@x.com');
 select 'remove worker want ok', remove_worker('luis@x.com');
 select as_user('luis@x.com');
 select 'removed worker home want null', worker_home() is null;
+
+-- Tasks
+select as_user('marc@x.com');
+select 'office/owner adds task want true', save_worker_task(jsonb_build_object('project_id',:'job','day',crew_today(),'worker_id',:'mario','title','Haul old boards','tr',jsonb_build_object('en','Haul old boards','es','Sacar las tablas viejas')))->>'ok';
+select save_worker_task(jsonb_build_object('project_id',:'job','day',crew_today(),'title','Sweep the site'))->>'id' as t_all \gset
+select save_worker_task(jsonb_build_object('project_id',:'job','day',crew_today(),'worker_id',:'mario','title','Secret'))->>'id' as t_m \gset
+select as_user('rosie@x.com');
+select 'office task on pilot want not_allowed', save_worker_task(jsonb_build_object('project_id',:'pilot','day',crew_today(),'title','x'))->>'code';
+select as_user('mario@x.com');
+select 'mario sees 3 tasks (his 2 + everyone)', jsonb_array_length(worker_home()->'tasks');
+select 'mario marks done want ok', worker_task_mark(:'t_all','done',null);
+select 'mario stuck with note want ok', worker_task_mark(:'t_m','stuck','No truck today');
+select as_user('josh@x.com');
+select 'family marks task want not_worker', worker_task_mark(:'t_all','done',null);
+select 'family reads tasks want 0', count(*) from worker_tasks;
+select as_user('marc@x.com');
+select 'owner sees status', title, status, worker_note from worker_tasks where id in (:'t_all', :'t_m') order by title;
+select 'remove task want true', save_worker_task(jsonb_build_object('id',:'t_m','project_id',:'job','remove',true))->>'ok';
+select as_user('mario@x.com');
+select 'removed task gone want 2', jsonb_array_length(worker_home()->'tasks');

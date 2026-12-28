@@ -284,6 +284,7 @@ begin
     'requests', coalesce((select jsonb_agg(jsonb_build_object('id', r.id, 'kind', r.kind, 'body', r.body, 'day', r.day, 'status', r.status, 'reply', r.reply,
         'job', (select name from public.projects where id = r.project_id), 'created_at', r.created_at) order by r.created_at desc)
       from public.worker_requests r where r.worker_id = w and r.archived_at is null and r.created_at > now() - interval '45 days'), '[]'::jsonb),
+    'tasks', public.worker_task_list(w),
     'jobs', coalesce((select jsonb_agg(distinct jsonb_build_object('id', p.id, 'name', p.name))
       from public.shift_people sp join public.shifts s on s.id = sp.shift_id join public.projects p on p.id = s.project_id
       where sp.worker_id = w and s.day between td - 14 and td + 30 and sp.status in ('assigned','accepted','claimed')), '[]'::jsonb)
@@ -491,6 +492,98 @@ do $$ declare f text; begin
     'worker_ask(text, text, date, uuid)','worker_take_back(uuid)','set_worker(text, text, text, text)','remove_worker(text)',
     'save_shift(jsonb)','cancel_shift(uuid)','fix_punch(uuid, uuid, text, timestamptz, text)','answer_worker_request(uuid, text, text)',
     'set_job_geo(uuid, double precision, double precision, integer)'] loop
+    execute format('revoke execute on function public.%s from public, anon', f);
+    execute format('grant execute on function public.%s to authenticated', f);
+  end loop;
+end $$;
+
+-- 6. Tasks for the crew --------------------------------------------------------
+-- John or Marc gives a person (or everyone on the job that day) tasks; the worker checks them off or says they're stuck.
+create table if not exists public.worker_tasks (
+  id uuid primary key default gen_random_uuid(),
+  project_id uuid not null references public.projects(id),
+  day date not null,
+  worker_id uuid references public.workers(id),   -- null = everyone with a shift on this job that day
+  title text not null,
+  tr jsonb,                                         -- {"en": "...", "es": "..."}
+  note text,
+  status text not null default 'open',             -- open | done | stuck
+  worker_note text,                                -- "Ran out of screws"
+  done_by uuid references public.workers(id),
+  done_at timestamptz,
+  created_by text default public.jwt_email(),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  archived_at timestamptz,
+  constraint worker_tasks_status_ok check (status in ('open','done','stuck')),
+  constraint worker_tasks_title_ok check (length(trim(title)) between 1 and 300),
+  constraint worker_tasks_note_ok check ((note is null or length(note) <= 600) and (worker_note is null or length(worker_note) <= 300))
+);
+create index if not exists worker_tasks_day on public.worker_tasks(day);
+do $$ begin
+  execute 'alter table public.worker_tasks enable row level security';
+  execute 'revoke all on public.worker_tasks from anon';
+  execute 'grant select on public.worker_tasks to authenticated';
+  execute 'grant select, insert, update on public.worker_tasks to service_role';
+  execute 'drop trigger if exists worker_tasks_audit on public.worker_tasks';
+  execute 'create trigger worker_tasks_audit before insert or update on public.worker_tasks for each row execute function public.audit_change()';
+  execute 'drop trigger if exists worker_tasks_no_delete on public.worker_tasks';
+  execute 'create trigger worker_tasks_no_delete before delete on public.worker_tasks for each row execute function public.no_delete()';
+end $$;
+select public._pol('worker_tasks','worker_tasks_read','select','public.crew_job_ok(project_id)');
+
+-- A worker's tasks: theirs, or everyone's on a job and day they have a shift. Unfinished ones from the last 7 days carry over.
+create or replace function public.worker_task_list(w uuid) returns jsonb
+language sql stable security definer set search_path = public as $$
+  select coalesce(jsonb_agg(jsonb_build_object('id', t.id, 'job', p.name, 'project_id', t.project_id, 'day', t.day, 'title', t.title, 'tr', t.tr, 'note', t.note,
+      'status', t.status, 'worker_note', t.worker_note, 'everyone', t.worker_id is null, 'done_at', t.done_at,
+      'done_by_me', t.done_by = w) order by t.day, t.created_at), '[]'::jsonb)
+  from public.worker_tasks t join public.projects p on p.id = t.project_id
+  where t.archived_at is null and t.day between public.crew_today() - 7 and public.crew_today() + 14
+    and (t.status <> 'done' or t.day >= public.crew_today() - 1)
+    and (t.worker_id = w or (t.worker_id is null and exists (select 1 from public.shift_people sp join public.shifts s on s.id = sp.shift_id
+          where sp.worker_id = w and sp.status in ('assigned','accepted','claimed') and s.project_id = t.project_id and s.day = t.day and s.archived_at is null)))
+$$;
+revoke execute on function public.worker_task_list(uuid) from public, anon, authenticated;
+
+-- The worker marks a task done, stuck (with a note) or open again.
+create or replace function public.worker_task_mark(p_task uuid, p_status text, p_note text) returns text
+language plpgsql security definer set search_path = public as $$
+declare w uuid := public.my_worker_id();
+begin
+  if w is null then return 'not_worker'; end if;
+  if p_status not in ('open','done','stuck') then return 'bad_status'; end if;
+  if not exists (select 1 from jsonb_array_elements(public.worker_task_list(w)) x where (x->>'id')::uuid = p_task) then return 'not_yours'; end if;
+  update public.worker_tasks set status = p_status, worker_note = case when p_status = 'open' then null else nullif(trim(coalesce(p_note, '')), '') end,
+    done_by = case when p_status = 'open' then null else w end, done_at = case when p_status = 'open' then null else now() end
+  where id = p_task;
+  return 'ok';
+end $$;
+
+-- Add, change or take off a task. p: {id?, project_id, day, worker_id? (null = everyone), title, tr?, note?, remove?}
+create or replace function public.save_worker_task(p jsonb) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare tid uuid := nullif(p->>'id', '')::uuid; pid uuid := (p->>'project_id')::uuid; wid uuid := nullif(p->>'worker_id', '')::uuid;
+begin
+  if not public.crew_job_ok(pid) then return jsonb_build_object('ok', false, 'code', 'not_allowed'); end if;
+  if wid is not null and not exists (select 1 from public.workers where id = wid and status = 'active') then return jsonb_build_object('ok', false, 'code', 'no_worker'); end if;
+  if tid is not null and not exists (select 1 from public.worker_tasks where id = tid and project_id = pid) then return jsonb_build_object('ok', false, 'code', 'no_task'); end if;
+  if coalesce((p->>'remove')::boolean, false) then
+    update public.worker_tasks set archived_at = now() where id = tid; return jsonb_build_object('ok', true, 'id', tid);
+  end if;
+  if length(trim(coalesce(p->>'title', ''))) = 0 then return jsonb_build_object('ok', false, 'code', 'bad_title'); end if;
+  if tid is null then
+    insert into public.worker_tasks(project_id, day, worker_id, title, tr, note)
+    values (pid, (p->>'day')::date, wid, trim(p->>'title'), p->'tr', nullif(trim(coalesce(p->>'note', '')), '')) returning id into tid;
+  else
+    update public.worker_tasks set day = (p->>'day')::date, worker_id = wid, title = trim(p->>'title'),
+      tr = case when title = trim(p->>'title') and p->'tr' is null then tr else p->'tr' end, note = nullif(trim(coalesce(p->>'note', '')), '')
+    where id = tid;
+  end if;
+  return jsonb_build_object('ok', true, 'id', tid);
+end $$;
+do $$ declare f text; begin
+  foreach f in array array['worker_task_mark(uuid, text, text)','save_worker_task(jsonb)'] loop
     execute format('revoke execute on function public.%s from public, anon', f);
     execute format('grant execute on function public.%s to authenticated', f);
   end loop;
