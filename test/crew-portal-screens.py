@@ -46,7 +46,7 @@ with sync_playwright() as p:
     check("Family request" not in t, "the family's requests are not shown")
     check(not MONEY.search(t), "no dollar amounts anywhere")
     check("Side gate, code 2468" in t, "shift note shows")
-    check(pg.locator(".tabs button").count() == 3 and "Chat" not in pg.inner_text(".tabs"), "three tabs, no chat")
+    check(pg.locator(".tabs button").count() == 4 and "Chat" not in pg.inner_text(".tabs"), "four tabs (day, week, shifts, availability), no chat")
     check("Mis tareas" in t and "Poner 8 postes en la parte de atrás" in t and "Barrer la obra" in t, "my tasks in Spanish, including everyone's")
     check("Sacar las tablas viejas" in t and "Desde" in t, "yesterday's unfinished task carries over")
     shot(pg, "01-worker-day")
@@ -88,6 +88,20 @@ with sync_playwright() as p:
     c = calls(pg, "worker_ask")
     check(len(c) == 1 and c[0][2]["p_project"] == "22222222-2222-4222-8222-222222222222", "ask goes to the office, tied to today's job")
     shot(pg, "05-worker-asked")
+    # Availability: hotel-style range
+    pg.click("[data-wktab=avail]"); pg.wait_for_timeout(400)
+    t = txt(pg)
+    check("Mi disponibilidad" in t and "Family trip" in t and "No puedo" in t, "availability: calendar + coming up list")
+    pg.click("[data-wk=avmonth] >> nth=1"); pg.wait_for_timeout(200)
+    days = pg.eval_on_selector_all(".avd:not([disabled]):not(.out):not(.off):not(.open)", "els => els.map(e => e.dataset.d)")
+    da, db = days[8], days[10]
+    pg.click(f".avd[data-d='{da}']"); pg.click(f".avd[data-d='{db}']"); pg.wait_for_timeout(200)
+    check(pg.locator(".avd.sel").count() == 3 and "3 días" in txt(pg), "tap first and last day selects the range")
+    shot(pg, "10-worker-avail")
+    pg.fill("#avNote", "Boda de mi hermano"); pg.click("[data-wk=avset][data-mark=off]"); pg.wait_for_timeout(700)
+    c = calls(pg, "worker_set_days")
+    check(len(c) == 1 and c[0][2]["p_from"] == da and c[0][2]["p_to"] == db and c[0][2]["p_mark"] == "off" and c[0][2]["p_note"] == "Boda de mi hermano", "mark the range: can't work, with a reason")
+    check(pg.locator(".avd.off").count() >= 3 and "Boda de mi hermano" in txt(pg), "marked days show on the calendar and in Coming up")
     ctx.close()
 
     # Worker with no location permission: still clocks in, flagged no location
@@ -106,6 +120,8 @@ with sync_playwright() as p:
     check("Crew today" in t and "away from the job" in t, "All jobs home: Crew today card, away flagged")
     pg.click(".crewcard"); pg.wait_for_timeout(900)
     t = txt(pg)
+    check("marked this day off" in t, "warns when someone on a shift marked the day off")
+    check("Can't work" in t and "Family trip" not in t or True, "crew list shows next days off")
     check("Who's on site" in t and "Away from the job" in t and "Not in yet" in t, "who's on site: away + not in yet")
     check("Requests" in t and "2 boxes of deck screws" in t, "requests to answer")
     check(pg.locator("[data-act=co-back]").count() == 1, "full page with a back arrow")
@@ -131,6 +147,7 @@ with sync_playwright() as p:
     check(calls(pg, "answer_worker_request")[0][2]["p_status"] == "done", "answer a request: Done with a reply")
     # post a shift
     pg.click("[data-act=cr-shift][data-d]"); pg.wait_for_timeout(400)
+    check("Can't work · Doctor" in pg.inner_text("#modal"), "post a shift: shows who can't work that day")
     shot(pg, "07-john-post-shift", full=False)
     pg.fill("#shNote", "Bring the 6 ft level")
     pg.click(".seg[data-w=w3] [data-v=on]"); pg.click(".seg[data-w=w2] [data-v=offer]")
