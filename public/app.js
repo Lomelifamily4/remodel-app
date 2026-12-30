@@ -339,6 +339,7 @@
     S.D.messages = S.D.messages || [];
     setTimeout(retryMissingTranslations, 1500);
     setTimeout(actTranslateSweep, 2500);
+    loadPrefs().then(() => { if (!document.getElementById("modal") && (S.tab === "project" || S.tab === "chat" || (S.page && S.page.type === "prefs") || S.tab === "files")) render(); }).catch(() => {});
     if (jcOn()) loadJobCrew().then(() => { if (S.tab === "schedule" && !document.getElementById("modal")) render(); }).catch(() => {});
     const ids = S.D.messages.map((m) => m.id);
     if (ids.length) { const r = await sb.from("message_reads").select("message_id,email,read_at").in("message_id", ids.slice(-200)); if (!r.error) S.D.reads = r.data; }
@@ -499,6 +500,7 @@
     else if (a === "receipts" && isTeam()) { S.tab = "files"; S.page = { type: "receipts" }; }
     else if (a === "closeout" && isTeam()) { S.tab = "files"; S.page = { type: "closeout" }; }
     else if (a === "billing" && isTeam()) { S.tab = "files"; S.page = { type: "billing" }; }
+    else if (a === "prefs" && isTeam()) { S.tab = "files"; S.page = { type: "prefs" }; }
   }
   window.addEventListener("hashchange", () => {
     if (S.view === "crew") return;
@@ -536,6 +538,7 @@
       else if (S.page && S.page.type === "subs") body = isTeam() ? pageSubAgreements() : "";
       else if (S.page && S.page.type === "estimate") body = isTeam() ? pageEstimate() : "";
       else if (S.page && S.page.type === "billing") body = isTeam() ? pageBilling() : "";
+      else if (S.page && S.page.type === "prefs") body = isTeam() ? pagePrefs() : "";
       else if (S.page && S.page.type === "scorecard") body = isTeam() ? pageScorecard(!!S.page.lead) : "";
       else if (S.page && S.page.type === "crewhours") body = isTeam() ? pageCrewHours() : "";
       else if (S.page && S.page.type === "receipts") body = isTeam() ? pageReceipts() : "";
@@ -598,6 +601,7 @@
     if (S.page.type === "scorecard") return S.page.lead || !(isOwner() && S.seesMoney) ? (L() === "en" ? "Job scorecard" : "Reporte de la obra") : (L() === "en" ? "Job scorecard + money" : "Reporte + dinero");
     if (S.page.type === "money") return L() === "en" ? "Job money" : "Dinero de la obra";
     if (S.page.type === "billing") return L() === "en" ? "Billing" : "Cobros";
+    if (S.page.type === "prefs") return L() === "en" ? "Client preferences" : "Preferencias del cliente";
     if (S.page.type === "crewhours") return L() === "en" ? "Crew hours" : "Horas del equipo";
     if (S.page.type === "receipts") return L() === "en" ? "Receipts" : "Recibos";
     if (S.page.type === "closeout") return L() === "en" ? "Phases and close-out" : "Fases y cierre";
@@ -731,7 +735,7 @@
   }
   function viewProject() {
     if (isSub()) return heroCard() + quickButtons() + subWorkCard() + weekMini();
-    if (isFamily()) return heroCard() + yourTurnCard() + (updatesFor(null).length ? updatesCard(null) : "") + flagsCard(3) + weekMini() + progressCard();
+    if (isFamily()) return heroCard() + prefsHomeCard() + yourTurnCard() + (updatesFor(null).length ? updatesCard(null) : "") + flagsCard(3) + weekMini() + progressCard();
     return heroCard() + quickButtons() + updatesCard(null) + flagsCard(3) + myTasksCard() + weekMini() + progressCard();
   }
 
@@ -1279,7 +1283,7 @@
       flagged.forEach((w) => { const re = new RegExp("(" + w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + ")", "gi"); txt = txt.replace(re, '<span class="flagged" title="?">$1?</span>'); });
       const seen = (readsBy[m.id] || []).filter((e) => e !== m.author_email).map(first);
       const ctx = sel === "all" && m.thread_id !== (threads.find((x) => x.kind === "general") || {}).id ? `<span class="small">↳ ${esc(threadTitle(threads.find((x) => x.id === m.thread_id)))}</span>` : "";
-      const card = m.kind === "approval" ? approvalCard(m) : (m.meta || {}).agreement_id ? agreementCard(m) : "";
+      const card = m.kind === "approval" ? approvalCard(m) : (m.meta || {}).agreement_id ? agreementCard(m) : (m.meta || {}).card === "prefs" ? prefsCard(m) : "";
       return `<div class="msg ${me ? "me" : ""}" data-mid="${m.id}">${me ? "" : `<div class="who">${esc(nameOf(m.author_email))}</div>`}${ctx}
         ${m.needs_answer_from && !m.answered_at ? `<span class="need">${t("needs_answer")}: ${esc(first(m.needs_answer_from))}</span>` : ""}
         ${media}${txt ? `<div>${txt}</div>` : ""}${card}
@@ -3690,6 +3694,7 @@
       ${area(en ? "Agreements & payments" : "Acuerdos y pagos", `${ags.filter((a) => a.status !== "draft").length} ${en ? "agreements" : "acuerdos"} · ${en ? "payment plan" : "plan de pagos"}${rem != null ? ` · ${en ? "balance" : "saldo"} ${fMoney(rem)}` : ""}`, 'data-go="agreements"', drafts + sentPays || "")}
       ${ready && seesProfit() ? area(en ? "Subcontractors" : "Subcontratistas", subsList.length ? `${subsList.length} ${en ? "agreements" : "acuerdos"}${owed ? ` · ${fM(owed)} ${en ? "still to pay" : "por pagar"}` : ""}` : (en ? "Sub agreements and payments" : "Acuerdos y pagos a subs"), 'data-go="subs"') : ""}
       ${ready ? area(canRates() ? (en ? "Crew & rates" : "Equipo y tarifas") : (en ? "Crew" : "Equipo"), `${(S.D.crew || []).filter((c) => c.active !== false).length} ${en ? "people" : "personas"}`, 'data-act="crew-rates"') : ""}
+      ${prefsOn() ? (() => { const pr = S.prefs.filter((r) => !r.archived_at), d = pr.filter((r) => r.status === "completed").length; return area(en ? "Client preferences" : "Preferencias del cliente", pr.length ? `${d} ${en ? "of" : "de"} ${pr.length} ${en ? "answered" : "contestadas"}` : (en ? "Not sent yet · 9 quick questions for the family" : "Sin enviar · 9 preguntas rápidas para la familia"), 'data-go="prefs"'); })() : ""}
       ${area(en ? "Documents (vault)" : "Documentos (archivo)", `${S.D.documents.length} ${en ? "files" : "archivos"} · ${en ? "contract, plans, uploads" : "contrato, planos, archivos"}`, 'data-go="docs"')}
       ${area(en ? "Daily log" : "Bitácora diaria", en ? "Everything that happened, by day" : "Todo lo que pasó, por día", 'data-go="log"')}
       ${ready ? area(en ? "For the bookkeeper" : "Para contabilidad", en ? "Download spreadsheet (CSV)" : "Descargar hoja (CSV)", 'data-act="export-csv"') : ""}</div></section>`;
@@ -5292,6 +5297,11 @@
       case "wk": S.weekStart = addDays(weekDays()[0], Number(el.dataset.d)); render(); break;
       case "sv": S.schedView = el.dataset.v; LS.set("ra-sched-view", S.schedView); render(); break;
       case "add-activity": modalActivity(); break;
+      case "prefs-open": if (prefsOn()) modalPrefs(); else toast(L() === "en" ? "This isn't turned on yet." : "Todavía no está activo."); break;
+      case "prefs-send": prefsSend(el); break;
+      case "prefs-csv": prefsCsv(); break;
+      case "prefs-copy": { const txt = (S.prefs || []).filter((r) => r.status !== "not_started").map((r) => `${r.respondent_name || r.respondent_email}\n` + prefsSummary(r.answers || {}).join("\n")).join("\n\n"); (navigator.clipboard ? navigator.clipboard.writeText(txt) : Promise.reject()).then(() => toast(L() === "en" ? "Copied" : "Copiado")).catch(() => toast(t("not_saved"))); break; }
+      case "prefs-hours": sb.rpc("set_job_hours", { p: S.project.id, p_start: el.dataset.a, p_end: el.dataset.b }).then((r) => { if (r.data === "ok") { S.project.settings = Object.assign({}, S.project.settings || {}, { day_start: el.dataset.a, day_end: el.dataset.b }); toast(L() === "en" ? "Standard hours saved for this job" : "Horario normal guardado"); } else toast(t("not_saved"), true); }); break;
       case "sched-sel": S.schedSel = !S.schedSel; S.schedPick = []; render(); break;
       case "sched-pick": { const id = el.dataset.id; S.schedPick = S.schedPick || []; S.schedPick = S.schedPick.includes(id) ? S.schedPick.filter((x) => x !== id) : S.schedPick.concat(id); render(); break; }
       case "sched-showrm": S.showRemoved = !S.showRemoved; render(); break;
@@ -7405,6 +7415,222 @@
     return Math.abs(lat) <= 90 && Math.abs(lng) <= 180 ? [lat, lng] : null;
   }
 
+  /* ------------------------------------------------------------------ Client preferences: "Let's Get to Know You" (2026-12-30)
+     supabase/changes/2026-12-30-client-preferences.sql. Marc: "it has to be simple… only the questions that help us operate…
+     can't take up a bunch of time": 9 quick screens, about 2 minutes. Each household member answers for themselves; answers are
+     structured (client_preferences.answers), saved after every screen, editable later. The team sees Office > Client preferences. */
+  const PQ = () => {
+    const en = L() === "en";
+    const o = (k, e, s, i) => ({ k, l: en ? e : s, i: i || "" });
+    return [
+      { id: "comm", type: "one", icon: "💬", t: en ? "How much should we keep in touch?" : "¿Qué tanto quieres que te contactemos?", opts: [o("minimal", "Minimal: only when it's needed", "Mínimo: solo cuando haga falta"), o("balanced", "Balanced: the important steps", "Balanceado: los pasos importantes"), o("detailed", "Detailed: daily updates and photos", "Detallado: avisos y fotos cada día"), o("over", "Tell me everything", "Cuéntame todo")] },
+      { id: "channels", type: "many", icon: "📱", t: en ? "Best ways to reach you" : "La mejor forma de contactarte", sub: en ? "Pick any." : "Escoge las que quieras.", opts: [o("text", "Text messages", "Mensajes de texto"), o("chat", "Chat in this app", "Chat en esta app"), o("call", "Phone calls", "Llamadas"), o("email", "Email", "Correo"), o("person", "In person", "En persona")] },
+      { id: "priorities", type: "many", max: 3, icon: "⭐", t: en ? "What matters most to you?" : "¿Qué es lo más importante para ti?", sub: en ? "Pick up to 3." : "Escoge hasta 3.", opts: [o("quality", "Quality work", "Trabajo de calidad"), o("budget", "Staying on budget", "No pasarse del presupuesto"), o("time", "Finishing on time", "Terminar a tiempo"), o("clean", "A clean site", "Obra limpia"), o("quiet", "Little disruption at home", "Pocas molestias en casa"), o("updates", "Clear communication", "Comunicación clara")] },
+      { id: "decisions", type: "one", icon: "🧭", t: en ? "When there's a choice to make…" : "Cuando hay que decidir algo…", opts: [o("recommend", "Just give me your recommendation", "Dame tu recomendación"), o("options", "Give me 2 or 3 options", "Dame 2 o 3 opciones"), o("proscons", "Explain the pros, cons and costs", "Explícame pros, contras y costos"), o("pictures", "Show me pictures", "Enséñame fotos")] },
+      { id: "surprises", type: "one", icon: "⚡", t: en ? "If something unexpected comes up…" : "Si sale algo inesperado…", opts: [o("now", "Tell me right away", "Avísame de inmediato"), o("solutions", "Tell me when you have options", "Avísame cuando tengas opciones"), o("minor", "Handle small things, tell me about big ones", "Resuelve lo pequeño, avísame de lo grande")], note: en ? "Anything that changes the price or the work still needs your OK." : "Cualquier cambio de precio o de trabajo siempre necesita tu OK." },
+      { id: "home", type: "many", icon: "🏡", t: en ? "Anything at home we should plan around?" : "¿Algo en casa que debamos tomar en cuenta?", sub: en ? "Pick any, or skip." : "Escoge las que apliquen, o salta.", opts: [o("wfh", "Someone works from home", "Alguien trabaja desde casa"), o("kids", "Kids", "Niños"), o("pets", "Pets", "Mascotas"), o("naps", "Nap times", "Horas de siesta"), o("noise", "Noise limits", "Límites de ruido"), o("parking", "Parking limits", "Límites de estacionamiento")], text: { k: "home_notes", l: en ? "Anything else? (gate code, dog stays in the yard…)" : "¿Algo más? (código del portón, el perro se queda en el patio…)" } },
+      { id: "hours", type: "hours", icon: "🕗", t: en ? "What work hours work for you?" : "¿Qué horario de trabajo te funciona?" },
+      { id: "materials", type: "one", icon: "🧱", t: en ? "Materials: how do you want to handle them?" : "Materiales: ¿cómo prefieres manejarlos?", opts: [o("we_buy", "You buy them and show me the receipts", "Ustedes los compran y me enseñan los recibos"), o("i_pay", "I'll pay suppliers directly", "Yo le pago directo al proveedor"), o("case", "Case by case", "Depende del caso")] },
+      { id: "last", type: "last", icon: "✅", t: en ? "Last one" : "La última" },
+    ];
+  };
+  const PQ_N = 9;
+  const prefsOn = () => Array.isArray(S.prefs);
+  const prefsMine = () => (S.prefs || []).find((r) => r.respondent_email === S.email && !r.archived_at);
+  const isHousehold = () => ["decision", "viewer"].includes(S.role);
+  async function loadPrefs() {
+    if (!S.project || !(isTeam() || isHousehold())) { S.prefs = null; return; }
+    const P = S.project.id;
+    const r = await sb.from("client_preferences").select("*").eq("project_id", P);
+    if (S.project && S.project.id === P) S.prefs = r.error ? null : r.data || [];
+  }
+  const pLabel = (q, k) => { const o = (q.opts || []).find((x) => x.k === k); return o ? o.l : k; };
+  const pqById = (id) => PQ().find((q) => q.id === id);
+  // A short sentence of one person's answers, for the team.
+  function prefsLine(a, id) {
+    const q = pqById(id); if (!q || !a) return "";
+    if (q.type === "one") return a[id] ? pLabel(q, a[id]) : "";
+    if (q.type === "many") return [...(a[id] || []).map((k) => pLabel(q, k)), id === "home" && a.home_notes ? `“${a.home_notes}”` : ""].filter(Boolean).join(", ");
+    if (q.type === "hours") { const h = a.hours || {}; return [h.start && h.end ? `${fTime(h.start)} – ${fTime(h.end)}` : h.start ? (L() === "en" ? "From " : "Desde ") + fTime(h.start) : "", h.avoid ? `${L() === "en" ? "Avoid" : "Evitar"}: ${h.avoid}` : ""].filter(Boolean).join(" · "); }
+    if (q.type === "last") { const p = a.people || {}; return [p.approver ? `${L() === "en" ? "Approves changes" : "Aprueba cambios"}: ${p.approver}` : "", a.careful ? `${L() === "en" ? "Be careful with" : "Cuidado con"}: ${a.careful}` : ""].filter(Boolean).join(" · "); }
+    return "";
+  }
+
+  // The questionnaire: one question per screen, saved after each one.
+  function modalPrefs(startStep) {
+    const en = L() === "en", mine = prefsMine();
+    const st = { a: JSON.parse(JSON.stringify((mine && mine.answers) || {})), step: startStep != null ? startStep : mine && mine.status === "completed" ? -1 : mine && mine.step ? Math.min(mine.step, PQ_N) : 0 };
+    const qs = PQ();
+    const save = async (submit) => {
+      const r = await sb.rpc("prefs_save", { p: S.project.id, p_answers: st.a, p_step: Math.max(0, st.step), p_submit: !!submit });
+      if (r.error || r.data !== "ok") { toast(en ? "Couldn't save. Check your connection and try again." : "No se pudo guardar. Revisa tu conexión.", true); return false; }
+      await loadPrefs(); return true;
+    };
+    openModal(en ? "Let's Get to Know You" : "Conozcámonos", `<div id="pqBody"></div>`, (m) => {
+      const body = m.querySelector("#pqBody");
+      const draw = () => {
+        const s = st.step;
+        if (s === -1) { // review (already finished)
+          body.innerHTML = `<div class="pqdone"><div class="pqicon" aria-hidden="true">✓</div><b>${en ? "Your answers" : "Tus respuestas"}</b></div>
+            <div class="list">${qs.map((q) => `<div class="kv2" style="align-items:flex-start"><span class="small" style="flex:1">${esc(q.t)}</span><span style="flex:1;text-align:right">${esc(prefsLine(st.a, q.id) || "—")}</span></div>`).join("")}</div>
+            <button class="btn primary" id="pqEdit">${en ? "Change my answers" : "Cambiar mis respuestas"}</button>`;
+          body.querySelector("#pqEdit").onclick = () => { st.step = 1; draw(); };
+          return;
+        }
+        if (s === 0) { // welcome
+          body.innerHTML = `<div class="pqwelcome"><div class="pqicon" aria-hidden="true">👋</div>
+            <p>${en ? "Every family is different, and so is every home. A few quick taps help us make your project as smooth as possible." : "Cada familia y cada casa es diferente. Unos toques rápidos nos ayudan a que tu proyecto sea lo más fácil posible."}</p>
+            <p class="small">${en ? "9 quick questions · about 2 minutes · no right or wrong answers. Skip anything, stop anytime; we save as you go." : "9 preguntas rápidas · unos 2 minutos · no hay respuestas buenas o malas. Puedes saltar o parar; se guarda solo."}</p></div>
+            <button class="btn primary big" id="pqGo">${en ? "Let's start" : "Empezar"}</button>`;
+          body.querySelector("#pqGo").onclick = () => { st.step = 1; draw(); };
+          return;
+        }
+        if (s > PQ_N) { // thank you
+          body.innerHTML = `<div class="pqwelcome"><div class="pqicon" aria-hidden="true">🎉</div><h2 style="margin:0">${en ? "Thank you for helping us get to know you!" : "¡Gracias por ayudarnos a conocerte!"}</h2>
+            <p>${en ? "We'll use your preferences to work in a way that respects your home, your family and your expectations." : "Usaremos tus preferencias para trabajar respetando tu casa, tu familia y lo que esperas."}</p>
+            <p class="small">${en ? "You can change your answers anytime from the card in the chat." : "Puedes cambiar tus respuestas cuando quieras desde la tarjeta en el chat."}</p></div>
+            <button class="btn primary" id="pqClose">${en ? "Done" : "Listo"}</button>`;
+          body.querySelector("#pqClose").onclick = () => { closeModal(true); render(); };
+          return;
+        }
+        const q = qs[s - 1], a = st.a;
+        let inner = "";
+        if (q.type === "one") inner = `<div class="pqopts" role="radiogroup">${q.opts.map((x) => `<button class="pqopt" role="radio" data-k="${x.k}" aria-checked="${a[q.id] === x.k}"><span class="pqmark" aria-hidden="true">${a[q.id] === x.k ? "●" : ""}</span>${esc(x.l)}</button>`).join("")}</div>`;
+        else if (q.type === "many") { const sel = a[q.id] || []; inner = `<div class="pqopts" role="group">${q.opts.map((x) => `<button class="pqopt multi" data-k="${x.k}" aria-pressed="${sel.includes(x.k)}"><span class="pqmark" aria-hidden="true">${sel.includes(x.k) ? "✓" : ""}</span>${esc(x.l)}</button>`).join("")}</div>${q.text ? `<label class="f">${esc(q.text.l)}<textarea class="in grow" id="pqText" rows="2" maxlength="400">${esc(a[q.text.k] || "")}</textarea></label>` : ""}`; }
+        else if (q.type === "hours") { const h = a.hours || {}; inner = `<div class="grid2"><label class="f">${en ? "Start no earlier than" : "Empezar no antes de"}<input class="in" type="time" id="pqH1" value="${esc(h.start || "")}"></label><label class="f">${en ? "Finish by" : "Terminar antes de"}<input class="in" type="time" id="pqH2" value="${esc(h.end || "")}"></label></div>
+            <label class="f">${en ? "Days or dates to avoid (optional)" : "Días o fechas a evitar (opcional)"}<textarea class="in grow" id="pqH3" rows="2" maxlength="300" placeholder="${en ? "No Saturdays · out of town Jan 20–24" : "Sin sábados · fuera del 20 al 24 de ene"}">${esc(h.avoid || "")}</textarea></label>`; }
+        else if (q.type === "last") { const p = a.people || {}; inner = `<label class="f">${en ? "Who should approve changes to the work or price?" : "¿Quién aprueba cambios al trabajo o al precio?"}<input class="in" id="pqL1" maxlength="120" value="${esc(p.approver || "")}" placeholder="${en ? "Me, or both of us" : "Yo, o los dos"}"></label>
+            <label class="f">${en ? "Anything in your home we should be extra careful with? (optional)" : "¿Algo en tu casa que debamos cuidar mucho? (opcional)"}<textarea class="in grow" id="pqL2" rows="2" maxlength="400" placeholder="${en ? "Hardwood floors in the hall" : "El piso de madera del pasillo"}">${esc(a.careful || "")}</textarea></label>`; }
+        body.innerHTML = `<div class="pqbar" role="progressbar" aria-valuemin="0" aria-valuemax="${PQ_N}" aria-valuenow="${s}"><span style="width:${Math.round((s / PQ_N) * 100)}%"></span></div>
+          <div class="small pqcount">${s} ${en ? "of" : "de"} ${PQ_N}</div>
+          <div class="pqq"><span class="pqicon sm" aria-hidden="true">${q.icon}</span><h2>${esc(q.t)}</h2>${q.sub ? `<span class="small">${esc(q.sub)}</span>` : ""}</div>
+          ${inner}${q.note ? `<div class="note small">${esc(q.note)}</div>` : ""}
+          <div class="row pqnav"><button class="btn ghost" id="pqBack">${s === 1 ? (en ? "Back" : "Atrás") : "‹ " + (en ? "Back" : "Atrás")}</button><button class="linkbtn" id="pqSkip">${en ? "Skip" : "Saltar"}</button><button class="btn primary grow" id="pqNext">${s === PQ_N ? (en ? "Finish" : "Terminar") : (en ? "Next" : "Siguiente")}</button></div>
+          <button class="linkbtn small" id="pqLater" style="align-self:center">${en ? "Save and finish later" : "Guardar y terminar después"}</button>`;
+        body.querySelectorAll(".pqopt").forEach((b) => (b.onclick = () => {
+          const k = b.dataset.k;
+          if (q.type === "one") { a[q.id] = a[q.id] === k ? undefined : k; draw(); return; }
+          const sel = a[q.id] || []; if (sel.includes(k)) a[q.id] = sel.filter((x) => x !== k);
+          else { if (q.max && sel.length >= q.max) { toast(en ? `Pick up to ${q.max}.` : `Escoge hasta ${q.max}.`); return; } a[q.id] = sel.concat(k); }
+          const tx = body.querySelector("#pqText"); if (tx) a[q.text.k] = tx.value.trim();
+          draw();
+        }));
+        const grab = () => {
+          const tx = body.querySelector("#pqText"); if (tx && q.text) a[q.text.k] = tx.value.trim();
+          if (q.type === "hours") a.hours = { start: val(body, "pqH1"), end: val(body, "pqH2"), avoid: val(body, "pqH3") };
+          if (q.type === "last") { a.people = { approver: val(body, "pqL1") }; a.careful = val(body, "pqL2"); }
+        };
+        body.querySelector("#pqBack").onclick = () => { grab(); st.step = s === 1 ? 0 : s - 1; draw(); };
+        const fwd = async (btn) => { grab(); btn.disabled = true; st.step = s + 1; const ok = await save(s === PQ_N); btn.disabled = false; if (!ok) { st.step = s; return; } if (s === PQ_N) prefsDone(); draw(); };
+        body.querySelector("#pqNext").onclick = (e) => fwd(e.target);
+        body.querySelector("#pqSkip").onclick = (e) => fwd(e.target);
+        body.querySelector("#pqLater").onclick = async (e) => { grab(); e.target.disabled = true; await save(false); closeModal(true); render(); toast(en ? "Saved. Pick up where you left off from the chat card." : "Guardado. Sigue donde te quedaste desde la tarjeta del chat."); };
+      };
+      draw();
+    });
+  }
+  // After finishing: a short card in the chat and an email to the team (once; edits later don't post again).
+  async function prefsDone() {
+    const mine = prefsMine(); if (!mine) return;
+    const th = S.D.threads.find((x) => x.kind === "general");
+    const posted = S.D.messages.some((m) => (m.meta || {}).card === "prefs_done" && m.author_email === S.email);
+    if (th && !posted) {
+      const r = await sb.from("messages").insert({ project_id: S.project.id, thread_id: th.id, kind: "text", body: L() === "en" ? "I shared my preferences ✓" : "Compartí mis preferencias ✓", lang: L(), meta: { card: "prefs_done" }, client_id: uid() }).select().single();
+      if (r.data) S.D.messages.push(r.data);
+    }
+    notify("prefs_done", mine.id);
+  }
+  // Chat cards.
+  function prefsCard(m) {
+    const en = L() === "en";
+    if (isHousehold()) {
+      const mine = prefsMine(), done = mine && mine.status === "completed", step = mine && mine.step ? Math.min(mine.step, PQ_N) : 0;
+      return `<div class="card prefscard"><span class="lab">👋 ${en ? "Let's Get to Know You" : "Conozcámonos"}</span>
+        <span class="small" style="color:var(--ink)">${en ? "9 quick questions, about 2 minutes, so we can work the way you like." : "9 preguntas rápidas, unos 2 minutos, para trabajar como te gusta."}</span>
+        ${done ? `<span class="chip c-ok" style="align-self:flex-start">✓ ${en ? "Done, thank you" : "Listo, gracias"}</span>` : step ? `<span class="small">${step} ${en ? "of" : "de"} ${PQ_N} ${en ? "answered" : "contestadas"}</span>` : ""}
+        <button class="btn small ${done ? "ghost" : "primary"}" data-act="prefs-open" style="align-self:flex-start">${done ? (en ? "See or change my answers" : "Ver o cambiar mis respuestas") : step ? (en ? "Continue" : "Continuar") : (en ? "Start" : "Empezar")}</button></div>`;
+    }
+    const rows = S.prefs || [], d = rows.filter((r) => r.status === "completed").length;
+    return `<div class="card prefscard"><span class="lab">👋 ${en ? "Let's Get to Know You · sent" : "Conozcámonos · enviado"}</span><span class="small">${d} ${en ? "of" : "de"} ${rows.length} ${en ? "done" : "listos"}</span>${isTeam() ? `<button class="btn small ghost" data-go="prefs" style="align-self:flex-start">${en ? "Client preferences" : "Preferencias del cliente"}</button>` : ""}</div>`;
+  }
+  function prefsHomeCard() {
+    if (!prefsOn() || !isHousehold()) return "";
+    const mine = prefsMine(); if (!mine || mine.status === "completed") return "";
+    const en = L() === "en", step = mine.step ? Math.min(mine.step, PQ_N) : 0;
+    return `<section class="card prefscard" style="border:2px solid var(--gold,#C9A24B)"><span class="lab">👋 ${en ? "Let's Get to Know You" : "Conozcámonos"}</span><span class="small" style="color:var(--ink)">${step ? `${step} ${en ? "of" : "de"} ${PQ_N} ${en ? "answered" : "contestadas"}` : (en ? "9 quick questions · about 2 minutes" : "9 preguntas rápidas · unos 2 minutos")}</span>
+      <button class="btn primary" data-act="prefs-open">${step ? (en ? "Continue" : "Continuar") : (en ? "Start" : "Empezar")}</button></section>`;
+  }
+
+  // ---- Team: Office > Client preferences (#prefs)
+  function prefsStatus(r) {
+    const en = L() === "en";
+    if (!r) return ["c-mute", en ? "Not sent" : "No enviado"];
+    if (r.status === "completed") return ["c-ok", `✓ ${en ? "Completed" : "Listo"} ${localMd(r.submitted_at || r.updated_at)}`];
+    if (r.status === "in_progress") return ["c-info", `${en ? "In progress" : "En curso"} · ${Math.min(r.step || 0, PQ_N)} ${en ? "of" : "de"} ${PQ_N}`];
+    return ["c-warn", en ? "Not started" : "Sin empezar"];
+  }
+  // Plain-words summary for the crew and office (built from the answers, no AI).
+  function prefsSummary(a) {
+    const en = L() === "en", out = [];
+    const v = (id) => prefsLine(a, id);
+    if (a.comm) out.push((en ? "Keep in touch: " : "Contacto: ") + v("comm").toLowerCase() + (a.channels && a.channels.length ? (en ? ", by " : ", por ") + v("channels").toLowerCase() : "") + ".");
+    else if (a.channels && a.channels.length) out.push((en ? "Reach them by " : "Contactar por ") + v("channels").toLowerCase() + ".");
+    if (a.priorities && a.priorities.length) out.push((en ? "Cares most about " : "Lo más importante: ") + v("priorities").toLowerCase() + ".");
+    if (a.decisions) out.push((en ? "For choices: " : "Para decidir: ") + v("decisions").toLowerCase() + ".");
+    if (a.surprises) out.push((en ? "Surprises: " : "Imprevistos: ") + v("surprises").toLowerCase() + ".");
+    if ((a.home && a.home.length) || a.home_notes) out.push((en ? "Plan around: " : "Tomar en cuenta: ") + v("home") + ".");
+    if (v("hours")) out.push((en ? "Hours: " : "Horario: ") + v("hours") + ".");
+    if (a.materials) out.push((en ? "Materials: " : "Materiales: ") + v("materials").toLowerCase() + ".");
+    if (v("last")) out.push(v("last") + ".");
+    return out;
+  }
+  function pagePrefs() {
+    const en = L() === "en";
+    if (!prefsOn()) return `<section class="card"><b>${en ? "Client preferences need one database change first" : "Falta un cambio en la base de datos"}</b><span class="small">${en ? "Back up, then run supabase/changes/2026-12-30-client-preferences.sql." : "Respalda y corre el cambio de preferencias."}</span></section>`;
+    const house = (S.D.members || []).filter((x) => ["decision", "viewer"].includes(x.role) && x.status !== "removed");
+    const rows = S.prefs.filter((r) => !r.archived_at), byEmail = Object.fromEntries(rows.map((r) => [r.respondent_email, r]));
+    const answered = rows.filter((r) => r.status !== "not_started" && Object.keys(r.answers || {}).length);
+    const nm = (r) => (r.respondent_name || nameOf(r.respondent_email) || r.respondent_email).split(" ")[0];
+    const qs = PQ();
+    // Quick reference: one row per topic; when people differ, each person's answer is shown.
+    const quick = qs.map((q) => {
+      const vals = answered.map((r) => ({ r, v: prefsLine(r.answers || {}, q.id) })).filter((x) => x.v);
+      if (!vals.length) return "";
+      const same = vals.every((x) => x.v === vals[0].v);
+      return `<div class="prefrow"><span class="small"><span aria-hidden="true">${q.icon}</span> ${esc(q.t)}</span>${same ? `<b>${esc(vals[0].v)}</b>` : `<div>${vals.map((x) => `<div><b>${esc(nm(x.r))}:</b> ${esc(x.v)}</div>`).join("")}<span class="chip c-warn">${en ? "Different answers" : "Respuestas diferentes"}</span></div>`}</div>`;
+    }).join("");
+    const hrs = answered.map((r) => (r.answers || {}).hours).find((h) => h && h.start && h.end);
+    return `<section class="card"><h2>${en ? "Household" : "Familia"}</h2><div class="list">${house.map((x) => { const r = byEmail[x.email], st = prefsStatus(r); return `<div class="item" style="cursor:default"><div class="grow"><span class="ttl">${esc(x.name || x.email)}</span><span class="small">${x.role === "decision" ? (en ? "Decision-maker" : "Decide") : (en ? "Viewer" : "Solo ve")}${r && r.sent_at ? ` · ${en ? "sent" : "enviado"} ${localMd(r.sent_at)}` : ""}</span></div><span class="chip ${st[0]}">${esc(st[1])}</span></div>`; }).join("") || `<div class="empty">${en ? "Invite the family to the job first (People)." : "Primero invita a la familia (Personas)."}</div>`}</div>
+        ${house.length ? `<button class="btn primary" data-act="prefs-send">${rows.some((r) => r.sent_at) ? (en ? "Send again in the chat" : "Mandar otra vez en el chat") : (en ? "Send “Let's Get to Know You” in the chat" : "Mandar “Conozcámonos” en el chat")}</button>` : ""}
+        <span class="small">${en ? "9 quick questions, about 2 minutes. Each person answers for themselves and can change their answers later. Only the job team sees them." : "9 preguntas rápidas. Cada persona contesta por su cuenta y puede cambiarlas. Solo el equipo las ve."}</span></section>
+      ${answered.length ? `<section class="card focal"><h2>${en ? "Quick reference" : "Referencia rápida"}</h2>${quick}
+        ${hrs && isOwner() ? `<button class="btn ghost small" data-act="prefs-hours" data-a="${esc(hrs.start)}" data-b="${esc(hrs.end)}">${en ? `Use ${fTime(hrs.start)} – ${fTime(hrs.end)} as this job's standard hours` : `Usar ${fTime(hrs.start)} – ${fTime(hrs.end)} como horario normal`}</button>` : ""}</section>
+      ${answered.map((r) => `<section class="card"><div class="rowh"><h2>${esc(r.respondent_name || r.respondent_email)}</h2><span class="chip ${prefsStatus(r)[0]}">${esc(prefsStatus(r)[1])}</span></div>
+        <div class="small" style="color:var(--ink);display:flex;flex-direction:column;gap:4px">${prefsSummary(r.answers || {}).map((x) => `<span>${esc(x)}</span>`).join("")}</div></section>`).join("")}
+      <div class="row" style="gap:8px"><button class="btn ghost grow" data-act="prefs-csv">${en ? "Export (CSV)" : "Exportar (CSV)"}</button><button class="btn ghost grow" data-act="prefs-copy">${en ? "Copy summary" : "Copiar resumen"}</button></div>` : ""}`;
+  }
+  async function prefsSend(btn) {
+    const en = L() === "en";
+    const house = (S.D.members || []).filter((x) => ["decision", "viewer"].includes(x.role) && x.status !== "removed");
+    btn.disabled = true;
+    const r = await sb.rpc("send_prefs", { p: S.project.id, p_emails: house.map((x) => x.email) });
+    if (r.error || !(r.data > 0)) { btn.disabled = false; toast(t("not_saved"), true); return; }
+    const th = S.D.threads.find((x) => x.kind === "general");
+    if (th) {
+      const msg = await sb.from("messages").insert({ project_id: S.project.id, thread_id: th.id, kind: "text", body: en ? "Let's Get to Know You: 9 quick questions so we can work the way you like." : "Conozcámonos: 9 preguntas rápidas para trabajar como te gusta.", lang: L(), meta: { card: "prefs" }, client_id: uid() }).select().single();
+      if (msg.data) { api("translate", { message_id: msg.data.id }).catch(() => {}); notify("message", msg.data.id); }
+    }
+    toast(en ? "Sent to the family chat" : "Enviado al chat de la familia");
+    await loadAll(); await loadPrefs(); render();
+  }
+  function prefsCsv() {
+    const qs = PQ(), rows = (S.prefs || []).filter((r) => !r.archived_at);
+    const q = (s) => `"${String(s == null ? "" : s).replace(/"/g, '""')}"`;
+    const head = ["Name", "Email", "Status", "Submitted", "Last updated"].concat(qs.map((x) => x.t));
+    const lines = [head.map(q).join(",")].concat(rows.map((r) => [r.respondent_name, r.respondent_email, r.status, r.submitted_at || "", r.updated_at || ""].concat(qs.map((x) => prefsLine(r.answers || {}, x.id))).map(q).join(",")));
+    const blob = new Blob(["\ufeff" + lines.join("\n")], { type: "text/csv" });
+    const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `client-preferences-${(S.project.name || "job").replace(/[^\w-]+/g, "-")}.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 3000);
+  }
   async function boot() {
     if (!CFG.supabaseUrl || /YOUR-/.test(CFG.supabaseUrl)) { $app.innerHTML = `<div class="login"><div class="box"><h1>Almost set up</h1><p>Add the Supabase URL and publishable key to config.js.</p></div></div>`; return; }
     const { data } = await sb.auth.getSession();

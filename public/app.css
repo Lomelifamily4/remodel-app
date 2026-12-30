@@ -292,3 +292,20 @@ details.fam[open]{gap:10px}
 .confirmcard .lab,.crewp .lab{font-size:11px;font-weight:800;letter-spacing:.06em;color:var(--ink2,#46586B);text-transform:uppercase}
 .btn.grn{background:var(--ok,#176044);color:#fff;border:0}
 .cpw .grow{min-width:0}.cpnote .chip{white-space:normal;text-align:left;line-height:1.3;max-width:100%}
+/* Let's Get to Know You (2026-12-30) */
+.prefscard{border:2px solid var(--gold,#C9A24B);padding:12px;gap:6px;box-shadow:none}
+.prefscard .lab{font-size:12px;font-weight:800;letter-spacing:.04em;color:var(--ink,#0B1F3A)}
+.pqbar{height:8px;border-radius:99px;background:#EEF1F4;overflow:hidden}.pqbar span{display:block;height:100%;background:var(--gold,#C9A24B);border-radius:99px;transition:width .2s}
+.pqcount{text-align:right;margin-top:-4px}
+.pqq{display:flex;flex-direction:column;gap:4px}.pqq h2{margin:0;font-size:21px;line-height:1.25}
+.pqicon{font-size:40px;line-height:1}.pqicon.sm{font-size:28px}
+.pqopts{display:flex;flex-direction:column;gap:8px}
+.pqopt{display:flex;align-items:center;gap:12px;min-height:56px;padding:12px 14px;border:1.5px solid var(--line,#D9DFE5);border-radius:14px;background:#fff;font:inherit;font-size:16px;font-weight:600;text-align:left;color:var(--ink,#0B1F3A);cursor:pointer}
+.pqopt .pqmark{width:24px;height:24px;min-width:24px;border:2px solid var(--ink,#0B1F3A);border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-size:12px}
+.pqopt.multi .pqmark{border-radius:7px;font-size:15px;font-weight:800}
+.pqopt[aria-checked=true],.pqopt[aria-pressed=true]{border-color:var(--ink,#0B1F3A);background:#F3F5F8;box-shadow:inset 0 0 0 1px var(--ink,#0B1F3A)}
+.pqopt[aria-checked=true] .pqmark,.pqopt[aria-pressed=true] .pqmark{background:var(--ink,#0B1F3A);color:#fff}
+.pqnav{gap:8px;align-items:center}
+.pqwelcome{display:flex;flex-direction:column;gap:10px;align-items:flex-start;padding:6px 0}.pqwelcome p{margin:0;font-size:16px;line-height:1.45}
+.pqdone{display:flex;align-items:center;gap:10px}
+.prefrow{display:flex;flex-direction:column;gap:3px;border-top:1px solid #EEF1F4;padding:8px 0}
