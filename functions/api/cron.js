@@ -7,6 +7,7 @@
 //   5. Once a night (the 2 AM run, Pacific): a full backup of every table to R2.
 // Backups are written as JSON files under backups/ in the private R2 bucket. Nothing is ever deleted.
 import { json, db, sendEmail, emailHtml } from "../../lib/server.js";
+import { crewSweep, crewReminders } from "./crew-notify.js";
 import { nightly, nightlyDue, retention, mirror, morningCheck, copyNow } from "../../lib/backups.js";
 
 const HOURLY = ["approvals", "payments", "payment_schedule", "contract", "messages", "visit_versions", "visits", "access_responses",
@@ -146,6 +147,9 @@ export async function onRequestPost({ request, env }) {
   const { day, hour } = pacific();
   if (hour === "19") { try { report.labor_reminder = await laborReminder(env, day); } catch (e) { report.labor_error = String(e.message || e).slice(0, 200); } }
   if (hour === "19") { try { report.finds_digest = await findsDigest(env, day); } catch (e) { report.finds_error = String(e.message || e).slice(0, 200); } }
+  // Crew: any "please confirm" / "canceled" emails still waiting (the app also sends them right away), and at 5 PM tomorrow's reminder.
+  try { report.crew = await crewSweep(env); } catch (e) { report.crew_error = String(e.message || e).slice(0, 200); }
+  if (hour === "17") { try { report.crew_reminders = await crewReminders(env); } catch (e) { report.crew_reminders_error = String(e.message || e).slice(0, 200); } }
   const url = new URL(request.url);
   // Nightly: every table (2 AM, with retries at 3–5 AM if it failed), then the 90-day tidy-up. Other hours: the quick hourly copy.
   const full = url.searchParams.get("full") === "1" || (await nightlyDue(env, day, hour));

@@ -248,9 +248,11 @@ with sync_playwright() as p:
         if pg.locator("#modal #aDays").count() != 1: errors.append("no Set crew times button")
         else:
             pg.click("#modal #aDays"); pg.wait_for_timeout(300)
-            if "Adds" not in pg.inner_text("#modal #wdL"): errors.append("crew times sheet doesn't list days")
+            # 2026-12-30: Hours and crew for each day. Days without a crew day start as No crew; pick one as Standard.
+            if pg.locator("#modal #dhRows .dhrow.off").count() < 1: errors.append("hours sheet doesn't list the work's other days")
+            else: pg.locator("#modal #dhRows .dhrow.off .dhm").first.select_option("std"); pg.wait_for_timeout(200)
             shot(pg, "14-set-times")
-            pg.evaluate("window.__CALLS.length=0"); pg.click("#modal #save"); pg.wait_for_timeout(1200)
+            pg.evaluate("window.__CALLS.length=0"); pg.click("#modal #whSave"); pg.wait_for_timeout(1200)
             n = len([c for c in pg.evaluate("window.__CALLS") if c[1] == "publish_visit_version"])
             if n < 1: errors.append("Set crew times made no crew days")
     ctx.close()

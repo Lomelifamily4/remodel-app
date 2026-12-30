@@ -270,3 +270,24 @@ body:has(#modal) .askfab,body:has(#pdfLayer) .askfab{display:none}
 .avkey .k{font-style:normal;display:inline-flex;width:20px;height:20px;align-items:center;justify-content:center;border-radius:6px;border:1px solid var(--line,#D9DFE5);font-size:12px}
 .avkey .k.off{background:#FBE9E7;color:#8A1C12}.avkey .k.open{background:#E5F2EA;color:#176044}
 .warnline{display:block;color:#825000;font-weight:600}
+/* Hours each day + crew on work + remove from schedule (2026-12-30) */
+.dh #dhRows{display:flex;flex-direction:column}
+.dhrow{display:grid;grid-template-columns:58px 1fr;gap:8px;align-items:center;border-top:1px solid #EEF1F4;padding:8px 0}
+.dhrow.off .dhd{opacity:.55}
+.dhd b{display:block;font-size:14px}.dhd span{font-size:12px;color:var(--ink2,#46586B)}
+.dhc{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.dhc .dhm{flex:1 1 150px;min-width:0;padding:8px 10px;font-size:14px;min-height:44px}
+.dht{display:flex;align-items:center;gap:4px;flex:1 1 200px}
+.dht .in{flex:1;min-width:0;padding:8px;font-size:14px;min-height:44px}
+.linkbtn{background:none;border:0;padding:4px 0;font:inherit;color:var(--ink,#0B1F3A);text-decoration:underline;cursor:pointer;min-height:32px}
+details.fam summary{cursor:pointer;list-style:none;display:flex;flex-wrap:wrap;align-items:baseline;gap:8px;min-height:32px}
+details.fam summary::-webkit-details-marker{display:none}
+details.fam summary::after{content:"▸";margin-left:auto}details.fam[open] summary::after{content:"▾"}
+details.fam[open]{gap:10px}
+.crewchips{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}
+.item .pickbox{width:28px;height:28px;min-width:28px;border:2px solid var(--ink,#0B1F3A);border-radius:8px;display:inline-flex;align-items:center;justify-content:center;font-weight:800;margin-right:10px}
+.item.picked{background:#FBE9E7}.item.picked .pickbox{background:#8A1C12;border-color:#8A1C12;color:#fff}
+.selbar{position:sticky;top:8px;z-index:5}
+.confirmcard{border:2px solid var(--gold,#C9A24B)}
+.confirmcard .lab,.crewp .lab{font-size:11px;font-weight:800;letter-spacing:.06em;color:var(--ink2,#46586B);text-transform:uppercase}
+.btn.grn{background:var(--ok,#176044);color:#fff;border:0}

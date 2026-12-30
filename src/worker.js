@@ -15,10 +15,11 @@ import * as receipt from "../functions/api/receipt.js";
 import * as estimateRead from "../functions/api/estimate-read.js";
 import * as product from "../functions/api/product.js";
 import * as agreementPdf from "../functions/api/agreement-pdf.js";
+import * as crewNotify from "../functions/api/crew-notify.js";
 
 const ROUTES = {
   "/api/upload": upload, "/api/file": file, "/api/translate": translate, "/api/people": people,
-  "/api/notify": notify, "/api/cron": cron, "/api/backup": backup, "/api/push-key": pushKey, "/api/health": health, "/api/version": version, "/api/receipt": receipt, "/api/estimate-read": estimateRead, "/api/product": product, "/api/agreement-pdf": agreementPdf,
+  "/api/notify": notify, "/api/cron": cron, "/api/backup": backup, "/api/push-key": pushKey, "/api/health": health, "/api/version": version, "/api/receipt": receipt, "/api/estimate-read": estimateRead, "/api/product": product, "/api/agreement-pdf": agreementPdf, "/api/crew-notify": crewNotify,
 };
 
 export default {

@@ -339,6 +339,7 @@
     S.D.messages = S.D.messages || [];
     setTimeout(retryMissingTranslations, 1500);
     setTimeout(actTranslateSweep, 2500);
+    if (jcOn()) loadJobCrew().then(() => { if (S.tab === "schedule" && !document.getElementById("modal")) render(); }).catch(() => {});
     const ids = S.D.messages.map((m) => m.id);
     if (ids.length) { const r = await sb.from("message_reads").select("message_id,email,read_at").in("message_id", ids.slice(-200)); if (!r.error) S.D.reads = r.data; }
     if (!isSub()) { const r = await sb.from("store_finds").select("*").eq("project_id", S.project.id).is("archived_at", null).order("created_at", { ascending: false }); S.findsOk = !r.error; S.D.finds = r.error ? [] : r.data; if (S.findsOk && isTeam()) syncBoughtFinds(); }
@@ -894,24 +895,32 @@
       <b>${esc(fDate(days[0], { month: "short", day: "numeric" }))} – ${esc(fDate(days[6], { month: "short", day: "numeric" }))}</b>
       <button class="iconbtn" data-act="wk" data-d="7" aria-label="Next week">${ic("fwd", 20, 2)}</button></div>`;
     const toggle = `<div class="rowh"><div class="seg" role="group" aria-label="View"><button data-act="sv" data-v="list" aria-pressed="${S.schedView === "list"}">${t("list")}</button><button data-act="sv" data-v="timeline" aria-pressed="${S.schedView === "timeline"}">${t("timeline")}</button></div>
-      ${isTeam() ? `<button class="btn small primary" data-act="add-activity">${t("add_activity")}</button>` : ""}</div>`;
-    let content;
+      ${isTeam() ? `<span class="row" style="gap:6px">${S.schedView !== "timeline" ? `<button class="btn small ghost" data-act="sched-sel">${S.schedSel ? (L() === "en" ? "Done" : "Listo") : (L() === "en" ? "Remove…" : "Quitar…")}</button>` : ""}<button class="btn small primary" data-act="add-activity">${t("add_activity")}</button></span>` : ""}</div>`;
+    let content, removedN = 0;
     if (S.schedView === "timeline") {
       const acts = S.D.activities.filter((a) => a.end_date >= days[0] && a.start_date <= days[6]);
       content = `<section class="card" style="padding:12px">${acts.length ? timelineGrid(days, acts) : `<div class="empty">${t("none_scheduled")}</div>`}</section>
         <div class="small">${L() === "en" ? "Solid = confirmed · Dashed or ? = pending · ! = waiting on material · ✓ = complete · Blue day = today" : "Sólido = confirmado · Punteado o ? = pendiente · ! = esperando material · ✓ = terminado"}</div>`;
     } else {
-      const rows = visitRows().filter((r) => r.cur.visit_date >= days[0] && r.cur.visit_date <= addDays(days[0], 13)).sort((a, b) => (a.cur.visit_date + (a.cur.arrive_from || "")).localeCompare(b.cur.visit_date + (b.cur.arrive_from || "")));
+      const all = visitRows().filter((r) => r.cur.visit_date >= days[0] && r.cur.visit_date <= addDays(days[0], 13));
+      const removed = all.filter((r) => r.v.crew_status === "canceled"); removedN = removed.length;
+      const rows = all.filter((r) => S.showRemoved || r.v.crew_status !== "canceled").sort((a, b) => (a.cur.visit_date + (a.cur.arrive_from || "")).localeCompare(b.cur.visit_date + (b.cur.arrive_from || "")));
       const byDay = {};
       rows.forEach((r) => (byDay[r.cur.visit_date] = byDay[r.cur.visit_date] || []).push(r));
       content = Object.keys(byDay).length ? Object.keys(byDay).map((d) => `<section class="card"><h2>${esc(fDate(d, { weekday: "long", month: "short", day: "numeric" }))}</h2><div class="list">${byDay[d].map((r) => {
         const acc = accessState(r);
-        return `<button class="item" data-go="visit/${r.v.id}"><div class="grow"><span class="ttl">${esc(actLabel(r.act))}</span><span class="small">${esc(fWin(r.cur.arrive_from, r.cur.arrive_to))}${r.cur.room_ids.length ? " · " + esc(roomsText(r.cur.room_ids)) : ""}${r.act && r.act.done_by && r.act.done_by !== "crew" ? " · " + esc(r.act.done_by) : ""}</span></div>
-          ${r.v.crew_status === "canceled" ? `<span class="chip c-err">✕</span>` : acc.state === "needed" ? `<span class="chip c-warn">! ${t("access")}</span>` : acc.state === "confirmed" ? `<span class="chip c-ok">✓</span>` : acc.state === "suggested" ? `<span class="chip c-warn">↻</span>` : ""}</button>`;
+        const sel = S.schedSel && r.v.crew_status !== "canceled", on = sel && (S.schedPick || []).includes(r.v.id);
+        return `<button class="item${on ? " picked" : ""}" ${sel ? `data-act="sched-pick" data-id="${r.v.id}" aria-pressed="${on}"` : `data-go="visit/${r.v.id}"`}>${sel ? `<span class="pickbox" aria-hidden="true">${on ? "✓" : ""}</span>` : ""}<div class="grow"><span class="ttl">${esc(actLabel(r.act))}</span><span class="small">${r.cur.work_until ? (L() === "en" ? "Crew " : "Equipo ") : ""}${esc(crewHrs(r.cur))}${r.cur.room_ids.length ? " · " + esc(roomsText(r.cur.room_ids)) : ""}${r.act && r.act.done_by && r.act.done_by !== "crew" ? " · " + esc(r.act.done_by) : ""}</span>${isTeam() && r.v.crew_status !== "canceled" ? jcChips(r.v.id) : ""}</div>
+          ${r.v.crew_status === "canceled" ? `<span class="chip c-err">✕ ${L() === "en" ? "Removed" : "Quitado"}</span>` : acc.state === "needed" ? `<span class="chip c-warn">! ${t("access")}</span>` : acc.state === "confirmed" ? `<span class="chip c-ok">✓</span>` : acc.state === "suggested" ? `<span class="chip c-warn">↻</span>` : ""}</button>`;
       }).join("")}</div></section>`).join("") : `<section class="card"><div class="empty">${t("none_scheduled")}</div></section>`;
     }
     const plan = dpOn() && !isSub() ? dayStrip(days) + dayPlanCard(days.includes(S.planDay) ? S.planDay : (days.includes(today()) ? today() : days[0])) : "";
-    return toggle + nav + plan + (isFamily() ? "" : flagsCard(3)) + content + (canDecide() ? `<button class="btn ghost" data-act="block">${t("add_unavailable")}</button>` : "") +
+    const en2 = L() === "en", nPick = (S.schedPick || []).length;
+    const selBar = S.schedSel && isTeam() ? `<section class="card focal selbar"><b>${nPick ? (en2 ? `${nPick} ${nPick === 1 ? "day" : "days"} picked` : `${nPick} ${nPick === 1 ? "día" : "días"}`) : (en2 ? "Tap the days to remove" : "Toca los días que quieres quitar")}</b>
+      <div class="row" style="gap:8px"><button class="btn red grow" data-act="sched-remove" ${nPick ? "" : "disabled"}>${en2 ? "Remove from the schedule" : "Quitar de la agenda"}</button><button class="btn ghost grow" data-act="sched-sel">${en2 ? "Cancel" : "Cancelar"}</button></div>
+      <span class="small">${en2 ? "They come off the schedule for everyone and the crew is told. Nothing is deleted; they stay in the history. To remove a whole job item and all its days, open it and tap Remove this work." : "Salen de la agenda para todos y se avisa al equipo. No se borra nada. Para quitar un trabajo completo, ábrelo y toca Quitar este trabajo."}</span></section>` : "";
+    const showRm = isTeam() && removedN && S.schedView !== "timeline" ? `<button class="btn ghost small" data-act="sched-showrm" style="align-self:center">${S.showRemoved ? (en2 ? "Hide removed days" : "Ocultar días quitados") : (en2 ? `Show removed days (${removedN})` : `Ver días quitados (${removedN})`)}</button>` : "";
+    return toggle + selBar + nav + plan + (isFamily() ? "" : flagsCard(3)) + content + showRm + (canDecide() ? `<button class="btn ghost" data-act="block">${t("add_unavailable")}</button>` : "") +
       `<button class="btn ghost" data-go="print/schedule">${L() === "en" ? "Export PDF (2-week schedule)" : "Exportar PDF (2 semanas)"}</button>`;
   }
 
@@ -4289,18 +4298,19 @@
         ${a.needs_inspection ? `<label class="check" data-imp="insp">${L() === "en" ? "Inspection passed" : "Pasó la inspección"}<input type="checkbox" id="aPassed" ${a.inspection_passed_at ? "checked" : ""}></label>` : ""}</section>
       <div class="grid2"><label class="f" data-imp="cure">${L() === "en" ? "Cure time (hours)" : "Secado (horas)"}<input class="in" type="number" min="0" id="aCure" value="${a.cure_hours || 0}"></label>
         <label class="f">${L() === "en" ? "Material" : "Material"}<select class="in" id="aMat"><option value="">${t("none")}</option><option value="ordered" ${a.material_status === "ordered" ? "selected" : ""}>${L() === "en" ? "Ordered" : "Pedido"}</option><option value="received" ${a.material_status === "received" ? "selected" : ""}>${L() === "en" ? "Received" : "Llegó"}</option></select></label></div>
-      ${!editing ? `<section class="card"><h2>${L() === "en" ? "First crew visit" : "Primera visita"}</h2>
-        <div class="grid2"><label class="f">${t("date")}<input class="in" type="date" id="vDate" value="${today()}"></label><label class="f">${L() === "en" ? "Work ends at" : "Terminan a las"}<input class="in" type="time" id="vUntil" value="18:00"></label></div>
-        <div class="grid2"><label class="f">${L() === "en" ? "Arrival window starts" : "Llegan desde"}<input class="in" type="time" id="vFrom" value="07:00"></label><label class="f">${L() === "en" ? "Arrival window ends" : "Llegan a más tardar"}<input class="in" type="time" id="vTo" value="08:00"></label></div>
-        <label class="f">${t("prep")}<textarea class="in grow" id="vPrep" rows="3" placeholder="${L() === "en" ? "Clear furniture from the walls" : "Retirar muebles de las paredes"}"></textarea></label>
-        <div class="grid2"><label class="f">${t("shutoff")}<select class="in" id="vShut"><option value="">${t("none")}</option><option value="water">${t("water")}</option><option value="power">${t("power")}</option></select></label>
-        <label class="check" style="border:0">${t("needs_access")}<input type="checkbox" id="vAccess" checked></label></div>
-        <label class="check" style="border:0">${L() === "en" ? "Repeat every day through the end date" : "Repetir cada día hasta la fecha final"}<input type="checkbox" id="vRepeat"></label></section>` : v ? `<button class="btn ghost" data-go-visit="${v.id}">${L() === "en" ? "Open crew visit" : "Abrir visita"}</button>` : ""}
-      <button class="btn primary" id="save">${t("save")}</button>${editing && isTeam() ? (() => { const left = workDaysLeft(a); return left.length ? `<button class="btn ghost" id="aDays">${L() === "en" ? `Set crew times for its days (${left.length})` : `Poner horario del equipo (${left.length})`}</button><span class="small">${L() === "en" ? "Days without a crew time don't show On the way, Arrived or Done for today until you set them." : "Los días sin horario no muestran En camino, Llegamos ni Terminamos hoy."}</span>` : ""; })() : ""}${editing && isTeam() ? `<button class="btn ghost" id="aRm">${L() === "en" ? "Remove this work" : "Quitar este trabajo"}</button><span class="small">${L() === "en" ? "Made it twice or by mistake? Removing takes it off the schedule. Nothing is deleted." : "¿Lo hiciste doble o por error? Quitarlo lo saca de la agenda. No se borra nada."}</span>` : ""}${editing && isTeam() && moneyReady() ? `<button class="btn ghost" id="aMoney">🔒 ${L() === "en" ? "Money & materials for this work" : "Dinero y materiales de este trabajo"} · ${fMoney(workMoney(a).A)} / ${fMoney(workMoney(a).B)}</button>` : ""}`;
+      ${!editing ? `${dhHtml()}${crewPickHtml([])}${forFamilyHtml()}` : v ? `<button class="btn ghost" data-go-visit="${v.id}">${L() === "en" ? "Open crew visit" : "Abrir visita"}</button>` : ""}
+      <button class="btn primary" id="save">${!editing && jcOn() ? (L() === "en" ? "Save and notify the crew" : "Guardar y avisar al equipo") : t("save")}</button>${editing && isTeam() ? (() => { const left = workDaysLeft(a); return (a.end_date || a.start_date) >= today() ? `<button class="btn ghost" id="aDays">${L() === "en" ? "Hours and crew for each day" : "Horario y equipo de cada día"}</button><span class="small">${L() === "en" ? "Days without a crew time don't show On the way, Arrived or Done for today until you set them." : "Los días sin horario no muestran En camino, Llegamos ni Terminamos hoy."}</span>` : ""; })() : ""}${editing && isTeam() ? `<button class="btn ghost" id="aRm">${L() === "en" ? "Remove this work" : "Quitar este trabajo"}</button><span class="small">${L() === "en" ? "Made it twice or by mistake? Removing takes it off the schedule. Nothing is deleted." : "¿Lo hiciste doble o por error? Quitarlo lo saca de la agenda. No se borra nada."}</span>` : ""}${editing && isTeam() && moneyReady() ? `<button class="btn ghost" id="aMoney">🔒 ${L() === "en" ? "Money & materials for this work" : "Dinero y materiales de este trabajo"} · ${fMoney(workMoney(a).A)} / ${fMoney(workMoney(a).B)}</button>` : ""}`;
     openModal(editing ? a.title : t("add_activity").replace("+ ", ""), html, (m) => {
       bindPills(m);
       const arm = m.querySelector("#aRm"); if (arm) arm.onclick = () => modalWorkRemove(a);
-      const ady = m.querySelector("#aDays"); if (ady) ady.onclick = () => modalWorkDays(a);
+      const ady = m.querySelector("#aDays"); if (ady) ady.onclick = () => { closeModal(true); modalWorkHours(a); };
+      let dh = null;
+      if (!editing) {
+        dh = mountDH(m, { range: () => [val(m, "aStart"), val(m, "aEnd")], onChange: () => crewPickNotes(m, dh.rows) });
+        ["aStart", "aEnd"].forEach((k) => m.querySelector("#" + k).addEventListener("change", () => { if (k === "aStart" && val(m, "aEnd") < val(m, "aStart")) m.querySelector("#aEnd").value = val(m, "aStart"); dh.redraw(); crewPickNotes(m, dh.rows); }));
+        crewPickNotes(m, dh.rows);
+        if (jcOn() && !S.jc) loadJobCrew().then(() => { const box = m.querySelector("#cpBox") || [...m.querySelectorAll("section.card h2")].map((h) => h.closest("section")).find((x) => x && /Crew on this work|Equipo en este trabajo/.test(x.textContent)); if (box) { box.outerHTML = crewPickHtml([]); crewPickNotes(m, dh.rows); } }).catch(() => {});
+      }
       const am = m.querySelector("#aMoney"); if (am) am.onclick = () => { closeModal(true); modalWorkMoney(a); };
       const fit = () => { const tr = val(m, "aTrade");
         m.querySelectorAll("[data-imp]").forEach((el) => { el.style.display = IMPACT[el.dataset.imp].includes(tr) ? "" : "none"; });
@@ -4324,19 +4334,205 @@
           const r = await save((x) => sb.from("activities").update(x).eq("id", a.id)); if (r.error) throw r.error;
           return;
         }
-        checkTimes(m);
+        const rows = dh.rows(), live = rows.filter((x) => x.mode !== "off");
+        for (const x of live) if (!x.from || (x.to && x.to <= x.from)) throw new Error(L() === "en" ? `Check the hours on ${fDate(x.d)}: the end has to be after the start.` : `Revisa el horario del ${fDate(x.d)}.`);
         const r = await save((x) => sb.from("activities").insert(x).select().single()); if (r.error) throw r.error;
         if (onCreated) await onCreated(r.data.id);
-        const dates = m.querySelector("#vRepeat").checked ? (() => { const out = []; for (let d = val(m, "vDate"); d <= row.end_date; d = addDays(d, 1)) out.push(d); return out.slice(0, 31); })() : [val(m, "vDate")];
-        for (const d of dates) {
+        const made = [];
+        for (const x of live) {
           const vr = await sb.from("visits").insert({ project_id: S.project.id, activity_id: r.data.id }).select().single(); if (vr.error) throw vr.error;
-          const p = await sb.rpc("publish_visit_version", { p_visit: vr.data.id, p_date: d, p_from: val(m, "vFrom") || null, p_to: val(m, "vTo") || null, p_until: val(m, "vUntil") || null, p_rooms: row.room_ids, p_prep: val(m, "vPrep") || null, p_shutoff: val(m, "vShut") || null, p_needs_access: m.querySelector("#vAccess").checked, p_note: null, p_by_phone: false });
+          const p = await sb.rpc("publish_visit_version", { p_visit: vr.data.id, p_date: x.d, p_from: x.from, p_to: null, p_until: x.to || null, p_rooms: row.room_ids, p_prep: val(m, "vPrep") || null, p_shutoff: val(m, "vShut") || null, p_needs_access: m.querySelector("#vAccess").checked, p_note: null, p_by_phone: false });
           if (p.error) throw p.error;
           if (val(m, "vPrep")) await translateNow({ visit_id: vr.data.id, version: p.data });
+          made.push(Object.assign({}, x, { visit: vr.data.id }));
         }
+        await syncShifts(r.data.id, made, pickedCrew(m));
+        loadJobCrew().catch(() => {});
         notify("schedule_new", r.data.id);
       });
     });
+  }
+  /* ------------------------------------------------------------------ Hours each day + crew on scheduled work (2026-12-30)
+     Marc: "add work and have a start date and end date and the hours on each day; if different, different hours for each day,
+     or same as the day before, or same as standard job hours" and "select the people assigned… notifications… a way for them
+     to confirm or say they can't work". One sheet makes the family's crew days (visits) and each person's shifts. */
+  const jobStd = () => { const s = (S.project && S.project.settings) || {}; return [(s.day_start || "07:00").slice(0, 5), (s.day_end || "15:30").slice(0, 5)]; };
+  const crewHrs = (cur) => (cur && cur.work_until ? `${fTime(cur.arrive_from)} – ${fTime(cur.work_until)}` : fWin(cur && cur.arrive_from, cur && cur.arrive_to));
+  const jcOn = () => (S.co === "owner" || S.co === "office") && ["owner", "admin"].includes(S.role) && !isFamily();
+  async function loadJobCrew() {
+    if (!S.project || !jcOn()) { S.jc = null; return; }
+    const P = S.project.id;
+    const [w, sh, wd] = await Promise.all([
+      sb.from("workers").select("id,name,language,status").eq("status", "active").order("name"),
+      sb.from("shifts").select("*").eq("project_id", P).gte("day", addDays(today(), -14)).is("archived_at", null),
+      sb.from("worker_days").select("worker_id,day,mark,note").gte("day", today()).neq("mark", "none"),
+    ]);
+    if (w.error) { S.jc = { missing: true }; return; }
+    const ids = (sh.data || []).map((x) => x.id);
+    const pp = ids.length ? await sb.from("shift_people").select("*").in("shift_id", ids) : { data: [] };
+    if (!S.project || S.project.id !== P) return;
+    S.jc = { workers: w.data || [], shifts: sh.error ? [] : sh.data || [], people: pp.data || [], days: wd.error ? [] : wd.data || [], shiftsOk: !sh.error };
+  }
+  const jcShiftOf = (vid) => ((S.jc && S.jc.shifts) || []).find((s) => s.visit_id === vid && s.status === "open");
+  const jcPeopleOf = (sid) => ((S.jc && S.jc.people) || []).filter((p) => p.shift_id === sid && p.status !== "removed");
+  const jcWorker = (id) => ((S.jc && S.jc.workers) || []).find((w) => w.id === id) || { name: "?" };
+  // Crew answers on the schedule (team only): ✓ Luis · Carlos waiting · ✕ Eddie can't.
+  function jcChips(vid) {
+    if (!S.jc || S.jc.missing) return "";
+    const s = jcShiftOf(vid); if (!s) return "";
+    const ppl = jcPeopleOf(s.id); if (!ppl.length) return "";
+    const en = L() === "en", fn = (id) => esc(jcWorker(id).name.split(" ")[0]);
+    const no = ppl.filter((p) => p.status === "declined").length, yes = ppl.filter((p) => ["accepted", "assigned", "claimed"].includes(p.status)).length;
+    return `<span class="crewchips">${ppl.map((p) => p.status === "declined" ? `<span class="chip c-err">✕ ${fn(p.worker_id)} ${en ? "can't" : "no puede"}</span>` : p.status === "offered" ? `<span class="chip c-mute">${fn(p.worker_id)} · ${en ? "waiting" : "esperando"}</span>` : `<span class="chip c-ok">✓ ${fn(p.worker_id)}</span>`).join("")}</span>${no ? `<span class="small warnline">⚠ ${yes} ${en ? "of" : "de"} ${ppl.length} ${en ? "crew · find someone" : "del equipo · busca a alguien"}</span>` : ""}`;
+  }
+
+  // The editor: one row per day between the dates (Sundays skipped; Saturdays optional). Each day: Standard hours, Same as the
+  // day before, Custom or No crew. Typing a time makes that day Custom. Days that already exist can be removed ("No crew").
+  function dhHtml() {
+    const en = L() === "en", [a, b] = jobStd();
+    return `<section class="card dh" id="dhBox"><div class="row" style="justify-content:space-between;align-items:baseline;gap:8px"><h2 style="margin:0">${en ? "Hours each day" : "Horario de cada día"}</h2>
+        <button class="linkbtn small" type="button" id="dhStdBtn">${en ? "Standard" : "Normal"} <b id="dhStdTxt">${esc(fTime(a))}–${esc(fTime(b))}</b> · ${en ? "Change" : "Cambiar"}</button></div>
+      <div id="dhStdEdit" hidden><div class="grid2"><label class="f">${en ? "Standard start" : "Entrada normal"}<input class="in" type="time" id="dhSA" value="${a}"></label><label class="f">${en ? "Standard end" : "Salida normal"}<input class="in" type="time" id="dhSB" value="${b}"></label></div>
+        <button class="btn ghost small" type="button" id="dhStdSave">${en ? "Save as this job's standard hours" : "Guardar como horario normal de la obra"}</button></div>
+      <label class="check" style="border:0;padding:0">${en ? "Include Saturdays" : "Incluir sábados"}<input type="checkbox" id="dhSat" checked></label>
+      <div id="dhRows"></div>
+      <span class="small">${en ? "Pick Standard, Same as the day before, Custom or No crew for each day." : "Escoge Normal, Igual que el día anterior, Otro horario o Sin equipo para cada día."}</span></section>`;
+  }
+  function mountDH(m, o) {
+    // o.range() -> [start, end]; o.existing: { "YYYY-MM-DD": { from, to, visit } }; o.fromDay: first day shown
+    const en = L() === "en", st = { mode: {}, t: {} }, ex = o.existing || {};
+    const box = m.querySelector("#dhRows");
+    const days = () => {
+      const [a0, b0] = o.range(); const a = o.fromDay && o.fromDay > a0 ? o.fromDay : a0, b = b0 < a ? a : b0, out = [];
+      const sat = m.querySelector("#dhSat").checked;
+      for (let d = a; d <= b && out.length < 62; d = addDays(d, 1)) { const wd = parseD(d).getDay(); if (!ex[d] && (wd === 0 || (wd === 6 && !sat))) continue; out.push(d); }
+      Object.keys(ex).filter((d) => d >= a && !out.includes(d)).forEach((d) => out.push(d));
+      return out.sort();
+    };
+    // Existing work that already has crew days: days without one start as "No crew", so saving never adds days you didn't pick.
+    const newOff = Object.keys(ex).length > 0;
+    const modeOf = (d, i) => st.mode[d] || (ex[d] ? (ex[d].from === jobStd()[0] && ex[d].to === jobStd()[1] ? "std" : "custom") : newOff ? "off" : i === 0 ? "std" : "prev");
+    const resolve = () => {
+      let last = null;
+      return days().map((d, i) => {
+        const md = modeOf(d, i); let hrs = null;
+        if (md === "std") hrs = jobStd(); else if (md === "prev") hrs = last || jobStd(); else if (md === "custom") hrs = st.t[d] || (ex[d] ? [ex[d].from, ex[d].to] : last || jobStd());
+        if (hrs) last = hrs;
+        return { d, mode: md, from: hrs ? hrs[0] : null, to: hrs ? hrs[1] : null, visit: ex[d] ? ex[d].visit : null, old: ex[d] || null };
+      });
+    };
+    const draw = () => {
+      const rows = resolve();
+      box.innerHTML = rows.map((r, i) => `<div class="dhrow${r.mode === "off" ? " off" : ""}" data-d="${r.d}"><div class="dhd"><b>${esc(fDate(r.d, { weekday: "short" }))}</b><span>${esc(fDate(r.d, { month: "short", day: "numeric" }))}</span></div>
+        <div class="dhc"><select class="in dhm" aria-label="${esc(fDate(r.d))}"><option value="std" ${r.mode === "std" ? "selected" : ""}>${en ? "Standard" : "Normal"}</option>${i ? `<option value="prev" ${r.mode === "prev" ? "selected" : ""}>${en ? "Same as day before" : "Igual que el día anterior"}</option>` : ""}<option value="custom" ${r.mode === "custom" ? "selected" : ""}>${en ? "Custom" : "Otro horario"}</option><option value="off" ${r.mode === "off" ? "selected" : ""}>${r.visit ? (en ? "Remove this day" : "Quitar este día") : (en ? "No crew" : "Sin equipo")}</option></select>
+        ${r.mode === "off" ? `<span class="small">${r.visit ? (en ? "Comes off the schedule" : "Sale de la agenda") : (en ? "Not scheduled" : "Sin agendar")}</span>` : `<span class="dht"><input class="in dhf" type="time" value="${esc(r.from)}" aria-label="${en ? "Start" : "Entrada"}"><span>–</span><input class="in dhto" type="time" value="${esc(r.to)}" aria-label="${en ? "End" : "Salida"}"></span>`}</div></div>`).join("") || `<div class="empty">${en ? "Pick the dates first." : "Escoge las fechas primero."}</div>`;
+      box.querySelectorAll(".dhrow").forEach((row) => {
+        const d = row.dataset.d;
+        row.querySelector(".dhm").onchange = (e) => { st.mode[d] = e.target.value; modalDirty = true; draw(); if (o.onChange) o.onChange(); };
+        row.querySelectorAll(".dhf,.dhto").forEach((inp) => (inp.onchange = () => { st.mode[d] = "custom"; st.t[d] = [row.querySelector(".dhf").value, row.querySelector(".dhto").value]; modalDirty = true; draw(); }));
+      });
+    };
+    m.querySelector("#dhSat").onchange = () => { draw(); if (o.onChange) o.onChange(); };
+    m.querySelector("#dhStdBtn").onclick = () => { const e = m.querySelector("#dhStdEdit"); e.hidden = !e.hidden; };
+    m.querySelector("#dhStdSave").onclick = async (e) => {
+      const a = val(m, "dhSA"), b = val(m, "dhSB"); if (!a || !b || b <= a) { toast(en ? "The end has to be after the start." : "La salida debe ser después de la entrada."); return; }
+      e.target.disabled = true; const r = await sb.rpc("set_job_hours", { p: S.project.id, p_start: a, p_end: b }); e.target.disabled = false;
+      S.project.settings = Object.assign({}, S.project.settings || {}, { day_start: a, day_end: b });
+      if (r.error || r.data !== "ok") toast(en ? "Used for now; saving standard hours needs the latest database change." : "Se usa por ahora; falta el cambio en la base de datos.");
+      else toast(en ? "Standard hours saved for this job" : "Horario normal guardado");
+      m.querySelector("#dhStdTxt").textContent = `${fTime(a)}–${fTime(b)}`; m.querySelector("#dhStdEdit").hidden = true; draw();
+    };
+    draw();
+    return { rows: resolve, redraw: draw };
+  }
+  // Who's on this work. Shows days they marked off (availability) inside the work's days, and for existing work their answers.
+  function crewPickHtml(picked) {
+    if (!jcOn()) return "";
+    const en = L() === "en";
+    if (!S.jc) return `<section class="card"><h2>${en ? "Crew on this work" : "Equipo en este trabajo"}</h2><span class="small">${en ? "Loading the crew…" : "Cargando…"}</span></section>`;
+    if (S.jc.missing || !S.jc.shiftsOk) return "";
+    return `<section class="card" id="cpBox"><div class="row" style="justify-content:space-between"><h2 style="margin:0">${en ? "Crew on this work" : "Equipo en este trabajo"}</h2><span class="small" id="cpN"></span></div>
+      <div class="list">${S.jc.workers.map((w) => `<label class="item cpw" style="cursor:pointer"><div class="grow"><span class="ttl">${esc(w.name)}</span><span class="small cpnote" data-w="${w.id}"></span></div><input type="checkbox" class="cpc" value="${w.id}" ${picked.includes(w.id) ? "checked" : ""} style="width:26px;height:26px"></label>`).join("") || `<div class="empty">${en ? "Add your crew from All jobs > Crew." : "Agrega tu equipo en Todas las obras > Equipo."}</div>`}</div>
+      <span class="small">${en ? "They get an email and a card in the crew app to confirm, or say which days they can't work. If you change a day's hours, they're asked again." : "Les llega un correo y una tarjeta en la app para confirmar o decir qué días no pueden. Si cambias el horario, se les pregunta otra vez."}</span></section>`;
+  }
+  function crewPickNotes(m, rowsFn, actId) {
+    if (!m.querySelector("#cpBox")) return;
+    const en = L() === "en", ds = rowsFn().filter((r) => r.mode !== "off").map((r) => r.d);
+    m.querySelector("#cpN").textContent = ds.length ? `${ds.length} ${en ? (ds.length === 1 ? "day" : "days") : (ds.length === 1 ? "día" : "días")}` : "";
+    m.querySelectorAll(".cpnote").forEach((el) => {
+      const wid = el.dataset.w, offs = S.jc.days.filter((x) => x.worker_id === wid && x.mark === "off" && ds.includes(x.day));
+      const mine = actId ? S.jc.shifts.filter((s) => s.activity_id === actId && s.status === "open" && s.day >= today()).flatMap((s) => S.jc.people.filter((p) => p.shift_id === s.id && p.worker_id === wid && p.status !== "removed").map((p) => ({ p, s }))) : [];
+      const yes = mine.filter((x) => ["accepted", "assigned", "claimed"].includes(x.p.status)).length, wait = mine.filter((x) => x.p.status === "offered").length, no = mine.filter((x) => x.p.status === "declined");
+      el.innerHTML = [offs.length ? `<span class="chip c-err">✕ ${en ? "Can't work" : "No puede"} ${offs.map((x) => esc(fDate(x.day, { weekday: "short", month: "short", day: "numeric" }))).join(", ")}${offs[0].note ? " · " + esc(offs[0].note) : ""}</span>` : "",
+        yes ? `✓ ${yes} ${en ? "confirmed" : "confirmados"}` : "", wait ? `${wait} ${en ? "waiting" : "esperando"}` : "", no.length ? `✕ ${en ? "can't" : "no puede"} ${no.map((x) => esc(fDate(x.s.day, { weekday: "short" }))).join(", ")}` : ""].filter(Boolean).join(" · ");
+    });
+  }
+  const pickedCrew = (m) => [...m.querySelectorAll(".cpc:checked")].map((c) => c.value);
+  // Make or update each day's shift with the picked crew (asked to confirm), then send the emails.
+  async function syncShifts(actId, days, people) {
+    if (!jcOn() || !S.jc || S.jc.missing || !S.jc.shiftsOk) return;
+    for (const d of days) {
+      const has = jcShiftOf(d.visit);
+      if (!people.length && !has) continue;
+      const r = await sb.rpc("save_shift", { p: { project_id: S.project.id, activity_id: actId, visit_id: d.visit, day: d.d, start_time: d.from, end_time: d.to || null, people: people.map((w) => ({ worker_id: w, status: "offered" })) } });
+      if (r.error || !r.data || !r.data.ok) throw new Error((r.error && r.error.message) || t("not_saved"));
+    }
+    crewNotify();
+  }
+  const crewNotify = () => api("crew-notify", { project_id: S.project.id }).catch(() => {});
+  const forFamilyHtml = (o) => {
+    const en = L() === "en";
+    return `<details class="card fam"${o && o.open ? " open" : ""}><summary><h2 style="display:inline">${en ? "For the family" : "Para la familia"}</h2> <span class="small">${en ? "Prep note, shutoff, confirm access" : "Preparación, cortes, confirmar acceso"}</span></summary>
+      <label class="f">${t("prep")}<textarea class="in grow" id="vPrep" rows="3" placeholder="${en ? "Clear furniture from the walls" : "Retirar muebles de las paredes"}"></textarea></label>
+      <div class="grid2"><label class="f">${t("shutoff")}<select class="in" id="vShut"><option value="">${t("none")}</option><option value="water">${t("water")}</option><option value="power">${t("power")}</option></select></label>
+      <label class="check" style="border:0">${t("needs_access")}<input type="checkbox" id="vAccess"></label></div></details>`;
+  };
+  // Existing work: change hours day by day, add or remove days, and who's on it.
+  function modalWorkHours(a) {
+    const en = L() === "en", td = today();
+    const ex = {};
+    visitRows().filter((r) => r.v.activity_id === a.id && r.v.crew_status !== "canceled" && r.cur.visit_date >= td).forEach((r) => { ex[r.cur.visit_date] = { from: (r.cur.arrive_from || "").slice(0, 5) || jobStd()[0], to: (r.cur.work_until || "").slice(0, 5), visit: r.v.id, cur: r.cur }; });
+    const onIt = jcOn() && S.jc && !S.jc.missing ? [...new Set(S.jc.shifts.filter((s) => s.activity_id === a.id && s.status === "open" && s.day >= td).flatMap((s) => S.jc.people.filter((p) => p.shift_id === s.id && p.status !== "removed").map((p) => p.worker_id)))] : [];
+    openModal(en ? `Hours and crew · ${actLabel(a)}` : `Horario y equipo · ${actLabel(a)}`, `<div class="grid2"><label class="f">${t("start")}<input class="in" type="date" id="whA" value="${esc(a.start_date)}"></label><label class="f">${t("end")}<input class="in" type="date" id="whB" value="${esc(a.end_date || a.start_date)}"></label></div>
+      ${a.start_date < td ? `<span class="small">${en ? "Days before today stay as they were." : "Los días antes de hoy se quedan igual."}</span>` : ""}
+      ${dhHtml()}${crewPickHtml(onIt)}<button class="btn primary" id="whSave">${en ? "Save" : "Guardar"}${jcOn() ? (en ? " and notify the crew" : " y avisar al equipo") : ""}</button>`, (m) => {
+      const dh = mountDH(m, { range: () => [val(m, "whA"), val(m, "whB")], existing: ex, fromDay: td, onChange: () => crewPickNotes(m, dh.rows, a.id) });
+      ["whA", "whB"].forEach((k) => (m.querySelector("#" + k).onchange = () => { dh.redraw(); crewPickNotes(m, dh.rows, a.id); }));
+      m.querySelectorAll(".cpc").forEach((c) => (c.onchange = () => { modalDirty = true; }));
+      crewPickNotes(m, dh.rows, a.id);
+      m.querySelector("#whSave").onclick = (e) => saving(e.target, async () => {
+        const A = val(m, "whA"), B = val(m, "whB") < A ? A : val(m, "whB"), rows = dh.rows();
+        for (const r of rows) if (r.mode !== "off" && (!r.from || (r.to && r.to <= r.from))) throw new Error(en ? `Check the hours on ${fDate(r.d)}: the end has to be after the start.` : `Revisa el horario del ${fDate(r.d)}.`);
+        if (A !== a.start_date || B !== a.end_date) { const u = await sb.from("activities").update({ start_date: A, end_date: B }).eq("id", a.id); if (u.error) throw u.error; }
+        const first = Object.values(ex)[0];
+        const live = [];
+        for (const r of rows) {
+          if (r.mode === "off") { if (r.visit) { const u = await sb.from("visits").update({ crew_status: "canceled" }).eq("id", r.visit); if (u.error) throw u.error; } continue; }
+          if (r.visit) {
+            const c = r.old.cur;
+            if ((c.arrive_from || "").slice(0, 5) !== r.from || (c.work_until || "").slice(0, 5) !== (r.to || "")) {
+              const p = await sb.rpc("publish_visit_version", { p_visit: r.visit, p_date: r.d, p_from: r.from, p_to: null, p_until: r.to || null, p_rooms: c.room_ids || [], p_prep: c.prep || null, p_shutoff: c.shutoff || null, p_needs_access: c.needs_access, p_note: en ? "New hours" : "Nuevo horario", p_by_phone: false });
+              if (p.error) throw p.error;
+            }
+            live.push(r);
+          } else {
+            const vr = await sb.from("visits").insert({ project_id: S.project.id, activity_id: a.id }).select().single(); if (vr.error) throw vr.error;
+            const p = await sb.rpc("publish_visit_version", { p_visit: vr.data.id, p_date: r.d, p_from: r.from, p_to: null, p_until: r.to || null, p_rooms: a.room_ids || [], p_prep: first ? first.cur.prep || null : null, p_shutoff: null, p_needs_access: first ? first.cur.needs_access : false, p_note: null, p_by_phone: false });
+            if (p.error) throw p.error;
+            live.push(Object.assign({}, r, { visit: vr.data.id }));
+          }
+        }
+        await syncShifts(a.id, live, pickedCrew(m));
+        notify("schedule_new", a.id);
+        loadJobCrew().catch(() => {});
+      });
+    });
+  }
+  // Removing work from the schedule (2026-12-30, Marc: "easily delete work so it doesn't pile up"): days come off as canceled,
+  // nothing is deleted; their shifts are canceled and the crew is told. Select mode on the Schedule list.
+  async function removeDays(visitIds) {
+    for (const id of visitIds) { const r = await sb.from("visits").update({ crew_status: "canceled" }).eq("id", id); if (r.error) throw r.error; }
+    if (jcOn()) crewNotify();
   }
   // Days of a work item (today on) that have no crew day yet. Sundays skipped; Saturdays counted only if asked.
   function workDaysLeft(a, sat = true) {
@@ -5096,6 +5292,16 @@
       case "wk": S.weekStart = addDays(weekDays()[0], Number(el.dataset.d)); render(); break;
       case "sv": S.schedView = el.dataset.v; LS.set("ra-sched-view", S.schedView); render(); break;
       case "add-activity": modalActivity(); break;
+      case "sched-sel": S.schedSel = !S.schedSel; S.schedPick = []; render(); break;
+      case "sched-pick": { const id = el.dataset.id; S.schedPick = S.schedPick || []; S.schedPick = S.schedPick.includes(id) ? S.schedPick.filter((x) => x !== id) : S.schedPick.concat(id); render(); break; }
+      case "sched-showrm": S.showRemoved = !S.showRemoved; render(); break;
+      case "sched-remove": {
+        const ids = (S.schedPick || []).slice(); if (!ids.length) break;
+        if (!el.dataset.sure) { el.dataset.sure = "1"; el.textContent = L() === "en" ? `Tap again to remove ${ids.length} ${ids.length === 1 ? "day" : "days"}` : `Toca otra vez para quitar ${ids.length}`; break; }
+        el.disabled = true;
+        removeDays(ids).then(() => { S.schedSel = false; S.schedPick = []; toast(L() === "en" ? "Removed from the schedule" : "Quitado de la agenda"); return loadAll(); }).then(() => { loadJobCrew().catch(() => {}); render(); }).catch((e) => { el.disabled = false; toast(e.message || t("not_saved"), true); });
+        break;
+      }
       case "activity": if (id) modalActivity(S.D.activities.find((x) => x.id === id)); break;
       case "block": modalBlock(); break;
       case "edit-visit": modalEditVisit(S.D.visits.find((x) => x.id === id)); break;
@@ -6072,7 +6278,7 @@
       out.receipts = loose.length;
       out.toBuy = (S.D.materials || []).filter((m) => !m.archived_at && m.status === "to_buy").length;
       out.today = visitRows().filter((r) => r.cur.visit_date === td && r.v.crew_status !== "canceled").map((r) => ({ title: r.act ? actLabel(r.act) : "", from: r.cur.arrive_from, to: r.cur.work_until || r.cur.arrive_to, crew: r.act && r.act.done_by && r.act.done_by !== "crew" ? r.act.done_by : (L() === "en" ? "Crew" : "Equipo"), access: accessState(r).state, sub: !!(r.act && (r.act.sub_emails || []).length) }));
-      out.week = visitRows().filter((r) => r.cur.visit_date >= td && r.cur.visit_date <= addDays(td, 6) && r.v.crew_status !== "canceled").map((r) => ({ day: r.cur.visit_date, title: r.act ? actLabel(r.act) : "", win: fWin(r.cur.arrive_from, r.cur.arrive_to), access: accessState(r).state }));
+      out.week = visitRows().filter((r) => r.cur.visit_date >= td && r.cur.visit_date <= addDays(td, 6) && r.v.crew_status !== "canceled").map((r) => ({ day: r.cur.visit_date, title: r.act ? actLabel(r.act) : "", win: crewHrs(r.cur), access: accessState(r).state }));
     }
     if (S.role === "owner" && S.seesMoney && !S.officeOnly) {
       const rev = revenueParts(); const J = moneyReady() ? jobTotals() : null;
@@ -6674,13 +6880,16 @@
   }
   function shiftCard(s, td) {
     const ps = s.punches || [], inNow = isIn(ps), last = lastPunch(ps), firstIn = ps.find((p) => p.kind === "in");
-    const tasks = s.status === "offered" ? [] : shiftTasks(s, td);
+    const tasks = s.status === "offered" || s.status === "declined" ? [] : shiftTasks(s, td);
     const plan = (s.plan || []), work = plan.filter((i) => i.kind === "work"), need = plan.filter((i) => i.kind === "need");
     const start = s.start_time ? fTime(s.start_time) : "";
     const early = s.day === td && !ps.length && S.wk && S.wk.now && s.start_time && (() => { const [h, m] = s.start_time.split(":").map(Number); const st = parseD(s.day); st.setHours(h, m - 60, 0, 0); return Date.now() < st.getTime() ? st : null; })();
     let state = "";
     if (s.canceled) state = `<div class="chip c-err">${wl("Canceled", "Cancelado")}</div>`;
-    else if (s.status === "offered") state = `<div class="small">${wl("You were offered this shift.", "Te ofrecieron este turno.")}</div><div class="row" style="gap:8px"><button class="btn primary grow" data-wk="claim" data-id="${s.id}">${wl("Accept", "Aceptar")}</button><button class="btn ghost grow" data-wk="decline" data-id="${s.id}">${wl("Can't make it", "No puedo")}</button></div>`;
+    else if (s.status === "declined" && s.day === td) state = `<div class="chip c-err" style="align-self:flex-start">✕ ${wl("You said you can't work today", "Dijiste que hoy no puedes")}</div><button class="btn ghost" data-wk="ans" data-yes="1" data-id="${s.id}">${wl("Change: I can work", "Cambiar: sí puedo")}</button>`;
+    else if (s.status === "offered") state = `<div class="small">${wl("Can you work this day?", "¿Puedes trabajar este día?")}</div><div class="row" style="gap:8px"><button class="btn primary grow" data-wk="ans" data-yes="1" data-id="${s.id}">${wl("Yes, I'll be there", "Sí, ahí estaré")}</button><button class="btn ghost grow" data-wk="ans" data-yes="0" data-id="${s.id}">${wl("Can't work", "No puedo")}</button></div>`;
+    else if (s.status === "declined") state = `<div class="chip c-err" style="align-self:flex-start">✕ ${wl("You said you can't work this day", "Dijiste que no puedes este día")}</div><button class="btn ghost" data-wk="ans" data-yes="1" data-id="${s.id}">${wl("Change: I can work", "Cambiar: sí puedo")}</button>`;
+    else if (s.day > td && ["accepted", "assigned", "claimed"].includes(s.status) && !(s.punches || []).length) state = `<div class="row" style="justify-content:space-between;gap:8px"><span class="chip c-ok">✓ ${wl("Confirmed", "Confirmado")}</span><button class="linkbtn small" data-wk="ans" data-yes="0" data-id="${s.id}">${wl("Can't work this day", "No puedo este día")}</button></div>`;
     else if (s.day !== td) state = "";
     else if (inNow) state = `<div class="kv2"><span>${wl("Clocked in", "Entrada")}</span><b>${esc(hm(firstIn && firstIn.at))}</b></div>
         ${last && last.distance_ft != null ? `<div class="kv2"><span>${wl("Place", "Lugar")}</span><span class="small">${last.away ? `<span class="chip c-warn">${wl("Away from the job", "Lejos de la obra")}</span>` : `${wl("at the job", "en la obra")} · ${last.distance_ft} ${wl("ft", "pies")}`}</span></div>` : ""}
@@ -6703,14 +6912,14 @@
   }
   function wkDay() {
     const W = S.wk, td = W.today;
-    const mine = (W.shifts || []).filter((s) => s.day === td && (WORKING.includes(s.status) || s.status === "offered"));
+    const mine = (W.shifts || []).filter((s) => s.day === td && (WORKING.includes(s.status) || s.status === "offered" || s.status === "declined"));
     const next = (W.shifts || []).filter((s) => s.day > td && WORKING.includes(s.status) && !s.canceled)[0];
     // Still clocked in from yesterday (forgot to clock out): show it first so they can close it.
     const open = (W.shifts || []).filter((s) => s.day < td && isIn(s.punches));
     // Tasks still open that no card today shows (a job they're not on today).
     const shown = new Set(mine.flatMap((s) => shiftTasks(s, td).map((x) => x.id)));
     const loose = (W.tasks || []).filter((x) => !shown.has(x.id) && x.day <= td && x.status !== "done");
-    return `${open.map((s) => shiftCardOpen(s)).join("")}${loose.length ? `<section class="card crewp-tasks"><h2>${wl("Still open", "Pendientes")}</h2>${loose.map((x) => `<div class="small jtag">${esc(x.job)}</div>${taskRows([x], td, true)}`).join("")}</section>` : ""}${mine.length ? mine.map((s) => shiftCard(s, td)).join("") : `<section class="card"><b>${wl("No shift today", "Hoy no tienes turno")}</b>
+    return `${wkConfirmCards(true)}${open.map((s) => shiftCardOpen(s)).join("")}${loose.length ? `<section class="card crewp-tasks"><h2>${wl("Still open", "Pendientes")}</h2>${loose.map((x) => `<div class="small jtag">${esc(x.job)}</div>${taskRows([x], td, true)}`).join("")}</section>` : ""}${mine.length ? mine.map((s) => shiftCard(s, td)).join("") : `<section class="card"><b>${wl("No shift today", "Hoy no tienes turno")}</b>
         <span class="small">${next ? wl(`Next: ${fDate(next.day, { weekday: "long", month: "short", day: "numeric" })} · ${next.job} · ${fTime(next.start_time)}`, `Siguiente: ${fDate(next.day, { weekday: "long", month: "short", day: "numeric" })} · ${next.job} · ${fTime(next.start_time)}`) : wl("Nothing scheduled yet. Open shifts are on the Shifts tab.", "Nada agendado todavía. Los turnos abiertos están en Turnos.")}</span>
         <span class="small">${wl("You can clock in only on a day you're scheduled.", "Solo puedes registrar entrada en un día que tengas turno.")}</span></section>`}
       <button class="btn gold big" data-wk="ask">+ ${wl("Ask for something", "Pedir algo")}</button>`;
@@ -6721,7 +6930,7 @@
   }
   function wkWeek() {
     const W = S.wk, td = W.today;
-    const up = (W.shifts || []).filter((s) => s.day > td && WORKING.includes(s.status));
+    const up = (W.shifts || []).filter((s) => s.day > td && (WORKING.includes(s.status) || s.status === "declined"));
     const wk0 = addDays(td, -((parseD(td).getDay() + 6) % 7)); // Monday
     const done = (W.shifts || []).filter((s) => s.day >= wk0 && s.day <= td && (s.punches || []).length);
     const tot = done.reduce((a, s) => a + punchHours(s.punches, s.day === td ? Date.now() : 0), 0);
@@ -6737,7 +6946,7 @@
     const reqs = W.requests || [];
     const RS = { asked: ["c-mute", wl("Asked", "Pedido")], seen: ["c-info", wl("Seen", "Visto")], done: ["c-ok", "✓ " + wl("Done", "Listo")], no: ["c-err", wl("Not this time", "Esta vez no")] };
     const KIND = { material: wl("Material", "Material"), day_off: wl("Day off", "Día libre"), question: wl("Question", "Pregunta"), other: wl("Other", "Otro") };
-    return `${offered.length ? `<h2 class="sh">${wl("Offered to you", "Te lo ofrecieron")}</h2>${offered.map((s) => shiftCard(s, td)).join("")}` : ""}
+    return `${offered.length ? `<h2 class="sh">${wl("Waiting for your answer", "Esperan tu respuesta")}</h2>${wkConfirmCards(false)}` : ""}
       <section class="card"><div class="row" style="justify-content:space-between"><h2 style="margin:0">${wl("Open shifts", "Turnos abiertos")}</h2><span class="chip c-mute">${(W.open || []).length}</span></div>
         <div class="list">${(W.open || []).map((s) => `<div class="item" style="cursor:default"><div class="grow"><span class="ttl">${esc(fDate(s.day, { weekday: "short", month: "short", day: "numeric" }))} · ${esc(fTime(s.start_time))}${s.end_time ? "–" + esc(fTime(s.end_time)) : ""}</span><span class="small">${esc(s.job)}${shWork(s) ? " · " + esc(shWork(s)) : ""} · ${wl(`${s.left} left`, s.left === 1 ? "falta 1" : `faltan ${s.left}`)}</span>${s.note ? `<span class="small">${esc(s.note)}</span>` : ""}</div><button class="btn small primary" data-wk="claim" data-id="${s.id}">${wl("Take it", "Tomarlo")}</button></div>`).join("") || `<div class="empty">${wl("No open shifts right now.", "No hay turnos abiertos ahorita.")}</div>`}</div></section>
       <section class="card"><h2>${wl("I asked", "Pedí")}</h2><div class="list">${reqs.map((r) => `<div class="item" style="cursor:default;flex-direction:column;align-items:stretch;gap:2px"><div class="row" style="justify-content:space-between;gap:8px"><span class="ttl">${esc(KIND[r.kind] || r.kind)}${r.day ? " · " + esc(fDate(r.day)) : ""}</span><span class="chip ${RS[r.status][0]}">${esc(RS[r.status][1])}</span></div><span class="small">${esc(r.body)}</span>${r.reply ? `<span class="small"><b>${wl("Answer", "Respuesta")}:</b> ${esc(r.reply)}</span>` : ""}${r.status === "asked" ? `<button class="btn small ghost" style="align-self:flex-start" data-wk="takeback" data-id="${r.id}">${wl("Take it back", "Retirar")}</button>` : ""}</div>`).join("") || `<div class="empty">${wl("Nothing asked yet.", "Nada pedido todavía.")}</div>`}</div>
@@ -6773,6 +6982,9 @@
       case "decline": (async () => { el.disabled = true; const r = await sb.rpc("worker_decline", { p_shift: el.dataset.id }); toast(r.data === "ok" ? wl("Got it. The office will see you can't make it.", "Entendido. La oficina verá que no puedes.") : t("not_saved")); await loadWorker(); })(); break;
       case "takeback": (async () => { const r = await sb.rpc("worker_take_back", { p_req: el.dataset.id }); toast(r.data === "ok" ? wl("Taken back", "Retirado") : t("not_saved")); await loadWorker(); })(); break;
       case "ask": modalWkAsk(el.dataset.kind, el.dataset.pre); break;
+      case "ans": (async () => { el.disabled = true; const yes = el.dataset.yes === "1"; const r = await sb.rpc("worker_answer", { p_shift: el.dataset.id, p_yes: yes }); if (r.error && /worker_answer/.test(r.error.message || "")) { const r2 = await sb.rpc(yes ? "worker_claim" : "worker_decline", { p_shift: el.dataset.id }); if (r2.data !== "ok") toast(t("not_saved")); } else if (r.data !== "ok") toast(r.data === "clocked_in" ? wl("You already clocked in that day.", "Ya registraste entrada ese día.") : t("not_saved")); else toast(yes ? wl("Confirmed ✓", "Confirmado ✓") : wl("Got it. The office will see you can't work that day.", "Entendido. La oficina verá que no puedes ese día.")); await loadWorker(); })(); break;
+      case "ansall": (async () => { el.disabled = true; const ids = el.dataset.ids.split(","); let bad = 0; for (const id of ids) { const r = await sb.rpc("worker_answer", { p_shift: id, p_yes: true }); if (r.data !== "ok") bad++; } toast(bad ? t("not_saved") : wl("Confirmed ✓ The office sees it.", "Confirmado ✓ La oficina ya lo ve.")); await loadWorker(); })(); break;
+      case "anssome": modalWkSomeDays(el.dataset.ids.split(",")); break;
       case "task": (async () => { el.disabled = true; const r = await sb.rpc("worker_task_mark", { p_task: el.dataset.id, p_status: el.dataset.to, p_note: null }); if (r.data !== "ok") toast(t("not_saved")); else if (el.dataset.to === "done") toast(wl("Done ✓", "Hecho ✓")); await loadWorker(); })(); break;
       case "stuck": modalWkStuck(el.dataset.id); break;
       case "avday": { const d = el.dataset.d, sel = S.avSel || {}; S.avSel = !sel.a || sel.b ? { a: d, b: null } : d < sel.a ? { a: d, b: sel.a } : { a: sel.a, b: d }; renderCrew(); break; }
@@ -6837,6 +7049,39 @@
     if (r.data !== "ok") { btn.disabled = false; toast(r.data === "too_long" ? wl("Pick up to a year at a time.", "Escoge hasta un año a la vez.") : t("not_saved")); return; }
     toast(btn.dataset.mark === "off" ? wl("Marked: can't work", "Marcado: no puedo") : btn.dataset.mark === "open" ? wl("Marked: available", "Marcado: disponible") : wl("Cleared", "Borrado"));
     S.avSel = null; await loadWorker();
+  }
+  // New work to confirm: a work's days grouped into one card. "Confirmo los N días" or pick the days they can't work.
+  function wkConfirmCards(compact) {
+    const W = S.wk || {}, td = W.today || today();
+    const off = (W.shifts || []).filter((s) => s.status === "offered" && !s.canceled && s.day >= td);
+    if (!off.length) return "";
+    const groups = {};
+    off.forEach((s) => { const k = s.activity_id || s.project_id + "|" + (s.work || ""); (groups[k] = groups[k] || []).push(s); });
+    return Object.values(groups).map((g) => {
+      const all = (W.shifts || []).filter((s) => (s.activity_id ? s.activity_id === g[0].activity_id : s.project_id === g[0].project_id && s.work === g[0].work) && s.day >= td && !s.canceled).sort((a, b) => a.day.localeCompare(b.day));
+      const ids = g.map((s) => s.id).join(","), n = g.length;
+      const st = (s) => s.status === "offered" ? `<span class="chip c-mute">${wl("Waiting", "Esperando")}</span>` : s.status === "declined" ? `<span class="chip c-err">✕ ${wl("Can't", "No puedo")}</span>` : `<span class="chip c-ok">✓</span>`;
+      return `<section class="card confirmcard"><div class="lab">${wl("New work · please confirm", "Trabajo nuevo · confirma")}</div><h2 style="margin:0">${esc(shWork(g[0]) || g[0].job)}</h2>
+        <span class="small">${esc(g[0].job)}${g[0].address ? " · " + esc(g[0].address) : ""}</span>
+        <div class="list">${all.map((s) => `<div class="kv2"><span><b>${esc(fDate(s.day, { weekday: "short", month: "short", day: "numeric" }))}</b> · ${esc(fTime(s.start_time))}${s.end_time ? "–" + esc(fTime(s.end_time)) : ""}</span>${st(s)}</div>`).join("")}</div>
+        <button class="btn grn big" data-wk="ansall" data-ids="${ids}">${n === 1 ? wl("I'll be there", "Ahí estaré") : wl(`I can work all ${n} days`, `Confirmo los ${n} días`)}</button>
+        <button class="btn ghost" data-wk="anssome" data-ids="${all.map((s) => s.id).join(",")}">${n === 1 ? wl("I can't work this day", "No puedo ese día") : wl("I can't work some days", "No puedo algunos días")}</button>
+        ${compact ? "" : `<span class="small">${wl("If something changes, come back and change your answer. The office sees it right away.", "Si cambias de idea, regresa y cambia tu respuesta. La oficina lo ve al instante.")}</span>`}</section>`;
+    }).join("");
+  }
+  function modalWkSomeDays(ids) {
+    const W = S.wk || {}, list = ids.map((id) => (W.shifts || []).find((s) => s.id === id)).filter(Boolean);
+    const pick = {}; list.forEach((s) => (pick[s.id] = s.status === "declined" ? "0" : "1"));
+    openModal(wl("Which days can you work?", "¿Qué días puedes trabajar?"), `<div class="list">${list.map((s) => `<div class="item" style="cursor:default;gap:8px"><div class="grow"><span class="ttl">${esc(fDate(s.day, { weekday: "long", month: "short", day: "numeric" }))}</span><span class="small">${esc(fTime(s.start_time))}${s.end_time ? "–" + esc(fTime(s.end_time)) : ""}</span></div>
+        <div class="seg" role="group" data-s="${s.id}"><button data-v="1" aria-pressed="${pick[s.id] === "1"}">${wl("Yes", "Sí")}</button><button data-v="0" aria-pressed="${pick[s.id] === "0"}">${wl("Can't", "No puedo")}</button></div></div>`).join("")}</div>
+      <button class="btn primary" id="sdSave">${wl("Send my answers", "Mandar mis respuestas")}</button>`, (m) => {
+      m.querySelectorAll(".seg[data-s]").forEach((g) => g.querySelectorAll("button").forEach((b) => (b.onclick = () => { pick[g.dataset.s] = b.dataset.v; g.querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", x === b)); })));
+      m.querySelector("#sdSave").onclick = async (e) => {
+        e.target.disabled = true; let bad = 0;
+        for (const s of list) { const want = pick[s.id] === "1"; if ((want && ["accepted", "assigned", "claimed"].includes(s.status)) || (!want && s.status === "declined")) continue; const r = await sb.rpc("worker_answer", { p_shift: s.id, p_yes: want }); if (r.data !== "ok") bad++; }
+        closeModal(true); toast(bad ? t("not_saved") : wl("Sent. The office sees your answers.", "Enviado. La oficina ve tus respuestas.")); await loadWorker();
+      };
+    });
   }
   function modalWkStuck(id) {
     const x = ((S.wk && S.wk.tasks) || []).find((y) => y.id === id) || {};
